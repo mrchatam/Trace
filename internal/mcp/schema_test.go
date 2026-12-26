@@ -57,7 +57,7 @@ func toolListSchemas(t *testing.T) map[string]map[string]any {
 // must carry real enum/range keywords, not only free-text descriptions.
 func TestToolSchemasCarryEnumsAndRanges(t *testing.T) {
 	schemas := toolListSchemas(t)
-	if len(schemas) != 14 {
+	if len(schemas) != 16 {
 		t.Fatalf("want 16 tools, got %d", len(schemas))
 	}
 
@@ -72,6 +72,8 @@ func TestToolSchemasCarryEnumsAndRanges(t *testing.T) {
 		{"trace_tasks", "work_state", []string{"PENDING", "IN_PROGRESS", "AWAITING_REVIEW", "BLOCKED", "FAILED", "DONE", "STALE", "SKIPPED"}},
 		{"trace_transition", "to_state", []string{"DONE", "BLOCKED", "FAILED"}},
 		{"trace_context", "format", []string{"json", "markdown", "both"}},
+		{"trace_decide", "action", []string{"decide", "propose", "supersede", "accept", "reject", "reconfirm", "tree"}},
+		{"trace_decide", "authority", []string{"user", "agent", "provisional"}},
 	}
 	for _, tc := range enumCases {
 		t.Run(tc.tool+"."+tc.prop, func(t *testing.T) {

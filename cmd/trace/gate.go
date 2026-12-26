@@ -55,6 +55,7 @@ func cmdGate(root string, args []string) int {
 	_ = json.NewEncoder(os.Stdout).Encode(map[string]any{
 		"ok": res.Allowed, "allowed": res.Allowed, "for": res.For,
 		"task_id": res.TaskID, "violations": res.Violations,
+		"rules": res.Rules, "warnings": res.Warnings,
 	})
 	if !res.Allowed {
 		return exitGateBlocked

@@ -42,6 +42,7 @@ func (s *Server) toolGate(ctx context.Context, _ *sdkmcp.CallToolRequest, in Gat
 	b, err := json.Marshal(map[string]any{
 		"ok": res.Allowed, "allowed": res.Allowed, "for": res.For,
 		"task_id": res.TaskID, "violations": res.Violations,
+		"rules": res.Rules, "warnings": res.Warnings,
 	})
 	if err != nil {
 		return nil, nil, err

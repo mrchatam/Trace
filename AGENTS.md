@@ -7,10 +7,10 @@ graph, planner, or deliberation loop (removed; do not reintroduce).
 
 ## Stack
 
-- **Go** module `github.com/mrchatam/Trace`; CLI `trace`, MCP `trace-mcp` (stdio, 14 tools)
+- **Go** module `github.com/mrchatam/Trace`; CLI `trace`, MCP `trace-mcp` (stdio, 16 tools)
 - SQLite under `.trace/trace.db` only (gitignored); never open or create project-root `trace.db`
 - tree-sitter analyzers (TS/JS, Python); Git via CLI behind a VCS interface
-- Gate seam: `internal/gate` (`trace gate` / MCP `trace_gate`) — decision-rules enforcement attaches there
+- Gate seam: `internal/gate` (`trace gate` / MCP `trace_gate`) — returns governing rules, blocks on needs_review governance
 
 ## Working rules
 
@@ -30,7 +30,9 @@ graph, planner, or deliberation loop (removed; do not reintroduce).
 
 ## Agent workflow on this repo
 
-`trace_tasks` → `trace_context` → `trace_gate` (for=edit, with paths)
-before edits → `trace_record` consequential actions → `trace_review`
-before DONE. Compose discovery as `trace_search` → `trace_why` →
+`trace_rules` for paths you will touch (follow governing decisions;
+propose changes, never drift) → `trace_tasks` → `trace_context` →
+`trace_gate` (for=edit, with paths) before edits → `trace_record`
+consequential actions → `trace_review` before DONE. Record settled
+project-shaping choices with `trace_decide`. Compose discovery as `trace_search` → `trace_why` →
 `trace_impact`; never dump the full graph.

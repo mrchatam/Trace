@@ -44,7 +44,7 @@ best-effort reminders, not a second policy engine. Default
 `.trace/config.json` enforce mode is off; teams opt in explicitly.
 
 After rebuilding `trace-mcp`, reload the MCP connection and confirm
-with `trace_version`. A partial tool list (e.g. 9/14) means a stale
+with `trace_version`. A partial tool list (e.g. 9/16) means a stale
 stdio process. `CGO_ENABLED=1` is required: the MCP binary links the
 tree-sitter analyzers via retrieval/compiler.
 
