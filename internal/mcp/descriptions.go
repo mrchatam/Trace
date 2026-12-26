@@ -13,7 +13,7 @@ var (
 	descWhy = "Explain why an entity exists via causal neighborhood (retrieval.Why). Mirrors `trace why <type> <id>`." + refNote
 
 	descContext = fmt.Sprintf(
-		"Compile a task context packet (compiler.TaskContext / ExpandContext). Mirrors `trace context`. "+
+		"Compile a rules-first task context packet: governing rules + pending proposals, task/goal core, linked provenance, decisions-first search hits, impact, optional why_trace (no graph-expansion sections). Mirrors `trace context`. "+
 			"depth %s; max_layer %s; format %s (default json; prefer json, both emits a loud warning and ~2x tokens); "+
 			"optional query merges agent FTS hits; task_id required.",
 		join([]string{"1", "2"}), join([]string{"1", "2", "3"}), join(contextFormats)) + refNote
@@ -56,22 +56,20 @@ var (
 		"or locked project. "
 
 	descSearch = fmt.Sprintf(
-		"Full-text search over indexed entities. Args: query (required), limit (optional, default 32, cap 64), "+
-			"matcher=%s. matcher=and (default) AND-joins the query terms; matcher=ops honors AND|OR|NOT|NEAR, "+
-			"\"phrase\" and a trailing *. When a query contains operators that the active mode did not use, the "+
-			"response carries query_note. Reports graph_sync_honesty. Mirrors `trace search`.",
-		join(matchers))
+		"Decisions-first full-text search over indexed entities: decision hits rank above other "+
+			"governance entities, which rank above file/symbol code hits. Args: query (required), "+
+			"limit (optional, default 32, cap 64), matcher=%s, kind=%s (default all; kind=symbol for "+
+			"code-symbol lookup). matcher=and (default) AND-joins the query terms; matcher=ops honors "+
+			"AND|OR|NOT|NEAR, \"phrase\" and a trailing *. When a query contains operators that the "+
+			"active mode did not use, the response carries query_note. Reports graph_sync_honesty. "+
+			"Mirrors `trace search`.",
+		join(matchers), join(searchKinds))
 
 	descGate = fmt.Sprintf(
 		"Gate check before edit/done/export: task_id required, for=%s (default edit), optional paths the action touches. "+
 			"Returns {allowed, violations[]}; resolve violations before proceeding. Mirrors `trace gate`.",
 		join(gateFors)) + refNote
 
-	descExplore = fmt.Sprintf(
-		"Unified task-aware capped explore: task context packet + search + why on top hits + neighborhood. "+
-			"task_id required; limit default 32 cap 64; max_nodes default 100; depth default 2; matcher=%s. "+
-			"Optional query merges via G1. Reports graph_sync_honesty. Mirrors `trace explore`.",
-		join(matchers)) + refNote
 	descRecord = "Flight recorder: append one agent action as it happens " +
 		"(type=tool.call|command.run|file.edited|session.started|session.ended|agent.note or other lowercase dotted type; " +
 		"scope with task_id, entity_type+entity_id, or session_id; actor/session_id/summary stamped into payload; actor defaults from .trace/config.json). " +

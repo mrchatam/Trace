@@ -15,7 +15,7 @@ import (
 type ContextInput struct {
 	Project    string  `json:"project,omitempty" jsonschema:"optional project root override (else server -C / cwd)"`
 	TaskID     string  `json:"task_id" jsonschema:"task ref: short id T<n>, UUID, UUID prefix >=6 chars, or exact title"`
-	Depth      float64 `json:"depth,omitempty" jsonschema:"expand depth 1=TaskContext 2=ExpandContext; default 1; max 2"`
+	Depth      float64 `json:"depth,omitempty" jsonschema:"provenance hops 1=direct links 2=two hops; default 1; max 2"`
 	MaxLayer   float64 `json:"max_layer,omitempty" jsonschema:"progressive layer ceiling 1=L0–L1 (default) 2|3=opt-in deeper layers"`
 	Format     string  `json:"format,omitempty" jsonschema:"json|markdown|both; default json; prefer json (both emits loud warning and ~2x tokens)"`
 	IncludeWhy bool    `json:"include_why,omitempty" jsonschema:"include why_trace; default false"`

@@ -91,6 +91,7 @@ var (
 	}
 	contextFormats = []string{"json", "markdown", "both"}
 	matchers       = []string{"and", "ops"}
+	searchKinds    = []string{"all", "decision", "task", "symbol"}
 	workStates     = []string{
 		"PENDING", "IN_PROGRESS", "AWAITING_REVIEW", "BLOCKED", "FAILED", "DONE", "STALE", "SKIPPED",
 	}

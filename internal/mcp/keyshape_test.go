@@ -101,11 +101,6 @@ func TestNoToolResponseKeyContainsUppercase(t *testing.T) {
 				TaskID: fx.taskIDs[0], For: "edit",
 			})
 		}},
-		{"trace_explore", func() (any, any, error) {
-			return tracemcp.CallExplore(srv, ctx, tracemcp.ExploreInput{
-				TaskID: fx.taskIDs[0], Query: "keyshape",
-			})
-		}},
 	}
 
 	for _, c := range calls {

@@ -57,8 +57,8 @@ func toolListSchemas(t *testing.T) map[string]map[string]any {
 // must carry real enum/range keywords, not only free-text descriptions.
 func TestToolSchemasCarryEnumsAndRanges(t *testing.T) {
 	schemas := toolListSchemas(t)
-	if len(schemas) != 16 {
-		t.Fatalf("want 16 tools, got %d", len(schemas))
+	if len(schemas) != 15 {
+		t.Fatalf("want 15 tools, got %d", len(schemas))
 	}
 
 	enumCases := []struct {
@@ -68,7 +68,7 @@ func TestToolSchemasCarryEnumsAndRanges(t *testing.T) {
 		{"trace_gate", "for", []string{"edit", "done", "export"}},
 		{"trace_review", "result", []string{"PASS", "FAIL", "UNCERTAIN"}},
 		{"trace_search", "matcher", []string{"and", "ops"}},
-		{"trace_explore", "matcher", []string{"and", "ops"}},
+		{"trace_search", "kind", []string{"all", "decision", "task", "symbol"}},
 		{"trace_tasks", "work_state", []string{"PENDING", "IN_PROGRESS", "AWAITING_REVIEW", "BLOCKED", "FAILED", "DONE", "STALE", "SKIPPED"}},
 		{"trace_transition", "to_state", []string{"DONE", "BLOCKED", "FAILED"}},
 		{"trace_context", "format", []string{"json", "markdown", "both"}},
@@ -102,7 +102,6 @@ func TestToolSchemasCarryEnumsAndRanges(t *testing.T) {
 	}{
 		{"trace_search", "limit", 1, 64},
 		{"trace_tasks", "limit", 1, 500},
-		{"trace_explore", "limit", 1, 64},
 		{"trace_context", "depth", 1, 2},
 		{"trace_context", "max_layer", 1, 3},
 	}

@@ -265,6 +265,41 @@
       "title": "Loop 3: actor identity beyond claimed string (D1)",
       "body": "Actor is an unverified claim; authority checks trust --by. Harness signing or token-bound actor so user-authority cannot be claimed by an agent",
       "goal_id": ""
+    },
+    {
+      "id": "2468ad87-cfb1-40a0-a338-f46dc3c14426",
+      "short_id": "T37",
+      "title": "Loop 5: semantic rule-text contradiction detection",
+      "body": "D18 v1 is scope-overlap only; rule-text contradiction between overlapping decisions is not judged. Deterministic-first options (negation/antonym heuristics, must/never polarity) vs opt-in model check; advisory only, never block. Continues T31 framing.",
+      "goal_id": ""
+    },
+    {
+      "id": "9bbf3b93-d561-48be-a504-d823578c5f3e",
+      "short_id": "T36",
+      "title": "Loop 5 (human): Ali auth keygen + relate 8 user conflict pairs",
+      "body": "Human step: Ali runs trace auth keygen (private key outside repo) to enable user-identity enforcement (D17; not enabled in dogfood store yet, would lock him out), then relates the 8 remaining possible-conflict pairs that touch user-authority decisions and agents may not relate: D1-D2, D16-D2, D18-D2, D2-D22, D2-D7, D4-D5, D4-D6, D5-D6. Count is 8, not 7: superseding D3 removed D2-D3 but D22-D2 is new and agent relate to user-authority D2 is refused.",
+      "goal_id": ""
+    },
+    {
+      "id": "a29b8253-2286-4e7b-b5eb-4deff8779ffe",
+      "short_id": "T40",
+      "title": "Loop 5: tag v0.1.0 after merge",
+      "body": "After strip/decision-core merges: tag v0.1.0 to trigger goreleaser release per D15 (checksums, CGO truth in install docs); verify release archives for both binaries.",
+      "goal_id": ""
+    },
+    {
+      "id": "ba3bfdf6-2aec-4203-a553-804568f595bd",
+      "short_id": "T38",
+      "title": "Loop 5: extract as MCP tool?",
+      "body": "D20 extract is CLI-only (no store access, MCP registry locked at 15 tools after D21 demotion). Decide whether trace_extract earns a 16th tool or stays CLI; if added, registry/descriptions/instructions/tests move together.",
+      "goal_id": ""
+    },
+    {
+      "id": "dbd2d511-0805-4a01-bd57-da4767d06cb4",
+      "short_id": "T39",
+      "title": "Loop 5: commit decision-files projection dir?",
+      "body": "D22: decision files are a reviewable projection, graph.json canonical. Decide whether to commit an exported projection dir (e.g. trace/decisions/) for PR diffs, and if so add a freshness check (re-export byte-identical) so it cannot drift from graph.json.",
+      "goal_id": ""
     }
   ],
   "decisions": [
@@ -361,7 +396,8 @@
       "rule": "SQLite store is source of truth; seed JSON is portable form; decision files deferred",
       "decided_by": "agent:muse",
       "change_authority": "provisional",
-      "lifecycle": "accepted",
+      "lifecycle": "superseded",
+      "superseded_by_id": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
       "applies_to": [
         "internal/domain/**",
         "internal/store/**"
@@ -412,6 +448,22 @@
       "applies_to": [
         "cmd/**",
         "internal/domain/**"
+      ]
+    },
+    {
+      "id": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
+      "short_id": "D22",
+      "title": "Decision files are a reviewable projection, graph.json canonical",
+      "body": "D3 deferred decision files as provisional; T34 revisited and e3d6018 shipped export/import-files, so the deferral is settled: PR-diffable projection without splitting truth",
+      "layer": 1,
+      "rule": "SQLite store stays source of truth and trace/graph.json stays the canonical portable form; per-decision markdown files are a reviewable projection only (deterministic export, import never overwrites, decisions only — no tasks/links/events), never a second source of truth to hand-edit",
+      "decided_by": "agent:muse",
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "cmd/trace/decisions_files.go",
+        "internal/domain/decision_files.go",
+        "trace/**"
       ]
     },
     {
@@ -469,7 +521,7 @@
       "short_id": "D14",
       "title": "Seed merge never overwrites",
       "body": "Dogfood store and committed graph diverged in Loop 1; merge must reconcile old+new without silently destroying either side",
-      "parent_id": "7ca8006b-1a41-40ae-9f48-2da9449eee54",
+      "parent_id": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
       "layer": 2,
       "rule": "seed import --merge unions into an existing store without overwriting: identical records skip, differing same-id records are reported conflicts (stored row unchanged), new records insert preserving short ids; trace/graph.json is the committed portable form, .trace/ never commits",
       "decided_by": "agent:muse",
@@ -520,7 +572,7 @@
       "short_id": "D19",
       "title": "Seed export carries flight-recorder events by default",
       "body": "Opt-in history meant the committed graph silently dropped the recorder trail; payload sensitivity is the opt-out case, not the default",
-      "parent_id": "7ca8006b-1a41-40ae-9f48-2da9449eee54",
+      "parent_id": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
       "layer": 2,
       "rule": "seed export includes events unless --no-events; clones inherit why decisions changed, not just current state",
       "decided_by": "agent:muse",
@@ -529,6 +581,56 @@
       "applies_to": [
         "cmd/**",
         "trace/**"
+      ]
+    },
+    {
+      "id": "b4e2feb0-daec-4057-8f7c-b1270de8dcbf",
+      "short_id": "D21",
+      "title": "Retrieval demoted: decisions-first, no explore",
+      "body": "Explore only composed context+search+why and invited knowledge-graph drift against D6 (T32); demotion cut 1451 production lines and took MCP to 15 tools (e7a7fb1, c53aa22, aa2dcc8)",
+      "parent_id": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
+      "layer": 2,
+      "rule": "Search ranks decisions first (--kind symbol is the code-lookup escape hatch), explore/neighborhood/project-graph surfaces stay removed, and the context packet is governing rules plus linked provenance only — no graph expansion; compose search, then why, then impact instead of adding retrieval surfaces",
+      "decided_by": "agent:muse",
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "internal/compiler/**",
+        "internal/mcp/tools_context.go",
+        "internal/mcp/tools_search.go",
+        "internal/retrieval/**"
+      ]
+    },
+    {
+      "id": "808497c8-7241-47bd-88da-514548592306",
+      "short_id": "D23",
+      "title": "MCP stdio drains queued requests on EOF",
+      "body": "Dropping queued requests on EOF silently loses tool results at session end (T35, 2575fc6)",
+      "parent_id": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
+      "layer": 2,
+      "rule": "The trace-mcp stdio server drains queued/in-flight requests on stdin EOF instead of dropping them; a client that pipelines requests then closes stdin still gets every response",
+      "decided_by": "agent:muse",
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "internal/mcp/server.go",
+        "internal/mcp/stdio_drain.go"
+      ]
+    },
+    {
+      "id": "7a90df07-4763-467d-a235-c4bf146a9367",
+      "short_id": "D20",
+      "title": "Capture extraction proposes, never writes",
+      "body": "Hand-writing every skeleton was the capture bottleneck (T33), but auto-writing mined guesses would violate recorder honesty (D2) and mint unconfirmed rules; extraction proposes, confirmation decides (f600b94)",
+      "parent_id": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
+      "layer": 3,
+      "rule": "trace extract mines decision candidates deterministically (heuristics only, no LLM, no store access) from git ranges, markdown/ADR files, or transcript text and emits batch-capture markdown with source/confidence comments; it never writes decisions — a human/agent reviews, then decide --from-file --dry-run confirms",
+      "decided_by": "agent:muse",
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "cmd/trace/decide_batch.go",
+        "cmd/trace/extract.go"
       ]
     }
   ],
@@ -907,6 +1009,60 @@
       "source_type": "USER_ASSERTED"
     },
     {
+      "rel": "decision_affects_task",
+      "from": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
+      "to": "176880a2-bc8a-4cfa-b229-ef96843a3deb",
+      "source_type": "USER_ASSERTED"
+    },
+    {
+      "rel": "decision_affects_task",
+      "from": "7a90df07-4763-467d-a235-c4bf146a9367",
+      "to": "a6c5c771-6c85-4504-a3c8-15cc156022aa",
+      "source_type": "USER_ASSERTED"
+    },
+    {
+      "rel": "decision_affects_task",
+      "from": "b4e2feb0-daec-4057-8f7c-b1270de8dcbf",
+      "to": "3af36dd5-d4df-4b33-9cb2-56dea8eca984",
+      "source_type": "USER_ASSERTED"
+    },
+    {
+      "rel": "decision_affects_task",
+      "from": "808497c8-7241-47bd-88da-514548592306",
+      "to": "5397e9e2-9dfd-4e73-be8b-ffbba8069c33",
+      "source_type": "USER_ASSERTED"
+    },
+    {
+      "rel": "decision_affects_task",
+      "from": "595e113c-8212-41ac-a629-66234e9b5c44",
+      "to": "a29b8253-2286-4e7b-b5eb-4deff8779ffe",
+      "source_type": "USER_ASSERTED"
+    },
+    {
+      "rel": "decision_affects_task",
+      "from": "28f2f352-45cd-4339-b863-da58dbd84a11",
+      "to": "2468ad87-cfb1-40a0-a338-f46dc3c14426",
+      "source_type": "USER_ASSERTED"
+    },
+    {
+      "rel": "decision_affects_task",
+      "from": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
+      "to": "dbd2d511-0805-4a01-bd57-da4767d06cb4",
+      "source_type": "USER_ASSERTED"
+    },
+    {
+      "rel": "decision_affects_task",
+      "from": "7a90df07-4763-467d-a235-c4bf146a9367",
+      "to": "ba3bfdf6-2aec-4203-a553-804568f595bd",
+      "source_type": "USER_ASSERTED"
+    },
+    {
+      "rel": "decision_affects_task",
+      "from": "a598a893-4b55-4996-810c-540aff8be760",
+      "to": "9bbf3b93-d561-48be-a504-d823578c5f3e",
+      "source_type": "USER_ASSERTED"
+    },
+    {
       "rel": "discovery_mentions_task",
       "from": "d262e6bf-eaa0-4b28-ac96-b10a2a8de7af",
       "to": "cdd8acbf-6144-4789-b0b1-abd6a24dadb5",
@@ -1202,9 +1358,89 @@
       "from_id": "45d0dc6d-9cd3-4101-810e-65df624d0211",
       "to_id": "ca0b70cd-bad8-453a-bd88-e5ec5bfe2256",
       "kind": "constrains"
+    },
+    {
+      "from_id": "7a90df07-4763-467d-a235-c4bf146a9367",
+      "to_id": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
+      "kind": "refines"
+    },
+    {
+      "from_id": "b4e2feb0-daec-4057-8f7c-b1270de8dcbf",
+      "to_id": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
+      "kind": "refines"
+    },
+    {
+      "from_id": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
+      "to_id": "7ca8006b-1a41-40ae-9f48-2da9449eee54",
+      "kind": "supersedes"
+    },
+    {
+      "from_id": "808497c8-7241-47bd-88da-514548592306",
+      "to_id": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
+      "kind": "refines"
+    },
+    {
+      "from_id": "808497c8-7241-47bd-88da-514548592306",
+      "to_id": "ca0b70cd-bad8-453a-bd88-e5ec5bfe2256",
+      "kind": "constrains"
+    },
+    {
+      "from_id": "b4e2feb0-daec-4057-8f7c-b1270de8dcbf",
+      "to_id": "037626b4-0a9d-4212-a8fa-13bc73da2451",
+      "kind": "constrains"
+    },
+    {
+      "from_id": "b4e2feb0-daec-4057-8f7c-b1270de8dcbf",
+      "to_id": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
+      "kind": "constrains"
+    },
+    {
+      "from_id": "b4e2feb0-daec-4057-8f7c-b1270de8dcbf",
+      "to_id": "a598a893-4b55-4996-810c-540aff8be760",
+      "kind": "constrains"
+    },
+    {
+      "from_id": "b4e2feb0-daec-4057-8f7c-b1270de8dcbf",
+      "to_id": "ca0b70cd-bad8-453a-bd88-e5ec5bfe2256",
+      "kind": "constrains"
+    },
+    {
+      "from_id": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
+      "to_id": "025c713a-a3ce-4af9-9a48-e562e2f7a3b1",
+      "kind": "constrains"
+    },
+    {
+      "from_id": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
+      "to_id": "060cedb7-84e2-4e37-b28e-3f63463fb115",
+      "kind": "constrains"
+    },
+    {
+      "from_id": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
+      "to_id": "28f2f352-45cd-4339-b863-da58dbd84a11",
+      "kind": "constrains"
+    },
+    {
+      "from_id": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
+      "to_id": "fb6ab0e1-f58a-40f8-b224-494bcf78cb15",
+      "kind": "constrains"
+    },
+    {
+      "from_id": "808497c8-7241-47bd-88da-514548592306",
+      "to_id": "037626b4-0a9d-4212-a8fa-13bc73da2451",
+      "kind": "constrains"
+    },
+    {
+      "from_id": "808497c8-7241-47bd-88da-514548592306",
+      "to_id": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
+      "kind": "constrains"
+    },
+    {
+      "from_id": "808497c8-7241-47bd-88da-514548592306",
+      "to_id": "a598a893-4b55-4996-810c-540aff8be760",
+      "kind": "constrains"
     }
   ],
-  "exported_at_commit": "e2fba47efb09a3aded3f09ef56a728b6facce2b9",
+  "exported_at_commit": "2575fc67c9fec1610ca58858952073649d7d1712",
   "events": [
     {
       "id": "df9f8743-b6e7-45a9-8712-6dde6ff331af",
@@ -3262,6 +3498,884 @@
       "payload": {
         "actor": "agent:muse",
         "summary": "Loop 3 complete: retire/relayer+legacy curation, identity keypair, conflict warnings, output polish, events default"
+      }
+    },
+    {
+      "id": "daf67128-453c-46b4-8e05-4d41632cd910",
+      "ts": "2026-12-26T05:03:11.201103947Z",
+      "type": "session.started",
+      "entity_type": "session",
+      "entity_id": "loop4-stage5",
+      "payload": {
+        "actor": "agent:muse",
+        "session_id": "loop4-stage5",
+        "summary": "Loop 4 Stage 5 re-dogfood + close-out at 2575fc6: record D20-D23, close T32-T35, add Loop 5 candidates, regen graph.json, fresh-clone verify"
+      }
+    },
+    {
+      "id": "77ba471e-b116-4c31-a373-59fc73058e10",
+      "ts": "2026-12-26T05:03:13.198112158Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "7a90df07-4763-467d-a235-c4bf146a9367",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "layer": 3,
+        "lifecycle": "accepted",
+        "rule": "trace extract mines decision candidates deterministically (heuristics only, no LLM, no store access) from git ranges, markdown/ADR files, or transcript text and emits batch-capture markdown with source/confidence comments; it never writes decisions — a human/agent reviews, then decide --from-file --dry-run confirms",
+        "title": "Capture extraction proposes, never writes"
+      }
+    },
+    {
+      "id": "139e9483-bc56-4644-9678-d4327f114aff",
+      "ts": "2026-12-26T05:03:13.207762898Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "b4e2feb0-daec-4057-8f7c-b1270de8dcbf",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "rule": "Search ranks decisions first (--kind symbol is the code-lookup escape hatch), explore/neighborhood/project-graph surfaces stay removed, and the context packet is governing rules plus linked provenance only — no graph expansion; compose search, then why, then impact instead of adding retrieval surfaces",
+        "title": "Retrieval demoted: decisions-first, no explore"
+      }
+    },
+    {
+      "id": "3db6cf0f-db7f-438f-a62a-409a40fbacae",
+      "ts": "2026-12-26T05:03:14.77322365Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "layer": 1,
+        "lifecycle": "accepted",
+        "supersedes": "7ca8006b-1a41-40ae-9f48-2da9449eee54",
+        "title": "Decision files are a reviewable projection, graph.json canonical",
+        "trigger": "",
+        "why": "D3 deferred decision files as provisional; T34 revisited and e3d6018 shipped export/import-files, so the deferral is settled: PR-diffable projection without splitting truth"
+      }
+    },
+    {
+      "id": "63962401-cd17-4e49-b77e-b7d58fef1f9f",
+      "ts": "2026-12-26T05:03:14.775328446Z",
+      "type": "decision.superseded",
+      "entity_type": "decision",
+      "entity_id": "7ca8006b-1a41-40ae-9f48-2da9449eee54",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "provisional",
+        "layer": 1,
+        "lifecycle": "superseded",
+        "needs_review": [
+          "037626b4-0a9d-4212-a8fa-13bc73da2451",
+          "45d0dc6d-9cd3-4101-810e-65df624d0211"
+        ],
+        "superseded_by": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
+        "title": "SQLite source of truth for now",
+        "trigger": "",
+        "why": "D3 deferred decision files as provisional; T34 revisited and e3d6018 shipped export/import-files, so the deferral is settled: PR-diffable projection without splitting truth"
+      }
+    },
+    {
+      "id": "0c1e6d48-db53-4f1c-a14c-24b4d88a6df4",
+      "ts": "2026-12-26T05:03:16.727758468Z",
+      "type": "decision.reconfirmed",
+      "entity_type": "decision",
+      "entity_id": "037626b4-0a9d-4212-a8fa-13bc73da2451",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "title": "Seed merge never overwrites"
+      }
+    },
+    {
+      "id": "ba251686-8972-48f6-ae2d-ade78e4e650e",
+      "ts": "2026-12-26T05:03:16.790737507Z",
+      "type": "decision.reconfirmed",
+      "entity_type": "decision",
+      "entity_id": "45d0dc6d-9cd3-4101-810e-65df624d0211",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "title": "Seed export carries flight-recorder events by default"
+      }
+    },
+    {
+      "id": "c53c3962-66e0-4407-b427-46e310ec0aba",
+      "ts": "2026-12-26T05:03:16.868694473Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "808497c8-7241-47bd-88da-514548592306",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "rule": "The trace-mcp stdio server drains queued/in-flight requests on stdin EOF instead of dropping them; a client that pipelines requests then closes stdin still gets every response",
+        "title": "MCP stdio drains queued requests on EOF"
+      }
+    },
+    {
+      "id": "0b7c4ebf-6366-4400-9be3-d3e5810b1a02",
+      "ts": "2026-12-26T05:03:19.751447381Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "b4e2feb0-daec-4057-8f7c-b1270de8dcbf",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "kind": "constrains",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "title": "Retrieval demoted: decisions-first, no explore",
+        "to": "ca0b70cd-bad8-453a-bd88-e5ec5bfe2256",
+        "why": "Compose: different concerns, overlapping scopes; neither overrides the other (Loop 4 dogfood)"
+      }
+    },
+    {
+      "id": "ec8a09e8-2d83-4a41-a9a4-aeeb54406a26",
+      "ts": "2026-12-26T05:03:19.81112483Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "b4e2feb0-daec-4057-8f7c-b1270de8dcbf",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "kind": "constrains",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "title": "Retrieval demoted: decisions-first, no explore",
+        "to": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
+        "why": "Compose: different concerns, overlapping scopes; neither overrides the other (Loop 4 dogfood)"
+      }
+    },
+    {
+      "id": "36a13970-97a4-4944-a254-09c52c9d8a71",
+      "ts": "2026-12-26T05:03:19.868116071Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "b4e2feb0-daec-4057-8f7c-b1270de8dcbf",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "kind": "constrains",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "title": "Retrieval demoted: decisions-first, no explore",
+        "to": "037626b4-0a9d-4212-a8fa-13bc73da2451",
+        "why": "Compose: different concerns, overlapping scopes; neither overrides the other (Loop 4 dogfood)"
+      }
+    },
+    {
+      "id": "86a42159-9833-4b05-b13c-731ce93c7677",
+      "ts": "2026-12-26T05:03:19.927355232Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "b4e2feb0-daec-4057-8f7c-b1270de8dcbf",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "kind": "constrains",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "title": "Retrieval demoted: decisions-first, no explore",
+        "to": "a598a893-4b55-4996-810c-540aff8be760",
+        "why": "Compose: different concerns, overlapping scopes; neither overrides the other (Loop 4 dogfood)"
+      }
+    },
+    {
+      "id": "6a87425d-8d57-42a0-8fa6-96f3bf597202",
+      "ts": "2026-12-26T05:03:19.984218601Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "808497c8-7241-47bd-88da-514548592306",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "kind": "constrains",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "title": "MCP stdio drains queued requests on EOF",
+        "to": "ca0b70cd-bad8-453a-bd88-e5ec5bfe2256",
+        "why": "Compose: different concerns, overlapping scopes; neither overrides the other (Loop 4 dogfood)"
+      }
+    },
+    {
+      "id": "d3bee93d-dfa5-4989-9cf5-08513f0a071e",
+      "ts": "2026-12-26T05:03:20.039335812Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "808497c8-7241-47bd-88da-514548592306",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "kind": "constrains",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "title": "MCP stdio drains queued requests on EOF",
+        "to": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
+        "why": "Compose: different concerns, overlapping scopes; neither overrides the other (Loop 4 dogfood)"
+      }
+    },
+    {
+      "id": "0dc8efca-86c2-4152-b774-2aaf033e7090",
+      "ts": "2026-12-26T05:03:20.095125401Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "808497c8-7241-47bd-88da-514548592306",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "kind": "constrains",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "title": "MCP stdio drains queued requests on EOF",
+        "to": "037626b4-0a9d-4212-a8fa-13bc73da2451",
+        "why": "Compose: different concerns, overlapping scopes; neither overrides the other (Loop 4 dogfood)"
+      }
+    },
+    {
+      "id": "f7b77e02-e21e-4615-9174-d4681c745049",
+      "ts": "2026-12-26T05:03:20.152039977Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "808497c8-7241-47bd-88da-514548592306",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "kind": "constrains",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "title": "MCP stdio drains queued requests on EOF",
+        "to": "a598a893-4b55-4996-810c-540aff8be760",
+        "why": "Compose: different concerns, overlapping scopes; neither overrides the other (Loop 4 dogfood)"
+      }
+    },
+    {
+      "id": "1365cf17-2d82-4e1d-a2dd-959bb1cd5837",
+      "ts": "2026-12-26T05:03:20.251428267Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "kind": "constrains",
+        "layer": 1,
+        "lifecycle": "accepted",
+        "title": "Decision files are a reviewable projection, graph.json canonical",
+        "to": "060cedb7-84e2-4e37-b28e-3f63463fb115",
+        "why": "Compose: different concerns, overlapping scopes; neither overrides the other (Loop 4 dogfood)"
+      }
+    },
+    {
+      "id": "1d3250d2-8a65-4eb0-b371-5127e8dc5188",
+      "ts": "2026-12-26T05:03:20.310105706Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "kind": "constrains",
+        "layer": 1,
+        "lifecycle": "accepted",
+        "title": "Decision files are a reviewable projection, graph.json canonical",
+        "to": "fb6ab0e1-f58a-40f8-b224-494bcf78cb15",
+        "why": "Compose: different concerns, overlapping scopes; neither overrides the other (Loop 4 dogfood)"
+      }
+    },
+    {
+      "id": "0e32e6bf-b031-4207-bc25-9f9ef6d94dd0",
+      "ts": "2026-12-26T05:03:20.368942754Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "kind": "constrains",
+        "layer": 1,
+        "lifecycle": "accepted",
+        "title": "Decision files are a reviewable projection, graph.json canonical",
+        "to": "28f2f352-45cd-4339-b863-da58dbd84a11",
+        "why": "Compose: different concerns, overlapping scopes; neither overrides the other (Loop 4 dogfood)"
+      }
+    },
+    {
+      "id": "cc927138-9031-4461-8e49-3df203cea29d",
+      "ts": "2026-12-26T05:03:20.436580278Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "kind": "constrains",
+        "layer": 1,
+        "lifecycle": "accepted",
+        "title": "Decision files are a reviewable projection, graph.json canonical",
+        "to": "025c713a-a3ce-4af9-9a48-e562e2f7a3b1",
+        "why": "Compose: different concerns, overlapping scopes; neither overrides the other (Loop 4 dogfood)"
+      }
+    },
+    {
+      "id": "d1c990da-b68f-48d3-a278-f4c685a809a6",
+      "ts": "2026-12-26T05:04:01.287585181Z",
+      "type": "command.run",
+      "entity_type": "session",
+      "entity_id": "loop4-stage5",
+      "payload": {
+        "actor": "agent:muse",
+        "known_failures": 5,
+        "session_id": "loop4-stage5",
+        "summary": "go vet ./... clean; go test ./... green except 5 known sandbox git-hook failures (core.hooksPath=/dev/null)",
+        "tool": "go test"
+      }
+    },
+    {
+      "id": "f24e181c-4bc0-4eab-9150-9b18b3330756",
+      "ts": "2026-12-26T05:05:03.373086145Z",
+      "type": "entity.linked",
+      "entity_type": "decision",
+      "entity_id": "b4e2feb0-daec-4057-8f7c-b1270de8dcbf",
+      "payload": {
+        "from_id": "b4e2feb0-daec-4057-8f7c-b1270de8dcbf",
+        "from_type": "decision",
+        "rel": "decision_affects_task",
+        "to_id": "3af36dd5-d4df-4b33-9cb2-56dea8eca984",
+        "to_type": "task"
+      }
+    },
+    {
+      "id": "e5993cf5-3426-4824-8775-177896c6b9c1",
+      "ts": "2026-12-26T05:05:03.445314172Z",
+      "type": "entity.linked",
+      "entity_type": "decision",
+      "entity_id": "7a90df07-4763-467d-a235-c4bf146a9367",
+      "payload": {
+        "from_id": "7a90df07-4763-467d-a235-c4bf146a9367",
+        "from_type": "decision",
+        "rel": "decision_affects_task",
+        "to_id": "a6c5c771-6c85-4504-a3c8-15cc156022aa",
+        "to_type": "task"
+      }
+    },
+    {
+      "id": "2b6b258d-97b6-4c90-8cf6-840e62fe5555",
+      "ts": "2026-12-26T05:05:03.512268931Z",
+      "type": "entity.linked",
+      "entity_type": "decision",
+      "entity_id": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
+      "payload": {
+        "from_id": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
+        "from_type": "decision",
+        "rel": "decision_affects_task",
+        "to_id": "176880a2-bc8a-4cfa-b229-ef96843a3deb",
+        "to_type": "task"
+      }
+    },
+    {
+      "id": "8c06d4d9-6a5c-4f5b-a132-79f36ecfb721",
+      "ts": "2026-12-26T05:05:03.577374669Z",
+      "type": "entity.linked",
+      "entity_type": "decision",
+      "entity_id": "808497c8-7241-47bd-88da-514548592306",
+      "payload": {
+        "from_id": "808497c8-7241-47bd-88da-514548592306",
+        "from_type": "decision",
+        "rel": "decision_affects_task",
+        "to_id": "5397e9e2-9dfd-4e73-be8b-ffbba8069c33",
+        "to_type": "task"
+      }
+    },
+    {
+      "id": "9ba21b8d-acda-4884-b16f-eb884123bcef",
+      "ts": "2026-12-26T05:05:06.466491409Z",
+      "type": "task.transition",
+      "entity_type": "task",
+      "entity_id": "3af36dd5-d4df-4b33-9cb2-56dea8eca984",
+      "payload": {
+        "actor": "agent:muse",
+        "evidence_ids": [],
+        "from": "PENDING",
+        "reason": "Loop 4 implementation landed; closing in Stage 5 re-dogfood",
+        "to": "IN_PROGRESS"
+      }
+    },
+    {
+      "id": "c9e41b75-ff0d-44d9-83d2-63966ea8dc03",
+      "ts": "2026-12-26T05:05:06.531944117Z",
+      "type": "task.transition",
+      "entity_type": "task",
+      "entity_id": "3af36dd5-d4df-4b33-9cb2-56dea8eca984",
+      "payload": {
+        "actor": "agent:muse",
+        "evidence_ids": [],
+        "from": "IN_PROGRESS",
+        "reason": "Demoted in e7a7fb1 (decisions-first search + --kind), c53aa22 (explore/neighborhood/project-graph removed, MCP 15 tools), aa2dcc8 (packet=rules+provenance); recorded as D21.",
+        "to": "AWAITING_REVIEW"
+      }
+    },
+    {
+      "id": "75afd98b-c2c8-42ff-8858-dcd3a0dbfa16",
+      "ts": "2026-12-26T05:05:06.599469382Z",
+      "type": "entity.created",
+      "entity_type": "review",
+      "entity_id": "f5c8f8ac-0668-4d13-961e-1c177cfb5666",
+      "payload": {
+        "title": "Loop 4 close-out review T32"
+      }
+    },
+    {
+      "id": "1aec03b6-53a4-4e8c-baa9-2c19dd1a25dd",
+      "ts": "2026-12-26T05:05:06.705126791Z",
+      "type": "entity.linked",
+      "entity_type": "review",
+      "entity_id": "f5c8f8ac-0668-4d13-961e-1c177cfb5666",
+      "payload": {
+        "from_id": "f5c8f8ac-0668-4d13-961e-1c177cfb5666",
+        "from_type": "review",
+        "rel": "review_judges_task",
+        "to_id": "3af36dd5-d4df-4b33-9cb2-56dea8eca984",
+        "to_type": "task"
+      }
+    },
+    {
+      "id": "4f3bd653-ad52-4e6b-8ede-914aa8c5e000",
+      "ts": "2026-12-26T05:05:06.775668279Z",
+      "type": "review.result",
+      "entity_type": "review",
+      "entity_id": "f5c8f8ac-0668-4d13-961e-1c177cfb5666",
+      "payload": {
+        "actor": "agent:muse",
+        "reason": "Demoted in e7a7fb1 (decisions-first search + --kind), c53aa22 (explore/neighborhood/project-graph removed, MCP 15 tools), aa2dcc8 (packet=rules+provenance); recorded as D21. Suite: vet clean, go test green except 5 known sandbox git-hook failures.",
+        "result": "PASS"
+      }
+    },
+    {
+      "id": "1a8acf2f-1a54-4617-befa-206d7d824648",
+      "ts": "2026-12-26T05:05:13.868167748Z",
+      "type": "task.transition",
+      "entity_type": "task",
+      "entity_id": "3af36dd5-d4df-4b33-9cb2-56dea8eca984",
+      "payload": {
+        "actor": "agent:muse",
+        "allow_operator_done": true,
+        "evidence_ids": [],
+        "from": "AWAITING_REVIEW",
+        "reason": "Demoted in e7a7fb1 (decisions-first search + --kind), c53aa22 (explore/neighborhood/project-graph removed, MCP 15 tools), aa2dcc8 (packet=rules+provenance); recorded as D21.",
+        "review_id": "f5c8f8ac-0668-4d13-961e-1c177cfb5666",
+        "to": "DONE"
+      }
+    },
+    {
+      "id": "a1464a3a-fbc2-451e-a0e0-c8472f84870c",
+      "ts": "2026-12-26T05:05:13.969847864Z",
+      "type": "task.transition",
+      "entity_type": "task",
+      "entity_id": "a6c5c771-6c85-4504-a3c8-15cc156022aa",
+      "payload": {
+        "actor": "agent:muse",
+        "evidence_ids": [],
+        "from": "PENDING",
+        "reason": "Loop 4 implementation landed; closing in Stage 5 re-dogfood",
+        "to": "IN_PROGRESS"
+      }
+    },
+    {
+      "id": "7976f1a4-8316-4cc5-9439-df96b1968137",
+      "ts": "2026-12-26T05:05:14.031189468Z",
+      "type": "task.transition",
+      "entity_type": "task",
+      "entity_id": "a6c5c771-6c85-4504-a3c8-15cc156022aa",
+      "payload": {
+        "actor": "agent:muse",
+        "evidence_ids": [],
+        "from": "IN_PROGRESS",
+        "reason": "Extract shipped f600b94: deterministic git/file/transcript candidates as batch markdown, never writes; recorded as D20.",
+        "to": "AWAITING_REVIEW"
+      }
+    },
+    {
+      "id": "350f1d49-3249-4a51-a6e7-0de333a9272a",
+      "ts": "2026-12-26T05:05:14.095659813Z",
+      "type": "entity.created",
+      "entity_type": "review",
+      "entity_id": "a811547c-3f42-4845-ba55-7c0ccea7b046",
+      "payload": {
+        "title": "Loop 4 close-out review T33"
+      }
+    },
+    {
+      "id": "8699eff1-f723-4981-989e-6fe270dd94e2",
+      "ts": "2026-12-26T05:05:14.186782649Z",
+      "type": "entity.linked",
+      "entity_type": "review",
+      "entity_id": "a811547c-3f42-4845-ba55-7c0ccea7b046",
+      "payload": {
+        "from_id": "a811547c-3f42-4845-ba55-7c0ccea7b046",
+        "from_type": "review",
+        "rel": "review_judges_task",
+        "to_id": "a6c5c771-6c85-4504-a3c8-15cc156022aa",
+        "to_type": "task"
+      }
+    },
+    {
+      "id": "cc7b4e6d-9932-4309-a63a-bca58dc5ceda",
+      "ts": "2026-12-26T05:05:14.251604301Z",
+      "type": "review.result",
+      "entity_type": "review",
+      "entity_id": "a811547c-3f42-4845-ba55-7c0ccea7b046",
+      "payload": {
+        "actor": "agent:muse",
+        "reason": "Extract shipped f600b94: deterministic git/file/transcript candidates as batch markdown, never writes; recorded as D20. Suite: vet clean, go test green except 5 known sandbox git-hook failures.",
+        "result": "PASS"
+      }
+    },
+    {
+      "id": "ab065e36-75b6-4d38-aa5e-21b65898eb57",
+      "ts": "2026-12-26T05:05:21.269053412Z",
+      "type": "task.transition",
+      "entity_type": "task",
+      "entity_id": "a6c5c771-6c85-4504-a3c8-15cc156022aa",
+      "payload": {
+        "actor": "agent:muse",
+        "allow_operator_done": true,
+        "evidence_ids": [],
+        "from": "AWAITING_REVIEW",
+        "reason": "Extract shipped f600b94: deterministic git/file/transcript candidates as batch markdown, never writes; recorded as D20.",
+        "review_id": "a811547c-3f42-4845-ba55-7c0ccea7b046",
+        "to": "DONE"
+      }
+    },
+    {
+      "id": "cae400ea-8ca3-4245-9571-b66b6d8c3d0f",
+      "ts": "2026-12-26T05:05:21.329635387Z",
+      "type": "task.transition",
+      "entity_type": "task",
+      "entity_id": "176880a2-bc8a-4cfa-b229-ef96843a3deb",
+      "payload": {
+        "actor": "agent:muse",
+        "evidence_ids": [],
+        "from": "PENDING",
+        "reason": "Loop 4 implementation landed; closing in Stage 5 re-dogfood",
+        "to": "IN_PROGRESS"
+      }
+    },
+    {
+      "id": "c986c3d2-e142-4cad-9f4d-75e205ba2873",
+      "ts": "2026-12-26T05:05:21.389613235Z",
+      "type": "task.transition",
+      "entity_type": "task",
+      "entity_id": "176880a2-bc8a-4cfa-b229-ef96843a3deb",
+      "payload": {
+        "actor": "agent:muse",
+        "evidence_ids": [],
+        "from": "IN_PROGRESS",
+        "reason": "Decision files shipped e3d6018 as reviewable projection, graph.json canonical; D3 superseded by D22 (provisional, agent authority allowed), D14/D19 reconfirmed.",
+        "to": "AWAITING_REVIEW"
+      }
+    },
+    {
+      "id": "9e612312-3605-49c9-8781-069aa83a8917",
+      "ts": "2026-12-26T05:05:21.448370544Z",
+      "type": "entity.created",
+      "entity_type": "review",
+      "entity_id": "bacb8bcb-73d8-40d2-b798-0b8de18ad60f",
+      "payload": {
+        "title": "Loop 4 close-out review T34"
+      }
+    },
+    {
+      "id": "20743111-e565-47d7-84ac-58dc874ade7b",
+      "ts": "2026-12-26T05:05:21.536618871Z",
+      "type": "entity.linked",
+      "entity_type": "review",
+      "entity_id": "bacb8bcb-73d8-40d2-b798-0b8de18ad60f",
+      "payload": {
+        "from_id": "bacb8bcb-73d8-40d2-b798-0b8de18ad60f",
+        "from_type": "review",
+        "rel": "review_judges_task",
+        "to_id": "176880a2-bc8a-4cfa-b229-ef96843a3deb",
+        "to_type": "task"
+      }
+    },
+    {
+      "id": "07f7df4a-4a42-44c6-9a30-ac176d9bf21f",
+      "ts": "2026-12-26T05:05:21.598433874Z",
+      "type": "review.result",
+      "entity_type": "review",
+      "entity_id": "bacb8bcb-73d8-40d2-b798-0b8de18ad60f",
+      "payload": {
+        "actor": "agent:muse",
+        "reason": "Decision files shipped e3d6018 as reviewable projection, graph.json canonical; D3 superseded by D22 (provisional, agent authority allowed), D14/D19 reconfirmed. Suite: vet clean, go test green except 5 known sandbox git-hook failures.",
+        "result": "PASS"
+      }
+    },
+    {
+      "id": "754de654-e24f-468f-aac0-11a780f5aa87",
+      "ts": "2026-12-26T05:05:28.296812391Z",
+      "type": "task.transition",
+      "entity_type": "task",
+      "entity_id": "176880a2-bc8a-4cfa-b229-ef96843a3deb",
+      "payload": {
+        "actor": "agent:muse",
+        "allow_operator_done": true,
+        "evidence_ids": [],
+        "from": "AWAITING_REVIEW",
+        "reason": "Decision files shipped e3d6018 as reviewable projection, graph.json canonical; D3 superseded by D22 (provisional, agent authority allowed), D14/D19 reconfirmed.",
+        "review_id": "bacb8bcb-73d8-40d2-b798-0b8de18ad60f",
+        "to": "DONE"
+      }
+    },
+    {
+      "id": "ad7b0dba-b0a0-4bea-9ad3-991490f912cc",
+      "ts": "2026-12-26T05:05:28.358368827Z",
+      "type": "task.transition",
+      "entity_type": "task",
+      "entity_id": "5397e9e2-9dfd-4e73-be8b-ffbba8069c33",
+      "payload": {
+        "actor": "agent:muse",
+        "evidence_ids": [],
+        "from": "PENDING",
+        "reason": "Loop 4 implementation landed; closing in Stage 5 re-dogfood",
+        "to": "IN_PROGRESS"
+      }
+    },
+    {
+      "id": "fb9a2a6b-bcf0-47c8-a42a-9a48dcb23763",
+      "ts": "2026-12-26T05:05:28.419398883Z",
+      "type": "task.transition",
+      "entity_type": "task",
+      "entity_id": "5397e9e2-9dfd-4e73-be8b-ffbba8069c33",
+      "payload": {
+        "actor": "agent:muse",
+        "evidence_ids": [],
+        "from": "IN_PROGRESS",
+        "reason": "MCP EOF drain shipped 2575fc6 with stdio_drain tests; recorded as D23.",
+        "to": "AWAITING_REVIEW"
+      }
+    },
+    {
+      "id": "d51af4f6-4bef-4255-b68d-43b5154749a8",
+      "ts": "2026-12-26T05:05:28.484981586Z",
+      "type": "entity.created",
+      "entity_type": "review",
+      "entity_id": "8c528353-00b1-4bae-91ec-2aed756ec5e9",
+      "payload": {
+        "title": "Loop 4 close-out review T35"
+      }
+    },
+    {
+      "id": "59f3883a-7f40-438f-8786-b06c67de5226",
+      "ts": "2026-12-26T05:05:28.57945093Z",
+      "type": "entity.linked",
+      "entity_type": "review",
+      "entity_id": "8c528353-00b1-4bae-91ec-2aed756ec5e9",
+      "payload": {
+        "from_id": "8c528353-00b1-4bae-91ec-2aed756ec5e9",
+        "from_type": "review",
+        "rel": "review_judges_task",
+        "to_id": "5397e9e2-9dfd-4e73-be8b-ffbba8069c33",
+        "to_type": "task"
+      }
+    },
+    {
+      "id": "bd972bbd-361c-47f5-97ae-32311586e117",
+      "ts": "2026-12-26T05:05:28.64446485Z",
+      "type": "review.result",
+      "entity_type": "review",
+      "entity_id": "8c528353-00b1-4bae-91ec-2aed756ec5e9",
+      "payload": {
+        "actor": "agent:muse",
+        "reason": "MCP EOF drain shipped 2575fc6 with stdio_drain tests; recorded as D23. Suite: vet clean, go test green except 5 known sandbox git-hook failures.",
+        "result": "PASS"
+      }
+    },
+    {
+      "id": "f0d044d4-8123-479d-bd0b-7e5ad3d59ec5",
+      "ts": "2026-12-26T05:05:35.896806351Z",
+      "type": "task.transition",
+      "entity_type": "task",
+      "entity_id": "5397e9e2-9dfd-4e73-be8b-ffbba8069c33",
+      "payload": {
+        "actor": "agent:muse",
+        "allow_operator_done": true,
+        "evidence_ids": [],
+        "from": "AWAITING_REVIEW",
+        "reason": "MCP EOF drain shipped 2575fc6 with stdio_drain tests; recorded as D23.",
+        "review_id": "8c528353-00b1-4bae-91ec-2aed756ec5e9",
+        "to": "DONE"
+      }
+    },
+    {
+      "id": "719ad1ce-2188-4601-bb31-e6fd995781b3",
+      "ts": "2026-12-26T05:05:44.190519012Z",
+      "type": "entity.created",
+      "entity_type": "task",
+      "entity_id": "9bbf3b93-d561-48be-a504-d823578c5f3e",
+      "payload": {
+        "actor": "agent:muse",
+        "title": "Loop 5 (human): Ali auth keygen + relate 8 user conflict pairs"
+      }
+    },
+    {
+      "id": "d0c6e02f-7d79-46c8-8308-e5f3e07ae761",
+      "ts": "2026-12-26T05:05:44.261928421Z",
+      "type": "entity.created",
+      "entity_type": "task",
+      "entity_id": "2468ad87-cfb1-40a0-a338-f46dc3c14426",
+      "payload": {
+        "actor": "agent:muse",
+        "title": "Loop 5: semantic rule-text contradiction detection"
+      }
+    },
+    {
+      "id": "ee7970f9-e263-41bf-bb61-234796629666",
+      "ts": "2026-12-26T05:05:44.373515441Z",
+      "type": "entity.created",
+      "entity_type": "task",
+      "entity_id": "ba3bfdf6-2aec-4203-a553-804568f595bd",
+      "payload": {
+        "actor": "agent:muse",
+        "title": "Loop 5: extract as MCP tool?"
+      }
+    },
+    {
+      "id": "3d3506a9-4b86-4fc1-b19f-36c07a51e580",
+      "ts": "2026-12-26T05:05:44.437300718Z",
+      "type": "entity.created",
+      "entity_type": "task",
+      "entity_id": "dbd2d511-0805-4a01-bd57-da4767d06cb4",
+      "payload": {
+        "actor": "agent:muse",
+        "title": "Loop 5: commit decision-files projection dir?"
+      }
+    },
+    {
+      "id": "63f51978-291e-4683-a69e-c913e3735f51",
+      "ts": "2026-12-26T05:05:44.500163403Z",
+      "type": "entity.created",
+      "entity_type": "task",
+      "entity_id": "a29b8253-2286-4e7b-b5eb-4deff8779ffe",
+      "payload": {
+        "actor": "agent:muse",
+        "title": "Loop 5: tag v0.1.0 after merge"
+      }
+    },
+    {
+      "id": "4725259a-7f17-457c-ba3c-78dc14592437",
+      "ts": "2026-12-26T05:05:47.751080074Z",
+      "type": "entity.linked",
+      "entity_type": "decision",
+      "entity_id": "a598a893-4b55-4996-810c-540aff8be760",
+      "payload": {
+        "from_id": "a598a893-4b55-4996-810c-540aff8be760",
+        "from_type": "decision",
+        "rel": "decision_affects_task",
+        "to_id": "9bbf3b93-d561-48be-a504-d823578c5f3e",
+        "to_type": "task"
+      }
+    },
+    {
+      "id": "2650526c-9868-493c-9bc5-26af4a179298",
+      "ts": "2026-12-26T05:05:47.809619436Z",
+      "type": "entity.linked",
+      "entity_type": "decision",
+      "entity_id": "28f2f352-45cd-4339-b863-da58dbd84a11",
+      "payload": {
+        "from_id": "28f2f352-45cd-4339-b863-da58dbd84a11",
+        "from_type": "decision",
+        "rel": "decision_affects_task",
+        "to_id": "2468ad87-cfb1-40a0-a338-f46dc3c14426",
+        "to_type": "task"
+      }
+    },
+    {
+      "id": "cef1c842-a34c-4ddc-b689-5ede9c266685",
+      "ts": "2026-12-26T05:05:47.867427682Z",
+      "type": "entity.linked",
+      "entity_type": "decision",
+      "entity_id": "7a90df07-4763-467d-a235-c4bf146a9367",
+      "payload": {
+        "from_id": "7a90df07-4763-467d-a235-c4bf146a9367",
+        "from_type": "decision",
+        "rel": "decision_affects_task",
+        "to_id": "ba3bfdf6-2aec-4203-a553-804568f595bd",
+        "to_type": "task"
+      }
+    },
+    {
+      "id": "11ee5291-a910-4ba3-a9ce-4aa751d90f9e",
+      "ts": "2026-12-26T05:05:47.924701907Z",
+      "type": "entity.linked",
+      "entity_type": "decision",
+      "entity_id": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
+      "payload": {
+        "from_id": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
+        "from_type": "decision",
+        "rel": "decision_affects_task",
+        "to_id": "dbd2d511-0805-4a01-bd57-da4767d06cb4",
+        "to_type": "task"
+      }
+    },
+    {
+      "id": "886aaec5-db5f-456d-8472-ac8566ba7bca",
+      "ts": "2026-12-26T05:05:47.986640155Z",
+      "type": "entity.linked",
+      "entity_type": "decision",
+      "entity_id": "595e113c-8212-41ac-a629-66234e9b5c44",
+      "payload": {
+        "from_id": "595e113c-8212-41ac-a629-66234e9b5c44",
+        "from_type": "decision",
+        "rel": "decision_affects_task",
+        "to_id": "a29b8253-2286-4e7b-b5eb-4deff8779ffe",
+        "to_type": "task"
+      }
+    },
+    {
+      "id": "5c2f6aad-f02e-40a1-951b-f4876fd09982",
+      "ts": "2026-12-26T05:05:48.04879576Z",
+      "type": "agent.note",
+      "entity_type": "session",
+      "entity_id": "loop4-stage5",
+      "payload": {
+        "actor": "agent:muse",
+        "session_id": "loop4-stage5",
+        "summary": "Conflicts: 8 pairs remain, all touching user-authority decisions (agent relate refused for D2); D2-D3 resolved by D22 supersession, D2-D22 new. Human relate task T36."
+      }
+    },
+    {
+      "id": "c2540e56-40c5-4e45-aef3-0222efeff3ff",
+      "ts": "2026-12-26T05:06:03.121844271Z",
+      "type": "command.run",
+      "entity_type": "session",
+      "entity_id": "loop4-stage5",
+      "payload": {
+        "actor": "agent:muse",
+        "session_id": "loop4-stage5",
+        "summary": "Fresh-clone verify: seed import reproduces decision tree identical, core-rules markdown identical, conflicts 8=8, tasks 40; clone timeline 271 vs origin 222 (import re-emits 49 entity.linked events on top of 222 imported); rules --core --check passes"
+      }
+    },
+    {
+      "id": "d1e5391c-ca7a-492e-9fe5-a96195ec1ca4",
+      "ts": "2026-12-26T05:06:03.178398617Z",
+      "type": "session.ended",
+      "entity_type": "session",
+      "entity_id": "loop4-stage5",
+      "payload": {
+        "actor": "agent:muse",
+        "session_id": "loop4-stage5",
+        "summary": "Loop 4 complete: extract proposes-never-writes (D20), retrieval demoted decisions-first/no explore (D21), decision files projection graph.json canonical (D22 supersedes D3), MCP EOF drain (D23); T32-T35 DONE via review PASS+gate+operator; Loop 5 candidates T36-T40"
       }
     }
   ]

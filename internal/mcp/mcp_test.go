@@ -464,10 +464,9 @@ func TestToolNamesRegistered(t *testing.T) {
 		"trace_link", "trace_transition", "trace_review",
 		"trace_tasks", "trace_impact", "trace_version",
 		"trace_search", "trace_gate",
-		"trace_explore",
 	}
-	if len(names) != 16 {
-		t.Fatalf("want 16 tools, got %d: %v", len(names), names)
+	if len(names) != 15 {
+		t.Fatalf("want 15 tools, got %d: %v", len(names), names)
 	}
 	for i, n := range want {
 		if names[i] != n {
@@ -524,84 +523,12 @@ func TestServerInstructionsComposeRecipe(t *testing.T) {
 	}
 }
 
-func TestServerInstructionsExploreOptional(t *testing.T) {
-	instr := tracemcp.ServerInstructions()
-	if !strings.Contains(instr, "trace_explore") {
-		t.Fatal("instructions should mention optional trace_explore")
-	}
-	moatIdx := strings.Index(instr, "trace_tasks")
-	exploreIdx := strings.Index(instr, "trace_explore")
-	if moatIdx < 0 || exploreIdx < 0 || exploreIdx <= moatIdx {
-		t.Fatalf("trace_explore should appear after moat lead (moat=%d explore=%d)", moatIdx, exploreIdx)
-	}
-	if !strings.Contains(strings.ToLower(instr), "optional") {
-		t.Fatal("explore section should mark optional convenience")
-	}
-}
-
 func TestServerInstructionsStaleHygiene(t *testing.T) {
 	instr := tracemcp.ServerInstructions()
-	for _, want := range []string{"trace_version", "9/16", "stale", "reload"} {
+	for _, want := range []string{"trace_version", "9/15", "stale", "reload"} {
 		if !strings.Contains(instr, want) {
 			t.Fatalf("instructions missing stale hygiene token %q", want)
 		}
-	}
-}
-
-func TestMCPExploreTaskRequired(t *testing.T) {
-	dir := t.TempDir()
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	st.Close()
-	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
-	_, _, err = callExplore(srv, context.Background(), tracemcp.ExploreInput{})
-	if err == nil || !strings.Contains(err.Error(), "task_id is required") {
-		t.Fatalf("expected task_id required, got %v", err)
-	}
-}
-
-func TestMCPExploreQueryMerged(t *testing.T) {
-	dir := t.TempDir()
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	svc := domain.New(st)
-	ctx := context.Background()
-	task, err := svc.CreateTask(ctx, domain.TaskInput{Title: "MCP explore merge"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	const token = "mcpexplorequeryABC"
-	dec, err := svc.CreateDecision(ctx, domain.DecisionInput{Title: "MCP explore unlinked " + token})
-	if err != nil {
-		t.Fatal(err)
-	}
-	st.Close()
-
-	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
-	res, _, err := callExplore(srv, ctx, tracemcp.ExploreInput{TaskID: task.ID, Query: token})
-	if err != nil {
-		t.Fatalf("trace_explore: %v", err)
-	}
-	var out compiler.ExploreResult
-	if err := json.Unmarshal([]byte(mustText(t, res)), &out); err != nil {
-		t.Fatal(err)
-	}
-	if out.TaskSummary.TaskID != task.ID {
-		t.Fatalf("task moat lost: %+v", out.TaskSummary)
-	}
-	found := false
-	for _, h := range out.SearchHits {
-		if h.EntityType == "decision" && h.EntityID == dec.ID {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("expected query-merged search hit; hits=%+v", out.SearchHits)
 	}
 }
 
@@ -901,8 +828,8 @@ func TestTraceVersion(t *testing.T) {
 
 func TestRegisteredToolNames_TailOrder(t *testing.T) {
 	names := tracemcp.RegisteredToolNames()
-	if len(names) != 16 {
-		t.Fatalf("want 16 tools, got %d", len(names))
+	if len(names) != 15 {
+		t.Fatalf("want 15 tools, got %d", len(names))
 	}
 	if names[len(names)-3] != "trace_decide" {
 		t.Fatalf("third-last tool=%q want trace_decide", names[len(names)-3])
@@ -1064,9 +991,6 @@ func callSearch(s *tracemcp.Server, ctx context.Context, in tracemcp.SearchInput
 }
 func callGate(s *tracemcp.Server, ctx context.Context, in tracemcp.GateInput) (any, any, error) {
 	return tracemcp.CallGate(s, ctx, in)
-}
-func callExplore(s *tracemcp.Server, ctx context.Context, in tracemcp.ExploreInput) (any, any, error) {
-	return tracemcp.CallExplore(s, ctx, in)
 }
 
 func mustNotInitialized(t *testing.T, err error) {
@@ -1291,5 +1215,18 @@ func TestMCPDecideAndRules(t *testing.T) {
 	}
 	if !strings.Contains(mustText(t, res), "one signup/login") {
 		t.Fatalf("rules result missing governing rule: %s", mustText(t, res))
+	}
+}
+
+// Explore was removed (T32): instructions must not resurrect it, and the
+// registry must not list it.
+func TestNoExploreTool(t *testing.T) {
+	for _, n := range tracemcp.RegisteredToolNames() {
+		if n == "trace_explore" {
+			t.Fatal("trace_explore must stay removed")
+		}
+	}
+	if strings.Contains(tracemcp.ServerInstructions(), "trace_explore") {
+		t.Fatal("instructions must not mention removed trace_explore")
 	}
 }

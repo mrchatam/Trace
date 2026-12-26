@@ -83,6 +83,14 @@ type SearchFTSOpts struct {
 	Query string
 	Limit int
 	Mode  MatchMode
+	// EntityTypes, when non-empty, restricts hits to these entity_type
+	// values in SQL (so LIMIT cannot be consumed by filtered-out kinds).
+	EntityTypes []string
+	// DecisionsFirst orders decision hits first, then other governance
+	// entities, then file/symbol code hits (bm25 within each tier) —
+	// Trace is decision governance, not a code-symbol index. Applied in
+	// SQL so the LIMIT window itself is decisions-first.
+	DecisionsFirst bool
 }
 
 // SearchFTSOpts compiles o.Query under o.Mode and runs it against fts_docs.
@@ -99,14 +107,30 @@ func (s *Store) SearchFTSOpts(o SearchFTSOpts) ([]FTSHit, FTSQuery, error) {
 		return nil, compiled, nil
 	}
 
+	where := "fts_docs MATCH ?"
+	args := []any{compiled.Match}
+	if len(o.EntityTypes) > 0 {
+		ph := make([]string, len(o.EntityTypes))
+		for i, et := range o.EntityTypes {
+			ph[i] = "?"
+			args = append(args, et)
+		}
+		where += " AND entity_type IN (" + strings.Join(ph, ",") + ")"
+	}
+	order := "rank ASC, entity_type ASC, entity_id ASC"
+	if o.DecisionsFirst {
+		order = `CASE entity_type WHEN 'decision' THEN 0
+			WHEN 'file' THEN 2 WHEN 'symbol' THEN 2 ELSE 1 END ASC, ` + order
+	}
+	args = append(args, limit)
 	rows, err := s.db.Query(`
 		SELECT entity_type, entity_id, title, body, path, symbol_name, symbol_kind,
 		       bm25(fts_docs) AS rank
 		FROM fts_docs
-		WHERE fts_docs MATCH ?
-		ORDER BY rank ASC, entity_type ASC, entity_id ASC
+		WHERE `+where+`
+		ORDER BY `+order+`
 		LIMIT ?
-	`, compiled.Match, limit)
+	`, args...)
 	if err != nil {
 		return nil, compiled, fmt.Errorf("store: search fts: %w", err)
 	}

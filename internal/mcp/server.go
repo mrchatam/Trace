@@ -3,6 +3,8 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"io"
+	"os"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -40,11 +42,24 @@ func NewServer(opts Options) *Server {
 func (s *Server) MCP() *sdkmcp.Server { return s.mcp }
 
 // RunStdio serves MCP over stdin/stdout until the client disconnects.
+// Piped input that EOFs immediately still gets every queued
+// request answered (see stdio_drain.go).
 func (s *Server) RunStdio(ctx context.Context) error {
+	return s.runStdio(ctx, os.Stdin, os.Stdout)
+}
+
+func (s *Server) runStdio(ctx context.Context, in io.Reader, out io.Writer) error {
 	if s == nil || s.mcp == nil {
 		return fmt.Errorf("mcp: nil server")
 	}
-	return s.mcp.Run(ctx, &sdkmcp.StdioTransport{})
+	// IOTransport over explicit streams (StdioTransport is the same
+	// wiring hard-coded to os.Stdin/os.Stdout), wrapped so EOF
+	// drains in-flight requests instead of dropping them. Nop
+	// closers keep the process's stdio open at session end.
+	return s.mcp.Run(ctx, &drainTransport{inner: &sdkmcp.IOTransport{
+		Reader: io.NopCloser(in),
+		Writer: nopWriteCloser{out},
+	}})
 }
 
 func boolPtr(v bool) *bool { return &v }
@@ -186,6 +201,7 @@ func (s *Server) registerTools() {
 		InputSchema: schemaFor[SearchInput](map[string]propConstraint{
 			"limit":   rangeOf(1, 64),
 			"matcher": enumOf(matchers...),
+			"kind":    enumOf(searchKinds...),
 		}),
 		Annotations: &sdkmcp.ToolAnnotations{
 			Title:         "Search",
@@ -207,21 +223,6 @@ func (s *Server) registerTools() {
 		},
 	}, s.toolGate)
 
-	sdkmcp.AddTool(s.mcp, &sdkmcp.Tool{
-		Name:        "trace_explore",
-		Description: descExplore,
-		InputSchema: schemaFor[ExploreInput](map[string]propConstraint{
-			"limit":     rangeOf(1, 64),
-			"max_nodes": rangeOf(1, 500),
-			"depth":     rangeOf(1, 8),
-			"matcher":   enumOf(matchers...),
-		}),
-		Annotations: &sdkmcp.ToolAnnotations{
-			Title:         "Explore",
-			ReadOnlyHint:  true,
-			OpenWorldHint: openWorldFalse,
-		},
-	}, s.toolExplore)
 	sdkmcp.AddTool(s.mcp, &sdkmcp.Tool{
 		Name:        "trace_record",
 		Description: descRecord,
@@ -274,14 +275,13 @@ func (s *Server) registerTools() {
 	}, s.toolTimeline)
 }
 
-// RegisteredToolNames returns the locked sixteen MCP tool names (registration order).
+// RegisteredToolNames returns the locked fifteen MCP tool names (registration order).
 func RegisteredToolNames() []string {
 	return []string{
 		"trace_why", "trace_context", "trace_add",
 		"trace_link", "trace_transition", "trace_review",
 		"trace_tasks", "trace_impact", "trace_version",
 		"trace_search", "trace_gate",
-		"trace_explore",
 		"trace_record", "trace_decide", "trace_rules", "trace_timeline",
 	}
 }

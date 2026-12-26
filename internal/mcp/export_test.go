@@ -62,10 +62,6 @@ func CallRules(s *Server, ctx context.Context, in RulesInput) (*sdkmcp.CallToolR
 	return s.toolRules(ctx, nil, in)
 }
 
-func CallExplore(s *Server, ctx context.Context, in ExploreInput) (*sdkmcp.CallToolResult, any, error) {
-	return s.toolExplore(ctx, nil, in)
-}
-
 // ResultText extracts the first text content block (test helper).
 func ResultText(t testing.TB, res any) string {
 	t.Helper()
@@ -102,7 +98,6 @@ func ToolDescriptions() map[string]string {
 		"trace_version":    descVersion,
 		"trace_search":     descSearch,
 		"trace_gate":       descGate,
-		"trace_explore":    descExplore,
 		"trace_record":     descRecord,
 		"trace_decide":     descDecide,
 		"trace_rules":      descRules,
