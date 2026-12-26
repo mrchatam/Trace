@@ -59,7 +59,7 @@ jobs:
             tar -czf "dist/${NAME}.tar.gz" -C dist/stage .
           fi
           ls -la dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-${{ matrix.goos }}-${{ matrix.goarch }}
           path: |
