@@ -83,6 +83,10 @@ func run(args []string) int {
 		return cmdKnowledge(root, cmdArgs)
 	case "search":
 		return cmdSearch(root, cmdArgs)
+	case "record":
+		return cmdRecord(root, cmdArgs)
+	case "timeline":
+		return cmdTimeline(root, cmdArgs)
 	case "test":
 		return cmdTest(root, cmdArgs)
 	case "tests":

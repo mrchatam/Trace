@@ -19,6 +19,7 @@ type SeedImportSummary struct {
 	Findings                     int                  `json:"findings"`
 	Alternatives                 int                  `json:"alternatives"`
 	Transitions                  int                  `json:"transitions"`
+	Events                       int                  `json:"events"`
 	PromotionCandidates          []PromotionCandidate `json:"promotion_candidates"`
 	PromotionCandidatesTruncated bool                 `json:"promotion_candidates_truncated,omitempty"`
 	PromotionHint                string               `json:"promotion_hint,omitempty"`
@@ -41,6 +42,7 @@ func (s *Service) ImportSeedDocument(ctx context.Context, doc SeedDocument) (See
 		summary.Findings = 0
 		summary.Alternatives = 0
 		summary.Transitions = 0
+		summary.Events = 0
 		summary.PromotionCandidates = []PromotionCandidate{}
 		summary.PromotionCandidatesTruncated = false
 		summary.PromotionHint = ""
@@ -60,6 +62,11 @@ func (s *Service) ImportSeedDocument(ctx context.Context, doc SeedDocument) (See
 }
 
 func (s *Service) importSeedDocumentBody(ctx context.Context, doc SeedDocument, summary *SeedImportSummary) error {
+	if len(doc.Events) > 0 {
+		// History is being replayed verbatim below; do not mint duplicate
+		// entity.created events at import time.
+		s.suppressCreatedEvents = true
+	}
 	addCreated := func(kind, id string, inserted bool) {
 		if inserted {
 			summary.Created[kind] = append(summary.Created[kind], id)
@@ -265,6 +272,33 @@ func (s *Service) importSeedDocumentBody(ctx context.Context, doc SeedDocument, 
 		}
 	}
 
+	// Flight-recorder history: verbatim, idempotent by event id.
+	// Re-importing the same export must not duplicate history.
+	for _, ev := range doc.Events {
+		if ev.ID == "" || ev.Type == "" || ev.EntityType == "" || ev.EntityID == "" {
+			return &ErrValidation{Msg: "seed event requires id, type, entity_type, entity_id"}
+		}
+		exists, err := s.store.EventExists(ev.ID)
+		if err != nil {
+			return err
+		}
+		if exists {
+			continue
+		}
+		payload := string(ev.Payload)
+		if payload == "" {
+			payload = "{}"
+		}
+		if _, err := s.store.AppendEvent(store.Event{
+			ID: ev.ID, TS: ev.TS, Type: ev.Type,
+			EntityType: ev.EntityType, EntityID: ev.EntityID,
+			PayloadJSON: payload,
+		}); err != nil {
+			return err
+		}
+		summary.Events++
+	}
+
 	for _, tr := range doc.Transitions {
 		if strings.TrimSpace(tr.Reason) == "" {
 			return &ErrValidation{Msg: "transition reason required"}
@@ -313,7 +347,7 @@ func seedEntityExists(s *store.Store, entityType, id string) (bool, error) {
 }
 
 func (s *Service) upsertEntityCreated(entityType, entityID, title string, existed bool) error {
-	if existed {
+	if existed || s.suppressCreatedEvents {
 		return nil
 	}
 	return s.appendCreated(entityType, entityID, title)

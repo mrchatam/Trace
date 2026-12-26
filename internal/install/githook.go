@@ -66,8 +66,12 @@ func (g gitHookTarget) Install(opts InstallOpts) error {
 	if err != nil {
 		return fmt.Errorf("install: git-hook: %w", err)
 	}
+	if fi, statErr := os.Stat(hooksDir); statErr == nil && !fi.IsDir() {
+		// e.g. core.hooksPath=/dev/null (hooks disabled by policy).
+		return fmt.Errorf("install: git-hook: hooks path %s is not a directory (core.hooksPath may disable hooks); unset core.hooksPath or point it at a directory, then retry", hooksDir)
+	}
 	if err := os.MkdirAll(hooksDir, 0o755); err != nil {
-		return err
+		return fmt.Errorf("install: git-hook: create hooks dir %s: %w", hooksDir, err)
 	}
 
 	for _, name := range gitHookFiles {

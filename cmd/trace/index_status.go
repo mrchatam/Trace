@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -101,7 +102,13 @@ func cmdIndexStatus(root string, args []string) int {
 func updateGraphSyncWatermark(ctx context.Context, st *store.Store, repo vcs.Repository) error {
 	head, err := repo.Head(ctx)
 	if err != nil {
-		return err
+		if !errors.Is(err, vcs.ErrNotFound) {
+			return err
+		}
+		// Unborn HEAD (git init, no commits yet): indexing succeeded and
+		// there is simply no commit to watermark against. Failing here
+		// made `trace index` exit 2 on every fresh repo.
+		head = ""
 	}
 	state, err := st.GetGraphSyncState()
 	if err != nil {

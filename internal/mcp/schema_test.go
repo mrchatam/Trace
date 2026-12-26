@@ -57,8 +57,8 @@ func toolListSchemas(t *testing.T) map[string]map[string]any {
 // must carry real enum/range keywords, not only free-text descriptions.
 func TestToolSchemasCarryEnumsAndRanges(t *testing.T) {
 	schemas := toolListSchemas(t)
-	if len(schemas) != 17 {
-		t.Fatalf("want 17 tools, got %d", len(schemas))
+	if len(schemas) != 19 {
+		t.Fatalf("want 19 tools, got %d", len(schemas))
 	}
 
 	enumCases := []struct {

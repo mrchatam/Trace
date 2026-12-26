@@ -120,5 +120,7 @@ func ToolDescriptions() map[string]string {
 		"trace_agents":      descAgents,
 		"trace_plan":        descPlan,
 		"trace_explore":     descExplore,
+		"trace_record":      descRecord,
+		"trace_timeline":    descTimeline,
 	}
 }

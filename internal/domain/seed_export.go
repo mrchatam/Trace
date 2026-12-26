@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 
@@ -45,6 +46,22 @@ type SeedDocument struct {
 	EvalRulesPath            string                        `json:"eval_rules_path,omitempty"`
 	ExportedAtCommit         string                        `json:"exported_at_commit,omitempty"`
 	Transitions              []SeedTransition              `json:"transitions,omitempty"`
+	// Events is the flight-recorder history. Opt-in only
+	// (ExportOpts.IncludeEvents / `seed export --include-events`): payloads
+	// can carry tool detail an operator may not want in a committed
+	// graph.json, so the default export stays graph-only.
+	Events []SeedEvent `json:"events,omitempty"`
+}
+
+// SeedEvent is one append-only recorder entry, preserved verbatim
+// (id + timestamp) so a clone replays the same history.
+type SeedEvent struct {
+	ID         string          `json:"id"`
+	TS         string          `json:"ts"`
+	Type       string          `json:"type"`
+	EntityType string          `json:"entity_type"`
+	EntityID   string          `json:"entity_id"`
+	Payload    json.RawMessage `json:"payload"`
 }
 
 type SeedEntity struct {
@@ -347,6 +364,9 @@ type SeedHarnessAgentRequirement struct {
 // ExportOpts controls seed export behavior.
 type ExportOpts struct {
 	ProjectRoot string
+	// IncludeEvents exports the flight-recorder history (events table).
+	// Default false: graph-only export, as before.
+	IncludeEvents bool
 }
 
 var seedExportLinkRels = []string{
@@ -785,6 +805,24 @@ func BuildSeedDocument(ctx context.Context, st *store.Store, opts ExportOpts) (S
 			Stopped: ds.Stopped, StopReason: ds.StopReason,
 			ConsecutiveEmptyApplies: ds.ConsecutiveEmptyApplies, UpdatedAt: ds.UpdatedAt,
 		})
+	}
+
+	if opts.IncludeEvents {
+		events, err := st.ListAllEvents()
+		if err != nil {
+			return SeedDocument{}, err
+		}
+		for _, e := range events {
+			payload := json.RawMessage(e.PayloadJSON)
+			if len(payload) == 0 || !json.Valid(payload) {
+				payload = json.RawMessage("{}")
+			}
+			doc.Events = append(doc.Events, SeedEvent{
+				ID: e.ID, TS: e.TS, Type: e.Type,
+				EntityType: e.EntityType, EntityID: e.EntityID,
+				Payload: payload,
+			})
+		}
 	}
 
 	if opts.ProjectRoot != "" {

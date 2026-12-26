@@ -1,8 +1,10 @@
 # Trace
 
-Local-first project knowledge graph and progressive planning for AI coding agents.
+Flight recorder + local-first project knowledge graph for AI coding agents.
 
-Trace sits beside Git and your coding agent. It records **why** work exists, what the project currently believes, and how discoveries should change the next plan — then serves that back as bounded context (CLI, MCP, optional local GUI).
+Trace sits beside Git and your coding agent. It records **what happened** — agent actions, decisions, transitions, reviews and evidence, in order, with actor and session — and **why** work exists: what the project currently believes and how discoveries should change the next plan. Both are served back as bounded context (CLI, MCP, optional local GUI).
+
+The recorder is explicit, not magic: domain writes (create/transition/review/…) append events automatically, and agents report their own actions as they happen via `trace record` / MCP `trace_record` (`tool.call`, `command.run`, `file.edited`, `session.started`, …). `trace timeline` / `trace_timeline` reads the history back in insertion order. Trace does not capture transcripts or tool calls by itself — an action nobody reports is an action the recorder never saw.
 
 ## Why Trace
 
@@ -51,6 +53,9 @@ trace add goal --title "Harden auth" --body "Close session gaps"
 trace add task --title "Audit cookie flags" --goal-id <goal-id>
 # → {"id":"<task-id>","ok":true,"type":"task"}
 
+trace record --type tool.call --task <task-id> --actor my-agent --session s1 \
+  --summary "read auth/session.go" --payload '{"tool":"read","path":"auth/session.go"}'
+trace timeline --task <task-id>
 trace index
 trace search cookie
 trace context <task-id>
@@ -75,7 +80,7 @@ After `seed import`, tasks are **PENDING** (default export omits reviews, transi
 | Surface | Binary / command | Role |
 |---------|------------------|------|
 | **CLI** | `trace` | Canonical operator interface (`init`, `add`, `index`, `search`, `context`, `loop`, `plan`, …) |
-| **MCP** | `trace-mcp` (stdio) | Same graph for **any MCP-capable coding agent** — tools `trace_why`, `trace_context`, `trace_search`, `trace_loop`, `trace_plan`, `trace_explore`, … (17 tools; confirm with `trace_version`) |
+| **MCP** | `trace-mcp` (stdio) | Same graph for **any MCP-capable coding agent** — tools `trace_why`, `trace_context`, `trace_search`, `trace_loop`, `trace_plan`, `trace_explore`, … (19 tools; confirm with `trace_version`) |
 | **HTTP / GUI** | `trace serve` / `trace gui` | **Opt-in** loopback API + embedded Explore SPA (default `127.0.0.1:7432`; not a daemon) |
 
 ### Wire Trace into your coding agent (MCP)
@@ -158,6 +163,7 @@ Details: [`docs/gui-quickstart.md`](docs/gui-quickstart.md). See also `trace ins
 
 | Area | Shipped surface (examples) |
 |------|----------------------------|
+| Flight recorder | `record`, `timeline` / MCP `trace_record`, `trace_timeline`; history in seed export only with `--include-events` |
 | Graph CRUD | `trace add`, `link`, `transition`, `review`, `tasks` |
 | Retrieval | `search`, `why`, `context`, `explore` / MCP `trace_explore` |
 | Loop / gates | `loop next\|apply\|status\|gate`, optional `--enforce` |

@@ -244,7 +244,9 @@ func (s *Store) AppendEvent(e Event) (Event, error) {
 		e.ID = uuid.NewString()
 	}
 	if e.TS == "" {
-		e.TS = nowRFC3339()
+		// Nanosecond precision: a flight recorder whose events share a
+		// one-second timestamp cannot order a burst of agent actions.
+		e.TS = nowRFC3339Nano()
 	}
 	if e.PayloadJSON == "" {
 		e.PayloadJSON = "{}"
@@ -263,13 +265,15 @@ func (s *Store) AppendEvent(e Event) (Event, error) {
 	return e, nil
 }
 
-// ListEventsByEntity returns events for an entity ordered by ts ascending.
+// ListEventsByEntity returns events for an entity in insertion (rowid) order.
+// Ordering by ts is wrong for a recorder: timestamps can tie or move
+// backwards (clock skew, imported history), insertion order cannot.
 func (s *Store) ListEventsByEntity(entityType, entityID string) ([]Event, error) {
 	rows, err := s.db.Query(`
 		SELECT id, ts, type, entity_type, entity_id, payload_json
 		FROM events
 		WHERE entity_type = ? AND entity_id = ?
-		ORDER BY ts ASC, id ASC
+		ORDER BY rowid ASC
 	`, entityType, entityID)
 	if err != nil {
 		return nil, fmt.Errorf("store: list events by entity: %w", err)
@@ -286,7 +290,7 @@ func (s *Store) ListRecentEvents(limit int) ([]Event, error) {
 	rows, err := s.db.Query(`
 		SELECT id, ts, type, entity_type, entity_id, payload_json
 		FROM events
-		ORDER BY ts DESC, id DESC
+		ORDER BY rowid DESC
 		LIMIT ?
 	`, limit)
 	if err != nil {
@@ -294,6 +298,31 @@ func (s *Store) ListRecentEvents(limit int) ([]Event, error) {
 	}
 	defer rows.Close()
 	return scanEvents(rows)
+}
+
+// ListAllEvents returns every event in insertion order (seed export).
+func (s *Store) ListAllEvents() ([]Event, error) {
+	rows, err := s.db.Query(`
+		SELECT id, ts, type, entity_type, entity_id, payload_json
+		FROM events
+		ORDER BY rowid ASC
+	`)
+	if err != nil {
+		return nil, fmt.Errorf("store: list all events: %w", err)
+	}
+	defer rows.Close()
+	return scanEvents(rows)
+}
+
+// EventExists reports whether an event id is already recorded (seed import
+// idempotence: re-importing a recorder history must not duplicate it).
+func (s *Store) EventExists(id string) (bool, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM events WHERE id = ?`, id).Scan(&n)
+	if err != nil {
+		return false, fmt.Errorf("store: event exists: %w", err)
+	}
+	return n > 0, nil
 }
 
 func scanEvents(rows *sql.Rows) ([]Event, error) {

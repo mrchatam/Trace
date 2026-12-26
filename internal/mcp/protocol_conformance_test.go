@@ -52,7 +52,7 @@ func TestProtocolNegotiation(t *testing.T) {
 }
 
 // TestProtocolListsTheLockedToolSet proves the advertised catalog is exactly
-// the locked seventeen-name set — the stale-server check an agent performs
+// the locked nineteen-name set — the stale-server check an agent performs
 // after a rebuild. The wire listing is sorted by the SDK, so compare as sets;
 // RegisteredToolNames is the registration order used elsewhere.
 func TestProtocolListsTheLockedToolSet(t *testing.T) {

@@ -151,6 +151,17 @@ Commands:
   knowledge synthesize  Synthesize knowledge from patterns and cognition; JSON {ok,created,updated}
   knowledge tendencies [--limit N]
                         List change-pattern tendencies (help/hurt); JSON array on stdout
+  record --type <type> (--task <id> | --entity-type <t> --entity-id <id> | --session <id>)
+                        Flight recorder: append one agent action (tool.call|
+                        command.run|file.edited|session.started|session.ended|
+                        agent.note|…) [--actor <a>] [--summary <text>]
+                        [--payload '<json object>']; JSON {ok,event} on stdout.
+                        Explicit reporting only — Trace does not capture
+                        transcripts/tool calls by itself.
+  timeline [--task <id>] [--entity-type <t> --entity-id <id>] [--limit N]
+                        Flight-recorder history, chronological (insertion)
+                        order; JSON {ok,events,count} on stdout. Unscoped =
+                        most recent across the project (default 50, cap 500).
   search <query> [--limit N]
                         Full-text search over indexed entities; JSON {ok,hits,count} on stdout
   test run --task <id> [--paths path,...]

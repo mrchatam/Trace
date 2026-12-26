@@ -160,6 +160,10 @@ type Service struct {
 	afterHarnessDeleteHook      func() error
 	afterMarkStaleUpsertHook    func() error
 	// Round 5 (#117): Create*/Link*/SetResidualStatus mid-path crash hooks.
+	// suppressCreatedEvents: seed import with recorder history replays the
+	// original entity.created events; generating fresh ones would duplicate
+	// history with import-time timestamps.
+	suppressCreatedEvents   bool
 	afterCreateMutateHook   func() error
 	afterLinkMutateHook     func() error
 	afterResidualMutateHook func() error
@@ -184,6 +188,7 @@ func (s *Service) withStore(st *store.Store) *Service {
 		afterDeliberationUpsertHook: s.afterDeliberationUpsertHook,
 		afterHarnessDeleteHook:      s.afterHarnessDeleteHook,
 		afterMarkStaleUpsertHook:    s.afterMarkStaleUpsertHook,
+		suppressCreatedEvents:       s.suppressCreatedEvents,
 		afterCreateMutateHook:       s.afterCreateMutateHook,
 		afterLinkMutateHook:         s.afterLinkMutateHook,
 		afterResidualMutateHook:     s.afterResidualMutateHook,

@@ -8,7 +8,8 @@ func ServerInstructions() string {
 2. **Deliberation loop:** trace_loop action=next|status → implement → trace_loop action=apply
 3. **Gate before edits:** trace_loop action=gate (for=edit) — or CLI trace loop gate
 4. **Review path:** trace_review before DONE; trace_transition with evidence
-5. **Planning:** trace_plan action=bootstrap|create-coarse when goal lacks plan tree
+5. **Flight recorder:** trace_record each consequential action as it happens (tool.call, command.run, file.edited, session.started/ended) scoped to the task; trace_timeline reads the history back. Trace does not capture actions you do not report.
+6. **Planning:** trace_plan action=bootstrap|create-coarse when goal lacks plan tree
 
 ## Read tools (compose-first — not CG single explore)
 
@@ -20,10 +21,10 @@ Use progressive caps; never request full graph dump; trace_tasks all=true is har
 trace_explore task_id=<uuid> [query=<optional>] — unified capped read compose (task packet + search + why + neighborhood).
 Optional shortcut only; does not replace trace_tasks → trace_context moat path or manual compose for fine control.
 
-## Stale server hygiene (9/17)
+## Stale server hygiene (9/19)
 
 After rebuilding trace-mcp: call trace_version; reload Cursor MCP / restart window.
-Partial tool list (e.g. 9/17) = stale stdio process — not intentional surface reduction.
+Partial tool list (e.g. 9/19) = stale stdio process — not intentional surface reduction.
 
 ## Codegraph complement (optional)
 

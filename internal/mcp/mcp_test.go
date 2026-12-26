@@ -518,8 +518,8 @@ func TestToolNamesRegistered(t *testing.T) {
 		"trace_search", "trace_changes", "trace_regressions", "trace_loop",
 		"trace_agents", "trace_plan", "trace_explore",
 	}
-	if len(names) != 17 {
-		t.Fatalf("want 17 tools, got %d: %v", len(names), names)
+	if len(names) != 19 {
+		t.Fatalf("want 19 tools, got %d: %v", len(names), names)
 	}
 	for i, n := range want {
 		if names[i] != n {
@@ -593,7 +593,7 @@ func TestServerInstructionsExploreOptional(t *testing.T) {
 
 func TestServerInstructionsStaleHygiene(t *testing.T) {
 	instr := tracemcp.ServerInstructions()
-	for _, want := range []string{"trace_version", "9/17", "stale", "reload"} {
+	for _, want := range []string{"trace_version", "9/19", "stale", "reload"} {
 		if !strings.Contains(instr, want) {
 			t.Fatalf("instructions missing stale hygiene token %q", want)
 		}
@@ -1643,14 +1643,17 @@ func TestTraceVersion(t *testing.T) {
 
 func TestRegisteredToolNames_IncludesTracePlan(t *testing.T) {
 	names := tracemcp.RegisteredToolNames()
-	if len(names) != 17 {
-		t.Fatalf("want 17 tools, got %d", len(names))
+	if len(names) != 19 {
+		t.Fatalf("want 19 tools, got %d", len(names))
 	}
-	if names[len(names)-2] != "trace_plan" {
-		t.Fatalf("penultimate tool=%q want trace_plan", names[len(names)-2])
+	if names[len(names)-3] != "trace_explore" {
+		t.Fatalf("third-last tool=%q want trace_explore", names[len(names)-3])
 	}
-	if names[len(names)-1] != "trace_explore" {
-		t.Fatalf("last tool=%q want trace_explore", names[len(names)-1])
+	if names[len(names)-2] != "trace_record" {
+		t.Fatalf("penultimate tool=%q want trace_record", names[len(names)-2])
+	}
+	if names[len(names)-1] != "trace_timeline" {
+		t.Fatalf("last tool=%q want trace_timeline", names[len(names)-1])
 	}
 }
 

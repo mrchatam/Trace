@@ -95,4 +95,12 @@ var (
 			"task_id required; limit default 32 cap 64; max_nodes default 100; depth default 2; matcher=%s. "+
 			"Optional query merges via G1. Reports graph_sync_honesty. Mirrors `trace explore`.",
 		join(matchers))
+	descRecord = "Flight recorder: append one agent action as it happens " +
+		"(type=tool.call|command.run|file.edited|session.started|session.ended|agent.note or other lowercase dotted type; " +
+		"scope with task_id, entity_type+entity_id, or session_id; actor/session_id/summary stamped into payload). " +
+		"Explicit reporting only — Trace does not capture transcripts or tool calls by itself. Mirrors `trace record`."
+
+	descTimeline = "Flight-recorder history in chronological (insertion) order: domain events plus recorded agent actions. " +
+		"Optional task_id or entity_type+entity_id scope; unscoped = most recent across the project (limit default 50, cap 500). " +
+		"Mirrors `trace timeline`."
 )

@@ -297,9 +297,33 @@ func (s *Server) registerTools() {
 			OpenWorldHint: openWorldFalse,
 		},
 	}, s.toolExplore)
+	sdkmcp.AddTool(s.mcp, &sdkmcp.Tool{
+		Name:        "trace_record",
+		Description: descRecord,
+		InputSchema: schemaFor[RecordInput](nil),
+		Annotations: &sdkmcp.ToolAnnotations{
+			Title:           "Record",
+			ReadOnlyHint:    false,
+			DestructiveHint: destructiveFalse,
+			OpenWorldHint:   openWorldFalse,
+		},
+	}, s.toolRecord)
+
+	sdkmcp.AddTool(s.mcp, &sdkmcp.Tool{
+		Name:        "trace_timeline",
+		Description: descTimeline,
+		InputSchema: schemaFor[TimelineInput](map[string]propConstraint{
+			"limit": rangeOf(1, 500),
+		}),
+		Annotations: &sdkmcp.ToolAnnotations{
+			Title:         "Timeline",
+			ReadOnlyHint:  true,
+			OpenWorldHint: openWorldFalse,
+		},
+	}, s.toolTimeline)
 }
 
-// RegisteredToolNames returns the locked seventeen MCP tool names (registration order).
+// RegisteredToolNames returns the locked nineteen MCP tool names (registration order).
 func RegisteredToolNames() []string {
 	return []string{
 		"trace_why", "trace_context", "trace_add",
@@ -307,6 +331,7 @@ func RegisteredToolNames() []string {
 		"trace_tasks", "trace_capability", "trace_impact", "trace_version",
 		"trace_search", "trace_changes", "trace_regressions", "trace_loop",
 		"trace_agents", "trace_plan", "trace_explore",
+		"trace_record", "trace_timeline",
 	}
 }
 
