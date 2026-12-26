@@ -288,24 +288,6 @@ func (s *Store) listCausalEntities(table string, limit int) ([]causalEntityRow, 
 	return out, rows.Err()
 }
 
-// ListDecisions returns all decisions ordered by created_at, then id (unbounded).
-func (s *Store) ListDecisions() ([]Decision, error) {
-	return s.ListDecisionsLimited(-1)
-}
-
-// ListDecisionsLimited returns up to limit decisions. limit < 0 unbounded; 0 empty.
-func (s *Store) ListDecisionsLimited(limit int) ([]Decision, error) {
-	rows, err := s.listCausalEntities("decisions", limit)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]Decision, len(rows))
-	for i, r := range rows {
-		out[i] = Decision(r)
-	}
-	return out, nil
-}
-
 // ListAssumptions returns all assumptions ordered by created_at, then id (unbounded).
 func (s *Store) ListAssumptions() ([]Assumption, error) {
 	return s.ListAssumptionsLimited(-1)
