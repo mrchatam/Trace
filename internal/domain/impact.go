@@ -64,6 +64,11 @@ type ImpactReportResult struct {
 	OverallUncertainty string
 	HasUnknown         bool
 	Incomplete         bool
+	// DeclaredAppliesTo is intent; ObservedFiles is what was actually
+	// touched under this decision (reported/gated touches only).
+	DeclaredAppliesTo []string
+	ObservedFiles     []store.DecisionObservedFile
+	ObservedCount     int
 }
 
 // NormalizeImpactClass returns a valid impact class. Empty and unknown fail closed.
@@ -142,8 +147,16 @@ func (s *Service) AddImpactFinding(ctx context.Context, decisionID string, in Im
 	if err != nil {
 		return store.DecisionImpactFinding{}, err
 	}
-	if _, err := s.store.GetDecision(decisionID); err != nil {
+	decisionID, err = s.resolve(EntityDecision, decisionID)
+	if err != nil {
 		return store.DecisionImpactFinding{}, err
+	}
+	relatedType, relatedID := strings.TrimSpace(in.RelatedType), strings.TrimSpace(in.RelatedID)
+	if relatedType != "" && relatedID != "" {
+		relatedType, relatedID, err = s.resolveEntityRefIfKnown(relatedType, relatedID)
+		if err != nil {
+			return store.DecisionImpactFinding{}, err
+		}
 	}
 	return s.store.InsertDecisionImpactFinding(store.DecisionImpactFinding{
 		ID:          in.ID,
@@ -152,8 +165,8 @@ func (s *Service) AddImpactFinding(ctx context.Context, decisionID string, in Im
 		Uncertainty: unc,
 		Kind:        kind,
 		Body:        in.Body,
-		RelatedType: strings.TrimSpace(in.RelatedType),
-		RelatedID:   strings.TrimSpace(in.RelatedID),
+		RelatedType: relatedType,
+		RelatedID:   relatedID,
 	})
 }
 
@@ -163,7 +176,11 @@ func (s *Service) ListImpactFindings(ctx context.Context, decisionID string) ([]
 	if decisionID == "" {
 		return nil, &ErrValidation{Msg: "decisionID is required"}
 	}
-	return s.store.ListDecisionImpactFindingsByDecisionID(decisionID)
+	resolved, err := s.resolve(EntityDecision, decisionID)
+	if err != nil {
+		return nil, err
+	}
+	return s.store.ListDecisionImpactFindingsByDecisionID(resolved)
 }
 
 // AddDecisionAlternative records an alternative. If Recommended, clears siblings then sets this one.
@@ -176,7 +193,8 @@ func (s *Service) AddDecisionAlternative(ctx context.Context, decisionID string,
 	if title == "" {
 		return store.DecisionAlternative{}, &ErrValidation{Msg: "alternative title is required"}
 	}
-	if _, err := s.store.GetDecision(decisionID); err != nil {
+	decisionID, err := s.resolve(EntityDecision, decisionID)
+	if err != nil {
 		return store.DecisionAlternative{}, err
 	}
 	if in.Recommended {
@@ -199,7 +217,12 @@ func (s *Service) SetRecommendedAlternative(ctx context.Context, decisionID, alt
 	if decisionID == "" || alternativeID == "" {
 		return &ErrValidation{Msg: "decisionID and alternativeID are required"}
 	}
-	if _, err := s.store.GetDecision(decisionID); err != nil {
+	decisionID, err := s.resolve(EntityDecision, decisionID)
+	if err != nil {
+		return err
+	}
+	alternativeID, err = s.resolve("alternative", alternativeID)
+	if err != nil {
 		return err
 	}
 	alt, err := s.store.GetDecisionAlternative(alternativeID)
@@ -221,7 +244,11 @@ func (s *Service) ListDecisionAlternatives(ctx context.Context, decisionID strin
 	if decisionID == "" {
 		return nil, &ErrValidation{Msg: "decisionID is required"}
 	}
-	return s.store.ListDecisionAlternativesByDecisionID(decisionID)
+	resolved, err := s.resolve(EntityDecision, decisionID)
+	if err != nil {
+		return nil, err
+	}
+	return s.store.ListDecisionAlternativesByDecisionID(resolved)
 }
 
 // ImpactReport aggregates decision + decision_affects_task links + findings + alternatives.
@@ -230,6 +257,10 @@ func (s *Service) ImpactReport(ctx context.Context, decisionID string) (ImpactRe
 	_ = ctx
 	if decisionID == "" {
 		return ImpactReportResult{}, &ErrValidation{Msg: "decisionID is required"}
+	}
+	decisionID, err := s.resolve(EntityDecision, decisionID)
+	if err != nil {
+		return ImpactReportResult{}, err
 	}
 	dec, err := s.store.GetDecision(decisionID)
 	if err != nil {
@@ -305,8 +336,19 @@ func (s *Service) ImpactReport(ctx context.Context, decisionID string) (ImpactRe
 		affects = []store.EntityLink{}
 	}
 
+	declared, err := s.store.DecisionScopesFor(decisionID)
+	if err != nil {
+		return ImpactReportResult{}, err
+	}
+	observed, err := s.store.ListDecisionObservedFiles(decisionID)
+	if err != nil {
+		return ImpactReportResult{}, err
+	}
 	return ImpactReportResult{
 		Decision:           dec,
+		DeclaredAppliesTo:  declared,
+		ObservedFiles:      observed,
+		ObservedCount:      len(observed),
 		AffectedTaskIDs:    taskIDs,
 		AffectsTaskLinks:   affects,
 		Findings:           findings,
@@ -321,6 +363,7 @@ func (s *Service) ImpactReport(ctx context.Context, decisionID string) (ImpactRe
 // DecisionImpact is the packet/why JSON shape for one decision with findings.
 type DecisionImpact struct {
 	DecisionID         string                        `json:"decision_id"`
+	ShortID            string                        `json:"short_id,omitempty"`
 	OverallClass       string                        `json:"overall_class"`
 	OverallUncertainty string                        `json:"overall_uncertainty,omitempty"`
 	HasUnknown         bool                          `json:"has_unknown"`
@@ -335,6 +378,7 @@ func decisionImpactFromReport(rep ImpactReportResult) DecisionImpact {
 	}
 	return DecisionImpact{
 		DecisionID:         rep.Decision.ID,
+		ShortID:            rep.Decision.ShortID,
 		OverallClass:       rep.OverallClass,
 		OverallUncertainty: rep.OverallUncertainty,
 		HasUnknown:         rep.HasUnknown,
@@ -348,6 +392,10 @@ func decisionImpactFromReport(rep ImpactReportResult) DecisionImpact {
 func (s *Service) ImpactSummariesForTask(ctx context.Context, taskID string) ([]DecisionImpact, error) {
 	if taskID == "" {
 		return nil, &ErrValidation{Msg: "taskID is required"}
+	}
+	taskID, err := s.resolve(EntityTask, taskID)
+	if err != nil {
+		return nil, err
 	}
 	links, err := s.store.ListLinksTo(EntityTask, taskID)
 	if err != nil {
@@ -385,51 +433,9 @@ func (s *Service) ImpactSummariesForWhySeed(ctx context.Context, entityType, ent
 			return nil, nil
 		}
 		return []DecisionImpact{decisionImpactFromReport(rep)}, nil
-	case EntityRegression:
-		return s.impactSummaryForRegressionWhySeed(entityID)
 	case EntityUncertainty:
 		return nil, nil
 	default:
 		return nil, nil
 	}
-}
-
-func (s *Service) impactSummaryForRegressionWhySeed(regressionID string) ([]DecisionImpact, error) {
-	reg, err := s.store.GetRegression(regressionID)
-	if err != nil {
-		return nil, err
-	}
-	links, err := s.store.ListLinksFrom(EntityRegression, regressionID)
-	if err != nil {
-		return nil, err
-	}
-	var sourceType, sourceID string
-	for _, l := range links {
-		switch l.Rel {
-		case RelRegressionFromEvaluation:
-			sourceType, sourceID = EntityOutcomeResult, l.ToID
-		case RelRegressionFromEffect:
-			sourceType, sourceID = EntityEffect, l.ToID
-		}
-		if sourceType != "" {
-			break
-		}
-	}
-	if sourceType == "" {
-		return nil, nil
-	}
-	summary := reg.Summary
-	if summary == "" {
-		summary = reg.Dimension
-	}
-	return []DecisionImpact{{
-		DecisionID:   sourceID,
-		OverallClass: sourceType,
-		Findings: []store.DecisionImpactFinding{{
-			Kind:        "REGRESSION_SOURCE",
-			Body:        summary,
-			RelatedType: sourceType,
-			RelatedID:   sourceID,
-		}},
-	}}, nil
 }

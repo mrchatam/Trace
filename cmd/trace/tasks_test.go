@@ -27,11 +27,11 @@ func TestTasksConflictsCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	taskA, err := svc.CreateTask(ctx, domain.TaskInput{Title: "cli task A", GoalID: &g.ID})
+	taskA, err := svc.CreateTask(ctx, domain.TaskInput{Title: "implement shared package wiring", GoalID: &g.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	taskB, err := svc.CreateTask(ctx, domain.TaskInput{Title: "cli task B", GoalID: &g.ID})
+	taskB, err := svc.CreateTask(ctx, domain.TaskInput{Title: "implement shared package wiring now", GoalID: &g.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,18 +41,6 @@ func TestTasksConflictsCLI(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if _, err := svc.CreateChange(ctx, domain.ChangeInput{
-		TaskID: taskA.ID,
-		Paths:  []domain.ChangePathInput{{Path: "internal/shared/pkg"}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.CreateChange(ctx, domain.ChangeInput{
-		TaskID: taskB.ID,
-		Paths:  []domain.ChangePathInput{{Path: "internal/shared/pkg/a/b.go"}},
-	}); err != nil {
-		t.Fatal(err)
 	}
 	_ = st.Close()
 
@@ -74,7 +62,7 @@ func TestTasksConflictsCLI(t *testing.T) {
 	if !ok {
 		t.Fatalf("row type: %#v", conflicts[0])
 	}
-	if !strings.Contains(row["reason"].(string), "path_overlap") {
+	if !strings.Contains(row["reason"].(string), "title_redundancy") {
 		t.Fatalf("reason=%v", row["reason"])
 	}
 

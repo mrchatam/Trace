@@ -1,7 +1,6 @@
 package config
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -16,51 +15,38 @@ const (
 	EnforceStrict EnforceMode = "strict"
 )
 
-type traceConfig struct {
-	Enforce string `json:"enforce"`
-}
-
 // EnforceLoad describes LoadEnforceModeDetail outcome.
 type EnforceLoad struct {
 	Mode EnforceMode
-	// Invalid is true when .trace/config.json exists but is malformed or has an unknown enforce value.
+	// Invalid is true when .trace/config.json exists but is invalid.
 	Invalid bool
-	// Warning is a human-readable honesty note when Invalid (or missing config with .trace/).
+	// Warning is a human-readable honesty note when Invalid.
 	Warning string
 }
 
 // LoadEnforceMode reads <root>/.trace/config.json.
-// Missing file → EnforceOff. Malformed JSON or unknown enforce value with config present → EnforceWarn
-// (not silent Off) so agents cannot skip deliberation via a broken config.
+// Missing file (or no enforce field) → EnforceOff. An invalid config
+// (malformed JSON, unknown field, bad enforce/default value) →
+// EnforceWarn (not silent Off) so agents cannot skip the gate via a
+// broken config; capture commands refuse outright instead (see Load).
 func LoadEnforceMode(projectRoot string) EnforceMode {
 	return LoadEnforceModeDetail(projectRoot).Mode
 }
 
 // LoadEnforceModeDetail returns mode plus invalid-config honesty metadata.
 func LoadEnforceModeDetail(projectRoot string) EnforceLoad {
-	path := filepath.Join(projectRoot, ".trace", "config.json")
-	raw, err := os.ReadFile(path)
+	cfg, _, err := Load(projectRoot)
 	if err != nil {
+		return EnforceLoad{
+			Mode:    EnforceWarn,
+			Invalid: true,
+			Warning: fmt.Sprintf("trace: %v — treating enforce as warn (fix it via `trace config set …` or edit the file)", err),
+		}
+	}
+	if cfg.Enforce == "" {
 		return EnforceLoad{Mode: EnforceOff}
 	}
-	var cfg traceConfig
-	if err := json.Unmarshal(raw, &cfg); err != nil {
-		return EnforceLoad{
-			Mode:    EnforceWarn,
-			Invalid: true,
-			Warning: "trace: .trace/config.json is malformed — treating enforce as warn (fix JSON or set {\"enforce\":\"off\"|\"warn\"|\"strict\"})",
-		}
-	}
-	switch EnforceMode(cfg.Enforce) {
-	case EnforceOff, EnforceWarn, EnforceStrict:
-		return EnforceLoad{Mode: EnforceMode(cfg.Enforce)}
-	default:
-		return EnforceLoad{
-			Mode:    EnforceWarn,
-			Invalid: true,
-			Warning: fmt.Sprintf("trace: .trace/config.json unknown enforce %q — treating as warn (use off|warn|strict)", cfg.Enforce),
-		}
-	}
+	return EnforceLoad{Mode: EnforceMode(cfg.Enforce)}
 }
 
 // WarnInvalidEnforce writes load.Warning when Invalid.
@@ -100,5 +86,5 @@ func WarnIfTraceDirWithoutConfig(projectRoot string, w io.Writer) {
 	if _, err := os.Stat(path); err == nil {
 		return
 	}
-	fmt.Fprintf(w, "trace: .trace/ exists without config.json — consider `.trace/config.json` with {\"enforce\": \"warn\"} after `trace install`\n")
+	fmt.Fprintf(w, "trace: .trace/ exists without config.json — set capture defaults with `trace config set actor agent:<name>` (see `trace config --help`); e.g. `trace config set enforce warn`\n")
 }

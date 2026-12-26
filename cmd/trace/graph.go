@@ -61,9 +61,6 @@ func cmdGraphInfer(root string, args []string) int {
 	}
 	defer st.Close()
 	svc := domain.New(st)
-	if code := failCLIDenied(svc, "graph", "graph infer"); code != exitOK {
-		return code
-	}
 
 	rep, err := svc.InferScopes(context.Background(), domain.InferOptions{DryRun: *dryRun})
 	if err != nil {

@@ -120,11 +120,11 @@ func (s *Service) LinkScopeMember(ctx context.Context, fromID, scopeID string, m
 	if fromID == "" || scopeID == "" {
 		return &ErrValidation{Msg: "fromID and scopeID are required"}
 	}
-	fromType, err := s.resolveLinkableEntityType(fromID)
+	fromType, fromID, err := s.resolveLinkableEntity(fromID)
 	if err != nil {
 		return err
 	}
-	if _, err := s.store.GetScope(scopeID); err != nil {
+	if scopeID, err = s.resolve(EntityScope, scopeID); err != nil {
 		return err
 	}
 	meta = meta.withDefaults()
@@ -161,10 +161,14 @@ func (s *Service) LinkAPIContract(ctx context.Context, fromTaskID, toTaskID stri
 	if err := refuseSelfLink("api-contract", fromTaskID, toTaskID); err != nil {
 		return err
 	}
-	if _, err := s.store.GetTask(fromTaskID); err != nil {
+	var err error
+	if fromTaskID, err = s.resolve(EntityTask, fromTaskID); err != nil {
 		return err
 	}
-	if _, err := s.store.GetTask(toTaskID); err != nil {
+	if toTaskID, err = s.resolve(EntityTask, toTaskID); err != nil {
+		return err
+	}
+	if err := refuseSelfLink("link", fromTaskID, toTaskID); err != nil {
 		return err
 	}
 	meta = meta.withDefaults()
@@ -198,11 +202,11 @@ func (s *Service) LinkImplements(ctx context.Context, fromID, toTaskID string, m
 	if fromID == "" || toTaskID == "" {
 		return &ErrValidation{Msg: "fromID and toTaskID are required"}
 	}
-	fromType, err := s.resolveTaskOrDecision(fromID)
+	fromType, fromID, err := s.resolveTaskOrDecision(fromID)
 	if err != nil {
 		return err
 	}
-	if _, err := s.store.GetTask(toTaskID); err != nil {
+	if toTaskID, err = s.resolve(EntityTask, toTaskID); err != nil {
 		return err
 	}
 	meta = meta.withDefaults()
@@ -239,10 +243,14 @@ func (s *Service) LinkBlocks(ctx context.Context, fromTaskID, toTaskID string, m
 	if err := refuseSelfLink("blocks", fromTaskID, toTaskID); err != nil {
 		return err
 	}
-	if _, err := s.store.GetTask(fromTaskID); err != nil {
+	var err error
+	if fromTaskID, err = s.resolve(EntityTask, fromTaskID); err != nil {
 		return err
 	}
-	if _, err := s.store.GetTask(toTaskID); err != nil {
+	if toTaskID, err = s.resolve(EntityTask, toTaskID); err != nil {
+		return err
+	}
+	if err := refuseSelfLink("link", fromTaskID, toTaskID); err != nil {
 		return err
 	}
 	meta = meta.withDefaults()
@@ -268,47 +276,22 @@ func (s *Service) LinkBlocks(ctx context.Context, fromTaskID, toTaskID string, m
 	})
 }
 
-func (s *Service) resolveTaskOrDecision(id string) (string, error) {
-	if _, err := s.store.GetTask(id); err == nil {
-		return EntityTask, nil
-	} else if !isNotFoundErr(err) {
-		return "", err
-	}
-	if _, err := s.store.GetDecision(id); err == nil {
-		return EntityDecision, nil
-	} else if !isNotFoundErr(err) {
-		return "", err
-	}
-	return "", &ErrValidation{Msg: "implements from must be task or decision"}
+// resolveTaskOrDecision resolves a task-or-decision ref (implements
+// from-side): short id, UUID, UUID prefix, or exact title.
+func (s *Service) resolveTaskOrDecision(ref string) (string, string, error) {
+	return s.resolveAny([]string{EntityTask, EntityDecision}, ref)
 }
 
-// resolveLinkableEntityType probes store for a known entity id (scope_member from side).
-func (s *Service) resolveLinkableEntityType(id string) (string, error) {
-	probes := []struct {
-		typ string
-		get func(string) error
-	}{
-		{EntityTask, func(id string) error { _, err := s.store.GetTask(id); return err }},
-		{EntityGoal, func(id string) error { _, err := s.store.GetGoal(id); return err }},
-		{EntityDecision, func(id string) error { _, err := s.store.GetDecision(id); return err }},
-		{EntityAssumption, func(id string) error { _, err := s.store.GetAssumption(id); return err }},
-		{EntityDiscovery, func(id string) error { _, err := s.store.GetDiscovery(id); return err }},
-		{EntityPlanChange, func(id string) error { _, err := s.store.GetPlanChange(id); return err }},
-		{EntityClaim, func(id string) error { _, err := s.store.GetClaim(id); return err }},
-		{EntityEvidence, func(id string) error { _, err := s.store.GetEvidence(id); return err }},
-		{EntityReview, func(id string) error { _, err := s.store.GetReview(id); return err }},
-		{EntityChange, func(id string) error { _, err := s.store.GetChange(id); return err }},
-		{EntityRegression, func(id string) error { _, err := s.store.GetRegression(id); return err }},
-		{EntityScope, func(id string) error { _, err := s.store.GetScope(id); return err }},
-	}
-	for _, p := range probes {
-		err := p.get(id)
-		if err == nil {
-			return p.typ, nil
-		}
-		if !isNotFoundErr(err) {
-			return "", err
-		}
-	}
-	return "", &ErrValidation{Msg: "entity not found for scope_member: " + id}
+// linkableEntityKinds is the scope_member from-side vocabulary, in
+// legacy probe order for exact UUIDs.
+var linkableEntityKinds = []string{
+	EntityTask, EntityGoal, EntityDecision, EntityAssumption,
+	EntityDiscovery, EntityPlanChange, EntityClaim, EntityEvidence,
+	EntityReview, EntityScope,
+}
+
+// resolveLinkableEntity resolves a scope_member from-side ref of any
+// linkable kind.
+func (s *Service) resolveLinkableEntity(ref string) (string, string, error) {
+	return s.resolveAny(linkableEntityKinds, ref)
 }

@@ -29,19 +29,10 @@ func TestCLISearchUsesFTS(t *testing.T) {
 		st.Close()
 		t.Fatalf("CreateTask: %v", err)
 	}
-	chg, err := svc.CreateChange(ctx, domain.ChangeInput{
-		TaskID: task.ID,
-		Reason: "regression zephyrchangef token",
-		Paths:  []domain.ChangePathInput{{Path: "internal/foo.go", Status: "M"}},
-	})
-	if err != nil {
-		st.Close()
-		t.Fatalf("CreateChange: %v", err)
-	}
 	st.Close()
 
 	out := captureStdout(t, func() int {
-		return run([]string{"-C", dir, "search", "zephyrchangef"})
+		return run([]string{"-C", dir, "search", "zephyrsearchtoken"})
 	})
 	var resp struct {
 		OK    bool            `json:"ok"`
@@ -54,17 +45,17 @@ func TestCLISearchUsesFTS(t *testing.T) {
 	if !resp.OK || resp.Count < 1 {
 		t.Fatalf("expected hits: %+v", resp)
 	}
-	var foundChange bool
+	var foundTask bool
 	for _, h := range resp.Hits {
 		if h.ReasonCode != retrieval.ReasonFTSMatch {
 			t.Fatalf("expected fts_match, got %q in %+v", h.ReasonCode, h)
 		}
-		if h.EntityType == "change" && h.EntityID == chg.ID {
-			foundChange = true
+		if h.EntityType == "task" && h.EntityID == task.ID {
+			foundTask = true
 		}
 	}
-	if !foundChange {
-		t.Fatalf("expected change entity in hits: %+v", resp.Hits)
+	if !foundTask {
+		t.Fatalf("expected task entity in hits: %+v", resp.Hits)
 	}
 
 	emptyOut := captureStdout(t, func() int {

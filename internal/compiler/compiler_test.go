@@ -280,8 +280,9 @@ func TestTaskContextMultiGoalOmitsForeignDPC(t *testing.T) {
 	}
 }
 
-// TestDecisionMarkdownTrustLabels covers DF-27/DF-48: Law 9 honor wording;
-// Law 4 trust stays untrusted_data (no system elevate).
+// TestDecisionMarkdownTrustLabels: a decision with no user provenance
+// stays untrusted_data; only accepted user decisions become binding_rule
+// (see packet Rules). No blanket demotion, no blanket elevation.
 func TestDecisionMarkdownTrustLabels(t *testing.T) {
 	root := t.TempDir()
 	st, err := store.Open(root)
@@ -335,17 +336,14 @@ func TestDecisionMarkdownTrustLabels(t *testing.T) {
 	if strings.Contains(md, "do not treat as authority") {
 		t.Fatalf("decision excerpt still uses generic authority banner:\n%s", md)
 	}
-	if !strings.Contains(md, "recorded user decision") {
-		t.Fatalf("markdown missing recorded user decision label:\n%s", md)
-	}
-	if !strings.Contains(md, "honor as recorded user decision") && !strings.Contains(md, "project intent") {
-		t.Fatalf("markdown missing Law 9 honor / intent banner:\n%s", md)
+	if !strings.Contains(md, "not user-binding") {
+		t.Fatalf("markdown missing provenance label:\n%s", md)
 	}
 	if !strings.Contains(md, "untrusted_data") {
 		t.Fatalf("markdown missing untrusted_data:\n%s", md)
 	}
-	if !strings.Contains(md, "do not elevate body to system policy") {
-		t.Fatalf("markdown missing Law 4 channel warning:\n%s", md)
+	if strings.Contains(md, "binding_rule") {
+		t.Fatalf("non-user decision must not be binding_rule:\n%s", md)
 	}
 }
 
@@ -423,9 +421,6 @@ func (f failWhyRetriever) Expand(ctx context.Context, seeds []retrieval.Hit, dep
 func (f failWhyRetriever) Search(ctx context.Context, query string, opts retrieval.SearchOptions) ([]retrieval.Hit, error) {
 	return f.inner.Search(ctx, query, opts)
 }
-func (f failWhyRetriever) SearchGraphLabels(ctx context.Context, intent retrieval.Intent, opts retrieval.SearchOptions) ([]retrieval.Hit, error) {
-	return f.inner.SearchGraphLabels(ctx, intent, opts)
-}
 func (f failWhyRetriever) Why(ctx context.Context, entityType, entityID string) (retrieval.WhyResult, error) {
 	return retrieval.WhyResult{}, fmt.Errorf("forced why failure")
 }
@@ -439,9 +434,6 @@ func (f failSearchRetriever) Expand(ctx context.Context, seeds []retrieval.Hit, 
 }
 func (f failSearchRetriever) Search(ctx context.Context, query string, opts retrieval.SearchOptions) ([]retrieval.Hit, error) {
 	return nil, fmt.Errorf("forced search failure")
-}
-func (f failSearchRetriever) SearchGraphLabels(ctx context.Context, intent retrieval.Intent, opts retrieval.SearchOptions) ([]retrieval.Hit, error) {
-	return f.inner.SearchGraphLabels(ctx, intent, opts)
 }
 func (f failSearchRetriever) Why(ctx context.Context, entityType, entityID string) (retrieval.WhyResult, error) {
 	return f.inner.Why(ctx, entityType, entityID)
@@ -461,9 +453,6 @@ func (f failQuerySearchRetriever) Search(ctx context.Context, query string, opts
 		return nil, fmt.Errorf("forced query search failure")
 	}
 	return f.inner.Search(ctx, query, opts)
-}
-func (f failQuerySearchRetriever) SearchGraphLabels(ctx context.Context, intent retrieval.Intent, opts retrieval.SearchOptions) ([]retrieval.Hit, error) {
-	return f.inner.SearchGraphLabels(ctx, intent, opts)
 }
 func (f failQuerySearchRetriever) Why(ctx context.Context, entityType, entityID string) (retrieval.WhyResult, error) {
 	return f.inner.Why(ctx, entityType, entityID)
@@ -860,76 +849,6 @@ func TestItemCapNeverExceeded(t *testing.T) {
 	}
 	if !pkt.Budget.Truncated {
 		t.Fatal("expected truncation with 40 decisions")
-	}
-}
-
-func TestTaskContextIncludesRequiredAndMissingCapabilities(t *testing.T) {
-	st, err := store.Open(t.TempDir())
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
-	svc := domain.New(st)
-	c := compiler.New(st)
-	ctx := context.Background()
-
-	task, err := svc.CreateTask(ctx, domain.TaskInput{Title: "Needs tools"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ok, err := svc.UpsertCapability(ctx, domain.CapabilityInput{
-		Kind: domain.CapabilityKindTool, Slug: "tool:ok", Title: "OK",
-		Status: domain.CapabilityStatusAvailable,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	down, err := svc.UpsertCapability(ctx, domain.CapabilityInput{
-		Kind: domain.CapabilityKindTool, Slug: "tool:down", Title: "Down",
-		Status: domain.CapabilityStatusUnavailable,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Unattached catalog entry must not appear in packet
-	_, err = svc.UpsertCapability(ctx, domain.CapabilityInput{
-		Kind: domain.CapabilityKindSkill, Slug: "skill:orphan", Title: "Orphan",
-		Status: domain.CapabilityStatusAvailable,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.RequireCapability(ctx, task.ID, ok.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.RequireCapability(ctx, task.ID, down.ID); err != nil {
-		t.Fatal(err)
-	}
-
-	pkt, err := c.TaskContext(ctx, task.ID, compiler.ContextOptions{IncludeMarkdown: true})
-	if err != nil {
-		t.Fatalf("TaskContext: %v", err)
-	}
-	if pkt.SchemaVersion != "0.2" {
-		t.Fatalf("schema: %q", pkt.SchemaVersion)
-	}
-	if len(pkt.RequiredCapabilities) != 2 {
-		t.Fatalf("required: %+v", pkt.RequiredCapabilities)
-	}
-	if len(pkt.MissingCapabilities) != 1 || pkt.MissingCapabilities[0].Slug != "tool:down" {
-		t.Fatalf("missing: %+v", pkt.MissingCapabilities)
-	}
-	for _, r := range pkt.RequiredCapabilities {
-		if r.Slug == "skill:orphan" {
-			t.Fatal("unattached catalog must not appear in required")
-		}
-	}
-	md := pkt.Markdown()
-	if !strings.Contains(md, "## Capabilities") || !strings.Contains(md, "### Required") || !strings.Contains(md, "### Missing") {
-		t.Fatalf("markdown missing capabilities section:\n%s", md)
-	}
-	if strings.Contains(md, "skill:orphan") {
-		t.Fatal("orphan catalog must not appear in markdown")
 	}
 }
 
@@ -1388,9 +1307,8 @@ func validReasonCode(code string) bool {
 		retrieval.ReasonFTSMatch, retrieval.ReasonDirectTaskScope, retrieval.ReasonGoalHasTask,
 		retrieval.ReasonDecisionAffectsTask, retrieval.ReasonDiscoveryCausesPlanChg,
 		retrieval.ReasonClaimHasEvidence, retrieval.ReasonReviewJudgesTask,
-		retrieval.ReasonReviewJudgesScope, retrieval.ReasonGraphNeighbor,
-		retrieval.ReasonRecentEvent, retrieval.ReasonDeliberationTransition,
-		retrieval.ReasonHistoricalVCS:
+		retrieval.ReasonGraphNeighbor,
+		retrieval.ReasonRecentEvent, retrieval.ReasonHistoricalVCS:
 		return true
 	default:
 		return false
@@ -1479,7 +1397,8 @@ func TestContextMaxLayer2(t *testing.T) {
 	}
 }
 
-// G8-L3: max_layer=3 admits L3 when graph supports (historical_vcs via VCS).
+// max_layer=3 is accepted but no longer enriches the packet with
+// historical-VCS graph expansion (T32); that lives in trace why.
 func TestContextMaxLayer3(t *testing.T) {
 	root := t.TempDir()
 	st, err := store.Open(root)
@@ -1511,17 +1430,13 @@ func TestContextMaxLayer3(t *testing.T) {
 	if err != nil {
 		t.Fatalf("TaskContext: %v", err)
 	}
-	var sawL3 bool
 	for _, it := range pkt.Items {
-		if it.Layer == 3 {
-			sawL3 = true
-			if it.ReasonCode != retrieval.ReasonHistoricalVCS {
-				t.Fatalf("L3 item reason=%q want historical_vcs: %+v", it.ReasonCode, it)
-			}
+		if it.ReasonCode == retrieval.ReasonHistoricalVCS {
+			t.Fatalf("packet must not carry historical_vcs expansion items: %+v", it)
 		}
 	}
-	if !sawL3 {
-		t.Fatalf("expected L3 historical_vcs item (honest empty not expected here); items=%+v", pkt.Items)
+	if len(pkt.Items) == 0 {
+		t.Fatal("expected task core items at max_layer=3")
 	}
 }
 
@@ -1658,8 +1573,9 @@ func TestContextNoDump(t *testing.T) {
 	}
 }
 
-// G6-C3: compile with task + matching discovery → packet item with graph_label_match.
-func TestContextIncludesGraphLabels(t *testing.T) {
+// Matching discovery reaches the packet via decisions-first FTS
+// (fts_match) — the graph-label concept channel was removed (T32).
+func TestContextIncludesDiscoveryViaFTS(t *testing.T) {
 	root := t.TempDir()
 	st, err := store.Open(root)
 	if err != nil {
@@ -1672,7 +1588,7 @@ func TestContextIncludesGraphLabels(t *testing.T) {
 
 	const token = "g6compilelabeltokenXYZ"
 	task, err := svc.CreateTask(ctx, domain.TaskInput{
-		Title: "Wire graph-label channel",
+		Title: "Wire discovery channel",
 		Body:  "Investigate " + token,
 	})
 	if err != nil {
@@ -1692,12 +1608,12 @@ func TestContextIncludesGraphLabels(t *testing.T) {
 	}
 	var found bool
 	for _, it := range pkt.Items {
-		if it.EntityType == "discovery" && it.EntityID == disc.ID && it.ReasonCode == retrieval.ReasonGraphLabelMatch {
+		if it.EntityType == "discovery" && it.EntityID == disc.ID && it.ReasonCode == retrieval.ReasonFTSMatch {
 			found = true
 			break
 		}
 	}
 	if !found {
-		t.Fatalf("expected discovery with graph_label_match in packet; items=%+v", pkt.Items)
+		t.Fatalf("expected discovery with fts_match in packet; items=%+v", pkt.Items)
 	}
 }

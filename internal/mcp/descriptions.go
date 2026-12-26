@@ -6,24 +6,27 @@ import "fmt"
 // a description and its input-schema enum cannot drift apart (#159). The drift
 // guard is TestToolDescriptionsCoverSchemaEnums.
 
+// refNote documents short-id/prefix/title refs on id-accepting tools.
+const refNote = " Ids may be short ids (D<n>/T<n>/G<n>), UUIDs, UUID prefixes (>=6 chars), or exact titles."
+
 var (
-	descWhy = "Explain why an entity exists via causal neighborhood (retrieval.Why). Mirrors `trace why <type> <id>`."
+	descWhy = "Explain why an entity exists via causal neighborhood (retrieval.Why). Mirrors `trace why <type> <id>`." + refNote
 
 	descContext = fmt.Sprintf(
-		"Compile a task context packet (compiler.TaskContext / ExpandContext). Mirrors `trace context`. "+
+		"Compile a rules-first task context packet: governing rules + pending proposals, task/goal core, linked provenance, decisions-first search hits, impact, optional why_trace (no graph-expansion sections). Mirrors `trace context`. "+
 			"depth %s; max_layer %s; format %s (default json; prefer json, both emits a loud warning and ~2x tokens); "+
 			"optional query merges agent FTS hits; task_id required.",
-		join([]string{"1", "2"}), join([]string{"1", "2", "3"}), join(contextFormats))
+		join([]string{"1", "2"}), join([]string{"1", "2", "3"}), join(contextFormats)) + refNote
 
 	descAdd = fmt.Sprintf(
 		"Create a domain entity (%s). status is provenance (%s), default ACTIVE. Prefer the task/promotion path "+
 			"over discovery-only edits: after a BLOCKING discovery, promote with trace_add kind=task or loop apply "+
 			"spawned_tasks with discovery_id before product edits — do not discovery-only then edit. An id that "+
 			"already exists is refused unless replace=true. Mirrors `trace add`.",
-		join(addKinds), join(provenanceStatus))
+		join(addKinds), join(provenanceStatus)) + refNote
 
 	descLink = fmt.Sprintf(
-		"Link two entities (%s). from and to must differ. Mirrors `trace link`.", join(linkRels))
+		"Link two entities (%s). from and to must differ. Mirrors `trace link`.", join(linkRels)) + refNote
 
 	descTransition = fmt.Sprintf(
 		"Transition a task work_state (to_state=%s). DONE requires linked Review PASS + as_operator with no linked "+
@@ -31,68 +34,60 @@ var (
 			"verified operator identity); evidence_ids alone do not authorize DONE; actor is not authorization; "+
 			"missing caps fail-closed unless allow_missing_caps; allow_done does not bypass missing caps. "+
 			"Mirrors `trace transition`.",
-		join(workStates))
+		join(workStates)) + refNote
 
 	descReview = fmt.Sprintf(
 		"Create a review (optional task link) or set result %s. action=%s. Mirrors `trace review`.",
-		join(reviewResults), join(reviewActions))
+		join(reviewResults), join(reviewActions)) + refNote
 
 	descTasks = fmt.Sprintf(
 		"List tasks (bounded). Returns {items,count,truncated,next_cursor?}. Optional goal_id, work_state (%s), "+
 			"work_states, limit (default 50, cap 500), cursor. all=true is hard-capped at 500 (prefer cursor). "+
 			"Ordered by created_at ASC then id ASC; rows created in the same second tie-break on id, so use cursor for "+
 			"stable paging. Mirrors `trace tasks`.",
-		join(workStates))
-
-	descCapability = fmt.Sprintf(
-		"Capability catalog: action=%s. kind=%s; status=%s. missing requires task or task_id (list via trace_tasks). "+
-			"Mirrors `trace capability`.",
-		join(capabilityActions), join(capabilityKinds), join(capabilityStatus))
+		join(workStates)) + refNote
 
 	descImpact = fmt.Sprintf(
 		"Decision impact: action=%s; finding/alternative op=%s. walk reports graph_sync_honesty. Mirrors `trace impact`.",
-		join(impactActions), join(impactOps))
+		join(impactActions), join(impactOps)) + refNote
 
 	descVersion = "Return live MCP process identity {ok,name,version,project_initialized,project_root} so agents can detect a stale " +
 		"stdio server after rebuild/install. Answers without an initialized store so it still works on an uninitialized " +
-		"or locked project. Does not run the capability gate."
+		"or locked project. "
 
 	descSearch = fmt.Sprintf(
-		"Full-text search over indexed entities. Args: query (required), limit (optional, default 32, cap 64), "+
-			"matcher=%s. matcher=and (default) AND-joins the query terms; matcher=ops honors AND|OR|NOT|NEAR, "+
-			"\"phrase\" and a trailing *. When a query contains operators that the active mode did not use, the "+
-			"response carries query_note. Reports graph_sync_honesty. Mirrors `trace search`.",
-		join(matchers))
+		"Decisions-first full-text search over indexed entities: decision hits rank above other "+
+			"governance entities, which rank above file/symbol code hits. Args: query (required), "+
+			"limit (optional, default 32, cap 64), matcher=%s, kind=%s (default all; kind=symbol for "+
+			"code-symbol lookup). matcher=and (default) AND-joins the query terms; matcher=ops honors "+
+			"AND|OR|NOT|NEAR, \"phrase\" and a trailing *. When a query contains operators that the "+
+			"active mode did not use, the response carries query_note. Reports graph_sync_honesty. "+
+			"Mirrors `trace search`.",
+		join(matchers), join(searchKinds))
 
-	descChanges = fmt.Sprintf(
-		"Change history: action=%s. list: optional task_id, limit; show: change_id; compare: from, to. "+
-			"Returns the standard list envelope {ok,items,count,truncated,limit}. Mirrors `trace changes`.",
-		join(changeActions))
+	descGate = fmt.Sprintf(
+		"Gate check before edit/done/export: task_id required, for=%s (default edit), optional paths the action touches. "+
+			"Returns {allowed, violations[]}; resolve violations before proceeding. Mirrors `trace gate`.",
+		join(gateFors)) + refNote
 
-	descRegressions = fmt.Sprintf(
-		"Regression history: action=%s. Optional task_id, change_id, limit. Returns the standard list envelope "+
-			"{ok,items,count,truncated}. Mirrors `trace regressions list`.",
-		join(regressionAction))
+	descRecord = "Flight recorder: append one agent action as it happens " +
+		"(type=tool.call|command.run|file.edited|session.started|session.ended|agent.note or other lowercase dotted type; " +
+		"scope with task_id, entity_type+entity_id, or session_id; actor/session_id/summary stamped into payload; actor defaults from .trace/config.json). " +
+		"Explicit reporting only — Trace does not capture transcripts or tool calls by itself. Mirrors `trace record`." + refNote
 
-	descLoop = fmt.Sprintf(
-		"Deliberation loop: action=%s. next/status require task_id; gate requires task_id and optional for=%s "+
-			"(default edit); apply requires envelope (trace.loop.apply.v1). A blocked next returns the same "+
-			"trace.loop.gate.v1 envelope as gate. Mirrors `trace loop`.",
-		join(loopActions), join(loopGateFors))
+	descDecide = fmt.Sprintf(
+		"Decision governance: action=%s; authority=%s. Record layered decisions as binding rules "+
+			"(title, rule, why, parent_id, applies_to path globs). Follow accepted rules; never silently drift — "+
+			"propose changes with why instead. user-authority decisions: agents may only propose, the user accepts/rejects; "+
+			"agent/provisional decisions may be superseded directly with recorded why; retire ends governance without a successor, relayer moves a mis-filed layer (both why-required, audited). actor is a claimed string "+
+			"(user[:name] claims the user, else agent); when a user_public_key is configured (trace auth keygen), user-authority actions require an ed25519 signature (proof param, or server key via TRACE_USER_KEY) and unsigned user claims are rejected; action=decide defaults actor/authority/applies_to from .trace/config.json when omitted. Mirrors `trace decide|propose|supersede|accept|reject|decisions`.",
+		join(decideActions), join(authorities)) + refNote
 
-	descAgents = fmt.Sprintf(
-		"Harness agent catalog: action=%s. describe requires slug; recommend requires task_id or phase (+ optional "+
-			"keywords). Returns the standard list envelope. An empty result carries the install hint. Mirrors `trace agents`. "+
-			"Recommend-only — no spawn.",
-		join(agentActions))
+	descRules = "Governing accepted decisions for a path and/or task_id, ancestors first, with pending proposals and " +
+		"needs_review/provisional warnings. Call BEFORE editing governed paths and follow the rules returned. " +
+		"Mirrors `trace rules --for <path>`." + refNote
 
-	descPlan = fmt.Sprintf(
-		"Progressive planner: action=%s. Bootstrap recovers PlanExists from plan_changes. Mirrors `trace plan`.",
-		join(planActions))
-
-	descExplore = fmt.Sprintf(
-		"Unified task-aware capped explore: task context packet + search + why on top hits + neighborhood. "+
-			"task_id required; limit default 32 cap 64; max_nodes default 100; depth default 2; matcher=%s. "+
-			"Optional query merges via G1. Reports graph_sync_honesty. Mirrors `trace explore`.",
-		join(matchers))
+	descTimeline = "Flight-recorder history in chronological (insertion) order: domain events plus recorded agent actions. " +
+		"Optional task_id or entity_type+entity_id scope; unscoped = most recent across the project (limit default 50, cap 500). " +
+		"Mirrors `trace timeline`." + refNote
 )

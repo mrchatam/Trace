@@ -15,7 +15,6 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/mrchatam/Trace/internal/analyzers"
-	"github.com/mrchatam/Trace/internal/domain"
 	"github.com/mrchatam/Trace/internal/indexwalk"
 	"github.com/mrchatam/Trace/internal/store"
 	"github.com/mrchatam/Trace/internal/vcs"
@@ -52,9 +51,6 @@ func runIndexWatch(ctx context.Context, root string, args []string) int {
 		return exitFail
 	}
 	defer st.Close()
-	if code := failCLIDenied(domain.New(st), "index", "index watch"); code != exitOK {
-		return code
-	}
 
 	dirs, err := collectWatchDirs(abs, watchPaths)
 	if err != nil {

@@ -76,17 +76,11 @@ func TestInferScopes_PathRuleHappyPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	task, err := svc.CreateTask(ctx, domain.TaskInput{Title: "Wire store", GoalID: &g.ID})
+	task, err := svc.CreateTask(ctx, domain.TaskInput{Title: "Wire store", Body: "internal/store/links.go", GoalID: &g.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
 	mustInProgress(t, svc, task.ID)
-	if _, err := svc.CreateChange(ctx, domain.ChangeInput{
-		TaskID: task.ID,
-		Paths:  []domain.ChangePathInput{{Path: "internal/store/links.go"}},
-	}); err != nil {
-		t.Fatal(err)
-	}
 
 	rep, err := svc.InferScopes(ctx, domain.InferOptions{})
 	if err != nil {
@@ -201,17 +195,11 @@ func TestInferScopes_ConflictFailClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Title → auth; path → frontend — different scopes → conflict.
-	task, err := svc.CreateTask(ctx, domain.TaskInput{Title: "auth login", GoalID: &g.ID})
+	task, err := svc.CreateTask(ctx, domain.TaskInput{Title: "auth login", Body: "web/src/pages/home.tsx", GoalID: &g.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
 	mustInProgress(t, svc, task.ID)
-	if _, err := svc.CreateChange(ctx, domain.ChangeInput{
-		TaskID: task.ID,
-		Paths:  []domain.ChangePathInput{{Path: "web/src/pages/home.tsx"}},
-	}); err != nil {
-		t.Fatal(err)
-	}
 
 	rep, err := svc.InferScopes(ctx, domain.InferOptions{})
 	if err != nil {

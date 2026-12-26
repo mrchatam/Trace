@@ -84,6 +84,10 @@ func (s *Service) SetReviewResult(ctx context.Context, reviewID, result string, 
 	default:
 		return &ErrValidation{Msg: "result must be PASS, FAIL, or UNCERTAIN"}
 	}
+	reviewID, err := s.resolve(EntityReview, reviewID)
+	if err != nil {
+		return err
+	}
 	r, err := s.store.GetReview(reviewID)
 	if err != nil {
 		return err
@@ -119,10 +123,11 @@ func (s *Service) LinkReviewTask(ctx context.Context, reviewID, taskID string, m
 	if reviewID == "" || taskID == "" {
 		return &ErrValidation{Msg: "reviewID and taskID are required"}
 	}
-	if _, err := s.store.GetReview(reviewID); err != nil {
+	var err error
+	if reviewID, err = s.resolve(EntityReview, reviewID); err != nil {
 		return err
 	}
-	if _, err := s.store.GetTask(taskID); err != nil {
+	if taskID, err = s.resolve(EntityTask, taskID); err != nil {
 		return err
 	}
 	meta = meta.withDefaults()
@@ -140,38 +145,13 @@ func (s *Service) LinkReviewTask(ctx context.Context, reviewID, taskID string, m
 	return s.appendLinked(EntityReview, reviewID, RelReviewJudgesTask, EntityTask, taskID, meta)
 }
 
-// LinkReviewScope inserts entity_links rel=review_judges_scope (from=review, to=plan_scope).
-// Recording only — does not mutate plan_scopes.status or task DONE gates.
-func (s *Service) LinkReviewScope(ctx context.Context, reviewID, scopeID string, meta LinkMeta) error {
-	_ = ctx
-	if reviewID == "" || scopeID == "" {
-		return &ErrValidation{Msg: "reviewID and scopeID are required"}
-	}
-	if _, err := s.store.GetReview(reviewID); err != nil {
-		return err
-	}
-	if _, err := s.store.GetPlanScope(scopeID); err != nil {
-		return err
-	}
-	meta = meta.withDefaults()
-	if _, err := s.store.InsertLink(store.EntityLink{
-		FromType:   EntityReview,
-		FromID:     reviewID,
-		Rel:        RelReviewJudgesScope,
-		ToType:     EntityPlanScope,
-		ToID:       scopeID,
-		SourceType: meta.SourceType,
-		Confidence: meta.Confidence,
-	}); err != nil {
-		return err
-	}
-	return s.appendLinked(EntityReview, reviewID, RelReviewJudgesScope, EntityPlanScope, scopeID, meta)
-}
-
-// GetReview loads a review by id.
 func (s *Service) GetReview(ctx context.Context, id string) (store.Review, error) {
 	_ = ctx
-	return s.store.GetReview(id)
+	resolved, err := s.resolve(EntityReview, id)
+	if err != nil {
+		return store.Review{}, err
+	}
+	return s.store.GetReview(resolved)
 }
 
 // ListReviews returns all reviews ordered by created_at (G19 thin store wrap).
@@ -184,6 +164,13 @@ func (s *Service) ListReviews(ctx context.Context) ([]store.Review, error) {
 // ListReviewsFiltered returns a bounded review page (limit/cursor/task_id).
 func (s *Service) ListReviewsFiltered(ctx context.Context, f store.ReviewListFilter) (store.ReviewListResult, error) {
 	_ = ctx
+	if strings.TrimSpace(f.TaskID) != "" {
+		taskID, err := s.resolve(EntityTask, f.TaskID)
+		if err != nil {
+			return store.ReviewListResult{}, err
+		}
+		f.TaskID = taskID
+	}
 	return s.store.ListReviewsFiltered(f)
 }
 
@@ -195,7 +182,8 @@ func (s *Service) ListReviewsByTaskID(ctx context.Context, taskID string) ([]sto
 	if taskID == "" {
 		return nil, &ErrValidation{Msg: "taskID is required"}
 	}
-	if _, err := s.store.GetTask(taskID); err != nil {
+	taskID, err := s.resolve(EntityTask, taskID)
+	if err != nil {
 		return nil, err
 	}
 	links, err := s.store.ListLinksTo(EntityTask, taskID)

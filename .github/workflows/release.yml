@@ -1,0 +1,93 @@
+name: Release
+
+# Cutting a release: create a semver tag/release, e.g. v0.1.2.
+# Native runner per OS builds trace (CGO/tree-sitter) + trace-mcp:
+# zig cross-compile cannot build darwin (no macOS SDK headers on Linux,
+# v0.1.1 failure), so each OS builds its own archives and the publish
+# job attaches them + checksums.txt to the GitHub Release.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build ${{ matrix.goos }}/${{ matrix.goarch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { goos: linux, goarch: amd64, runner: ubuntu-latest }
+          - { goos: linux, goarch: arm64, runner: ubuntu-24.04-arm }
+          - { goos: darwin, goarch: arm64, runner: macos-15-intel }
+          - { goos: windows, goarch: amd64, runner: windows-latest }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+      - name: Build and archive
+        shell: bash
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          EXT=""; [ "$GOOS" = windows ] && EXT=".exe"
+          # darwin: one macOS runner builds both arches (clang -arch);
+          # two mac jobs hit ARM runner-pool capacity (v0.1.3).
+          ARCHES="$GOARCH"; [ "$GOOS" = darwin ] && ARCHES="arm64 amd64"
+          for ARCH in $ARCHES; do
+            if [ "$GOOS" = darwin ]; then
+              if [ "$ARCH" = amd64 ]; then export CC="clang -arch x86_64" CXX="clang++ -arch x86_64";
+              else export CC="clang -arch arm64" CXX="clang++ -arch arm64"; fi
+            fi
+            rm -rf dist/stage && mkdir -p dist/stage
+            GOARCH=$ARCH CGO_ENABLED=1 go build -trimpath -ldflags "-s -w -X github.com/mrchatam/Trace/internal/buildmeta.Version=v${VERSION}" -o "dist/stage/trace${EXT}" ./cmd/trace
+            GOARCH=$ARCH CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/mrchatam/Trace/internal/buildmeta.Version=v${VERSION}" -o "dist/stage/trace-mcp${EXT}" ./cmd/trace-mcp
+            cp README.md LICENSE dist/stage/
+            NAME="trace_${VERSION}_${GOOS}_${ARCH}"
+            if [ "$GOOS" = windows ]; then
+              (cd dist/stage && 7z a -tzip "../${NAME}.zip" . >/dev/null)
+            else
+              tar -czf "dist/${NAME}.tar.gz" -C dist/stage .
+            fi
+          done
+          ls -la dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+          if-no-files-found: error
+
+  publish:
+    name: Publish release assets
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+      - name: Checksums and upload
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          cd dist && sha256sum trace_* > checksums.txt && cat checksums.txt && cd ..
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "Trace $GITHUB_REF_NAME" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" dist/trace_* dist/checksums.txt --repo "$GITHUB_REPOSITORY" --clobber

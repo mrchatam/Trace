@@ -10,8 +10,7 @@ import (
 
 	"github.com/mrchatam/Trace/internal/config"
 	"github.com/mrchatam/Trace/internal/domain"
-	"github.com/mrchatam/Trace/internal/loop"
-	"github.com/mrchatam/Trace/internal/planner"
+	"github.com/mrchatam/Trace/internal/gate"
 	"github.com/mrchatam/Trace/internal/store"
 )
 
@@ -33,16 +32,15 @@ func cmdTransition(root string, args []string) int {
 	reason := fs.String("reason", "", "reason (required non-empty)")
 	allowDone := fs.Bool("allow-done", false, "AllowDoneWithoutReview escape hatch (loud WARNING on success)")
 	asOperator := fs.Bool("as-operator", false, "AllowOperatorDone (conscious claim; flag≠identity / not verified operator identity; Actor string ≠ auth)")
-	allowMissingCaps := fs.Bool("allow-missing-caps", false, "AllowMissingCapabilities override")
-	enforce := fs.Bool("enforce", false, "Run deliberation gate before DONE (--to DONE only); also honored via .trace/config.json enforce warn|strict")
+	enforce := fs.Bool("enforce", false, "Run gate before DONE (--to DONE only); also honored via .trace/config.json enforce warn|strict")
 	var evidence stringList
 	fs.Var(&evidence, "evidence", "evidence id (repeatable)")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
 	if *taskID == "" || *to == "" || strings.TrimSpace(*reason) == "" {
-		fmt.Fprintf(os.Stderr, "usage: trace transition --task <id> --to <state> --reason <text> [--actor <a>] [--as-operator] [--allow-done] [--allow-missing-caps] [--enforce] [--evidence id]\n")
-		fmt.Fprintf(os.Stderr, "note: DONE requires linked Review PASS + --as-operator (no linked FAIL), or --allow-done hatch; --as-operator is a conscious claim (flag≠identity / not verified identity); --evidence alone does not authorize DONE; Actor is not authorization; --allow-done does not bypass missing capabilities (use --allow-missing-caps); --enforce or .trace/config.json enforce=warn|strict runs deliberation gate (GateForDone) before DONE\n")
+		fmt.Fprintf(os.Stderr, "usage: trace transition --task <id> --to <state> --reason <text> [--actor <a>] [--as-operator] [--allow-done] [--enforce] [--evidence id]\n")
+		fmt.Fprintf(os.Stderr, "note: DONE requires linked Review PASS + --as-operator (no linked FAIL), or --allow-done hatch; --as-operator is a conscious claim (flag≠identity / not verified identity); --evidence alone does not authorize DONE; Actor is not authorization; --enforce or .trace/config.json enforce=warn|strict runs the gate (for=done) before DONE\n")
 		return exitUsage
 	}
 	if *actor == "" {
@@ -61,10 +59,10 @@ func cmdTransition(root string, args []string) int {
 	}
 	defer st.Close()
 	svc := domain.New(st)
-	if code := failCLIDenied(svc, "transition", "transition"); code != exitOK {
-		return code
-	}
 	ctx := context.Background()
+	if resolved, err := svc.ResolveRef(ctx, domain.EntityTask, *taskID); err == nil {
+		*taskID = resolved
+	} // unknown/ambiguous: gate/transition below reports it clearly
 
 	load := config.LoadEnforceModeDetail(abs)
 	config.WarnInvalidEnforce(load, os.Stderr)
@@ -72,8 +70,8 @@ func cmdTransition(root string, args []string) int {
 	toDone := strings.EqualFold(strings.TrimSpace(*to), store.WorkStateDone)
 	runGate, rejectOnFail := config.DoneGateAction(*enforce, load.Mode)
 	if toDone && runGate {
-		plan := planner.New(st)
-		allowed, violations, gateErr := loop.EvaluateGate(ctx, svc, plan, st, *taskID, loop.GateForDone)
+		res, gateErr := gate.Evaluate(ctx, st, gate.Input{TaskID: *taskID, For: gate.ForDone})
+		allowed, violations := res.Allowed, res.Violations
 		if gateErr != nil {
 			fmt.Fprintf(os.Stderr, "transition: gate: %v\n", gateErr)
 			return exitFail
@@ -94,19 +92,18 @@ func cmdTransition(root string, args []string) int {
 	}
 
 	err = svc.TransitionTask(ctx, *taskID, *to, domain.TransitionOptions{
-		Actor:                    *actor,
-		Reason:                   *reason,
-		EvidenceIDs:              []string(evidence),
-		AllowDoneWithoutReview:   *allowDone,
-		AllowOperatorDone:        *asOperator,
-		AllowMissingCapabilities: *allowMissingCaps,
+		Actor:                  *actor,
+		Reason:                 *reason,
+		EvidenceIDs:            []string(evidence),
+		AllowDoneWithoutReview: *allowDone,
+		AllowOperatorDone:      *asOperator,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "transition: %v\n", err)
 		return exitFail
 	}
 	if *allowDone {
-		fmt.Fprintf(os.Stderr, "WARNING: --allow-done escape hatch used; Review PASS and --as-operator were bypassed; missing capabilities still need --allow-missing-caps\n")
+		fmt.Fprintf(os.Stderr, "WARNING: --allow-done escape hatch used; Review PASS and --as-operator were bypassed\n")
 	}
 	_ = json.NewEncoder(os.Stdout).Encode(map[string]any{
 		"ok": true, "task": *taskID, "to": *to,

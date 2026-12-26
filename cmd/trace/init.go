@@ -9,7 +9,6 @@ import (
 
 	"github.com/mrchatam/Trace/internal/config"
 	"github.com/mrchatam/Trace/internal/gitcli"
-	"github.com/mrchatam/Trace/internal/install"
 	"github.com/mrchatam/Trace/internal/store"
 	"github.com/mrchatam/Trace/internal/vcs"
 )
@@ -17,13 +16,11 @@ import (
 func cmdInit(root string, args []string) int {
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	withAgentDefaults := fs.Bool("with-agent-defaults", false, "install bundled harness agent catalog after init")
-	args = flagsFirst(args, map[string]bool{"with-agent-defaults": false})
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
 	if fs.NArg() != 0 {
-		fmt.Fprintf(os.Stderr, "usage: trace init [--with-agent-defaults]\n")
+		fmt.Fprintf(os.Stderr, "usage: trace init\n")
 		return exitUsage
 	}
 	abs, err := resolveRoot(root)
@@ -49,17 +46,6 @@ func cmdInit(root string, args []string) int {
 	fmt.Println(st.DBPath())
 	config.WarnIfTraceDirWithoutConfig(abs, os.Stderr)
 
-	if *withAgentDefaults {
-		if err := install.InstallAgentDefaults(install.InstallOpts{
-			Write:       true,
-			ProjectRoot: abs,
-			Store:       st,
-			ErrOut:      os.Stderr,
-		}); err != nil {
-			fmt.Fprintf(os.Stderr, "init: %v\n", err)
-			return exitFail
-		}
-	}
 	return exitOK
 }
 

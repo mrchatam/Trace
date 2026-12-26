@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/mrchatam/Trace/internal/analyzers"
-	"github.com/mrchatam/Trace/internal/domain"
 	"github.com/mrchatam/Trace/internal/store"
 )
 
@@ -74,116 +73,11 @@ func TestTestsVerifyingQuery(t *testing.T) {
 	}
 }
 
-func TestOutcomesFailedAndWorked(t *testing.T) {
-	svc, _ := openDomain(t)
-	ctx := context.Background()
-	_, task := mustGoalTask(t, svc)
-
-	failRow, err := svc.RecordTestOutcome(ctx, domain.TestOutcomeInput{
-		TaskID: task.ID, TestName: "TestAlpha", TestStatus: store.TestStatusFail, Summary: "boom",
-	})
+func analyzersTestdata(t *testing.T, name string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "analyzers", "testdata", name))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("analyzers testdata %s: %v", name, err)
 	}
-	if _, err := svc.RecordTestOutcome(ctx, domain.TestOutcomeInput{
-		TaskID: task.ID, TestName: "TestBeta", TestStatus: store.TestStatusPass,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	chg, err := svc.CreateChange(ctx, domain.ChangeInput{
-		TaskID: task.ID, GitCommit: "abc1234",
-		Paths: []domain.ChangePathInput{{Path: "a.go"}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	imp, err := svc.RecordImprovement(ctx, domain.ImprovementInput{
-		ChangeID: chg.ID, TaskID: task.ID, Summary: "cache hit",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	failed, err := svc.ListFailedOutcomes(ctx, domain.EvidenceQueryOpts{TaskID: task.ID})
-	if err != nil {
-		t.Fatalf("ListFailedOutcomes: %v", err)
-	}
-	if len(failed) != 1 || failed[0].ID != failRow.ID || failed[0].TestStatus != store.TestStatusFail {
-		t.Fatalf("failed: %+v", failed)
-	}
-
-	worked, err := svc.ListWorkedApproaches(ctx, domain.EvidenceQueryOpts{TaskID: task.ID})
-	if err != nil {
-		t.Fatalf("ListWorkedApproaches: %v", err)
-	}
-	if len(worked) < 2 {
-		t.Fatalf("worked: %+v", worked)
-	}
-	kinds := map[string]bool{}
-	for _, w := range worked {
-		kinds[w.Kind] = true
-		if w.ID == imp.ID && w.Kind != "improvement" {
-			t.Fatalf("improvement kind: %+v", w)
-		}
-		if w.Kind == "test_pass" && w.TestName != "TestBeta" {
-			t.Fatalf("pass row: %+v", w)
-		}
-	}
-	if !kinds["improvement"] || !kinds["test_pass"] {
-		t.Fatalf("kinds=%v worked=%+v", kinds, worked)
-	}
-}
-
-func TestRegressionsListQueryable(t *testing.T) {
-	svc, _ := openDomain(t)
-	ctx := context.Background()
-	_, task := mustGoalTask(t, svc)
-	out := mustEvalWithRegression(t, svc, task.ID)
-	reg, err := svc.RecordRegressionFromEvaluation(ctx, domain.EvaluationRegressionInput{
-		OutcomeID: out.ID, TaskID: task.ID,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	chg, err := svc.CreateChange(ctx, domain.ChangeInput{
-		TaskID: task.ID, GitCommit: "def5678",
-		Paths: []domain.ChangePathInput{{Path: "b.go"}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := svc.AssociateRegressionWithChange(ctx, reg.ID, chg.ID); err != nil {
-		t.Fatal(err)
-	}
-
-	byChange, err := svc.ListRegressions(ctx, domain.EvidenceQueryOpts{ChangeID: chg.ID})
-	if err != nil {
-		t.Fatalf("ListRegressions by change: %v", err)
-	}
-	if len(byChange) != 1 || byChange[0].ID != reg.ID {
-		t.Fatalf("by change: %+v", byChange)
-	}
-	if len(byChange[0].ChangeIDs) != 1 || byChange[0].ChangeIDs[0] != chg.ID {
-		t.Fatalf("change ids: %+v", byChange[0].ChangeIDs)
-	}
-
-	byTask, err := svc.ListRegressions(ctx, domain.EvidenceQueryOpts{TaskID: task.ID})
-	if err != nil {
-		t.Fatalf("ListRegressions by task: %v", err)
-	}
-	if len(byTask) < 1 {
-		t.Fatalf("by task empty")
-	}
-	found := false
-	for _, r := range byTask {
-		if r.ID == reg.ID {
-			found = true
-			if r.Attribution == "" || r.Dimension == "" {
-				t.Fatalf("missing fields: %+v", r)
-			}
-		}
-	}
-	if !found {
-		t.Fatalf("regression not in task list: %+v", byTask)
-	}
+	return b
 }

@@ -57,7 +57,7 @@ func (c cursorHookTarget) Install(opts InstallOpts) error {
 
 	if !opts.Write {
 		fmt.Fprint(errOut, EnforcementRulesMarkdown())
-		fmt.Fprintf(errOut, "install: cursor-hook preToolUse → trace loop gate --for edit (requires .cursor/ under project)\n")
+		fmt.Fprintf(errOut, "install: cursor-hook preToolUse → trace gate --for edit (requires .cursor/ under project)\n")
 		return nil
 	}
 

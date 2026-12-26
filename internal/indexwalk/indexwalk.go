@@ -1,7 +1,7 @@
 // Package indexwalk defines what `trace index` considers indexable: the T0
 // always-skip rules, language detection, and best-effort gitignore filtering.
 // One definition is shared by the CLI walk, `index status` drift, and the
-// loop gate, so "the graph is smaller than the tree" means the same thing
+// gate, so "the graph is smaller than the tree" means the same thing
 // everywhere it is evaluated.
 package indexwalk
 

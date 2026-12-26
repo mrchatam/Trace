@@ -83,6 +83,19 @@ func (s *Service) TransitionTask(ctx context.Context, taskID, toWorkState string
 	if strings.TrimSpace(opts.Actor) == "" || strings.TrimSpace(opts.Reason) == "" {
 		return &ErrValidation{Msg: "actor and reason are required"}
 	}
+	taskID, err := s.resolve(EntityTask, taskID)
+	if err != nil {
+		return err
+	}
+	// Evidence ids are payload labels, not authority: resolve refs that
+	// name an evidence row, keep free-form labels verbatim.
+	for i, eid := range opts.EvidenceIDs {
+		resolved, err := s.resolveIfKnown(EntityEvidence, eid)
+		if err != nil {
+			return err
+		}
+		opts.EvidenceIDs[i] = resolved
+	}
 	task, err := s.store.GetTask(taskID)
 	if err != nil {
 		return err
@@ -94,22 +107,6 @@ func (s *Service) TransitionTask(ctx context.Context, taskID, toWorkState string
 	allowed := legalTransitions[from]
 	if allowed == nil || !allowed[toWorkState] {
 		return &ErrInvalidTransition{From: from, To: toWorkState, Reason: "edge not in legal graph"}
-	}
-
-	// DF-24: fail-closed when any required capability is missing (unless override).
-	if !opts.AllowMissingCapabilities {
-		missing, err := s.MissingCapabilities(ctx, taskID)
-		if err != nil {
-			return err
-		}
-		if len(missing) > 0 {
-			return &ErrInvalidTransition{
-				From: from,
-				To:   toWorkState,
-				Reason: "missing required capabilities; declare AVAILABLE or pass AllowMissingCapabilities " +
-					"(--allow-missing-caps / allow_missing_caps)",
-			}
-		}
 	}
 
 	var passReviewID string
@@ -172,9 +169,6 @@ func (s *Service) TransitionTask(ctx context.Context, taskID, toWorkState string
 	}
 	if opts.AllowOperatorDone {
 		payloadMap["allow_operator_done"] = true
-	}
-	if opts.AllowMissingCapabilities {
-		payloadMap["allow_missing_capabilities"] = true
 	}
 	payload, _ := json.Marshal(payloadMap)
 
@@ -290,6 +284,10 @@ func (s *Service) MarkStale(ctx context.Context, entityType, entityID, reason st
 	}
 	if strings.TrimSpace(reason) == "" {
 		return &ErrValidation{Msg: "reason is required"}
+	}
+	entityType, entityID, err := s.resolveEntityRef(entityType, entityID)
+	if err != nil {
+		return err
 	}
 
 	payload, _ := json.Marshal(map[string]string{

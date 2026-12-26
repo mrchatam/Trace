@@ -29,9 +29,6 @@ func cmdWhy(root string, args []string) int {
 		return exitFail
 	}
 	defer st.Close()
-	if code := failCLIDenied(domain.New(st), "why", "why"); code != exitOK {
-		return code
-	}
 
 	eng := retrieval.New(st)
 	if repo, rerr := tryOpenGit(abs, st); rerr == nil {
@@ -44,7 +41,7 @@ func cmdWhy(root string, args []string) int {
 		fmt.Fprintf(os.Stderr, "why: %v\n", err)
 		return exitFail
 	}
-	payload, err := encodeWhyWithImpact(context.Background(), domain.New(st), entityType, entityID, res)
+	payload, err := encodeWhyWithImpact(context.Background(), domain.New(st), res.SeedType, res.SeedID, res)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "why: %v\n", err)
 		return exitFail

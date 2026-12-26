@@ -38,10 +38,6 @@ func CallTasks(s *Server, ctx context.Context, in TasksInput) (*sdkmcp.CallToolR
 	return s.toolTasks(ctx, nil, in)
 }
 
-func CallCapability(s *Server, ctx context.Context, in CapabilityInput) (*sdkmcp.CallToolResult, any, error) {
-	return s.toolCapability(ctx, nil, in)
-}
-
 func CallVersion(s *Server, ctx context.Context, in VersionInput) (*sdkmcp.CallToolResult, any, error) {
 	return s.toolVersion(ctx, nil, in)
 }
@@ -54,28 +50,16 @@ func CallSearch(s *Server, ctx context.Context, in SearchInput) (*sdkmcp.CallToo
 	return s.toolSearch(ctx, nil, in)
 }
 
-func CallChanges(s *Server, ctx context.Context, in ChangesInput) (*sdkmcp.CallToolResult, any, error) {
-	return s.toolChanges(ctx, nil, in)
+func CallGate(s *Server, ctx context.Context, in GateInput) (*sdkmcp.CallToolResult, any, error) {
+	return s.toolGate(ctx, nil, in)
 }
 
-func CallRegressions(s *Server, ctx context.Context, in RegressionsInput) (*sdkmcp.CallToolResult, any, error) {
-	return s.toolRegressions(ctx, nil, in)
+func CallDecide(s *Server, ctx context.Context, in DecideInput) (*sdkmcp.CallToolResult, any, error) {
+	return s.toolDecide(ctx, nil, in)
 }
 
-func CallLoop(s *Server, ctx context.Context, in LoopInput) (*sdkmcp.CallToolResult, any, error) {
-	return s.toolLoop(ctx, nil, in)
-}
-
-func CallAgents(s *Server, ctx context.Context, in AgentsInput) (*sdkmcp.CallToolResult, any, error) {
-	return s.toolAgents(ctx, nil, in)
-}
-
-func CallPlan(s *Server, ctx context.Context, in PlanInput) (*sdkmcp.CallToolResult, any, error) {
-	return s.toolPlan(ctx, nil, in)
-}
-
-func CallExplore(s *Server, ctx context.Context, in ExploreInput) (*sdkmcp.CallToolResult, any, error) {
-	return s.toolExplore(ctx, nil, in)
+func CallRules(s *Server, ctx context.Context, in RulesInput) (*sdkmcp.CallToolResult, any, error) {
+	return s.toolRules(ctx, nil, in)
 }
 
 // ResultText extracts the first text content block (test helper).
@@ -103,22 +87,28 @@ func TraceAddDescriptionForTest() string {
 // assert every schema enum value appears in its tool's description (#159).
 func ToolDescriptions() map[string]string {
 	return map[string]string{
-		"trace_why":         descWhy,
-		"trace_context":     descContext,
-		"trace_add":         descAdd,
-		"trace_link":        descLink,
-		"trace_transition":  descTransition,
-		"trace_review":      descReview,
-		"trace_tasks":       descTasks,
-		"trace_capability":  descCapability,
-		"trace_impact":      descImpact,
-		"trace_version":     descVersion,
-		"trace_search":      descSearch,
-		"trace_changes":     descChanges,
-		"trace_regressions": descRegressions,
-		"trace_loop":        descLoop,
-		"trace_agents":      descAgents,
-		"trace_plan":        descPlan,
-		"trace_explore":     descExplore,
+		"trace_why":        descWhy,
+		"trace_context":    descContext,
+		"trace_add":        descAdd,
+		"trace_link":       descLink,
+		"trace_transition": descTransition,
+		"trace_review":     descReview,
+		"trace_tasks":      descTasks,
+		"trace_impact":     descImpact,
+		"trace_version":    descVersion,
+		"trace_search":     descSearch,
+		"trace_gate":       descGate,
+		"trace_record":     descRecord,
+		"trace_decide":     descDecide,
+		"trace_rules":      descRules,
+		"trace_timeline":   descTimeline,
 	}
+}
+
+func CallRecord(s *Server, ctx context.Context, in RecordInput) (*sdkmcp.CallToolResult, any, error) {
+	return s.toolRecord(ctx, nil, in)
+}
+
+func CallTimeline(s *Server, ctx context.Context, in TimelineInput) (*sdkmcp.CallToolResult, any, error) {
+	return s.toolTimeline(ctx, nil, in)
 }
