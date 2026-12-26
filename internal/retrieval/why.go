@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	"github.com/mrchatam/Trace/internal/store"
 )
 
 // Why walks the causal neighborhood (links + goal_id) and recent events into
@@ -14,6 +16,13 @@ func (e *Engine) Why(ctx context.Context, entityType, entityID string) (WhyResul
 		return WhyResult{}, fmt.Errorf("retrieval: Why: entityType and entityID required")
 	}
 
+	if store.NormalizeRefKind(entityType) != "" {
+		resolved, err := e.store.ResolveRef(entityType, entityID)
+		if err != nil {
+			return WhyResult{}, err
+		}
+		entityID = resolved
+	}
 	seed, err := e.lookupEntity(entityType, entityID, ReasonExactID, 0, 1.0)
 	if err != nil {
 		return WhyResult{}, err
@@ -26,6 +35,7 @@ func (e *Engine) Why(ctx context.Context, entityType, entityID string) (WhyResul
 		Steps: []WhyStep{{
 			EntityType: seed.EntityType,
 			EntityID:   seed.EntityID,
+			ShortID:    seed.ShortID,
 			Title:      seed.Title,
 			ReasonCode: ReasonExactID,
 			Detail:     "seed",
@@ -44,6 +54,7 @@ func (e *Engine) Why(ctx context.Context, entityType, entityID string) (WhyResul
 		step := WhyStep{
 			EntityType:     h.EntityType,
 			EntityID:       h.EntityID,
+			ShortID:        h.ShortID,
 			Title:          h.Title,
 			ReasonCode:     h.ReasonCode,
 			Detail:         "graph expand",

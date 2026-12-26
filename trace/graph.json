@@ -2,221 +2,474 @@
   "version": 1,
   "goals": [
     {
+      "id": "6e7c7488-8286-4c3e-9f2a-d05a56ac2a5c",
+      "short_id": "G1",
+      "title": "Loop 1: dogfood, audit, fix",
+      "body": ""
+    },
+    {
       "id": "eaa53c51-5bda-4eb1-8d7f-65c7fe848134",
+      "short_id": "G2",
       "title": "Dogfood Trace",
       "body": ""
     },
     {
       "id": "rl010000-0000-4000-8000-000000000001",
+      "short_id": "G3",
       "title": "Relay project: v2 baseline + tags + search with overlap",
       "body": "Three-agent relay with overlapping ownership on handlers/store/contracts."
     }
   ],
   "tasks": [
     {
-      "id": "rl010000-0000-4000-8000-000000000010",
-      "title": "A1: v2 baseline (cursor + Bearer)",
-      "body": "Implement cursor pagination on GET /notes and Bearer auth on POST /notes.",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
-    },
-    {
-      "id": "rl010000-0000-4000-8000-000000000020",
-      "title": "A2: tags endpoints with overlap",
-      "body": "Add POST/GET tags endpoints without regressing A1 contract.",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
-    },
-    {
-      "id": "rl010000-0000-4000-8000-000000000030",
-      "title": "A3: search + tag filter with overlap",
-      "body": "Add GET /notes/search?q=&tag= and preserve pagination/auth/tag semantics.",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
-    },
-    {
-      "id": "6eb156e9-a3ca-4975-b6da-f2742b68812b",
-      "title": "e2e-promoted-1787306814320",
-      "body": "from discovery",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
-    },
-    {
-      "id": "cdd8acbf-6144-4789-b0b1-abd6a24dadb5",
-      "title": "e2e-promoted-1787306860669",
-      "body": "from discovery",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
-    },
-    {
-      "id": "ff9862bc-2f0c-4eef-b7ce-3138e61dd466",
-      "title": "ui-disc-1787306861013-task",
-      "body": "ui promote smoke",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
+      "id": "aace1644-1618-455f-a7e4-0c08007b24a4",
+      "short_id": "T1",
+      "title": "AGENTS.md core-rules generation + audit fixes",
+      "body": "",
+      "goal_id": "6e7c7488-8286-4c3e-9f2a-d05a56ac2a5c"
     },
     {
       "id": "224d5bc9-bf0c-4dda-ae26-0eb0a6ee3d24",
+      "short_id": "T8",
       "title": "ui-disc-1787306958380-task",
       "body": "ui promote smoke",
       "goal_id": "rl010000-0000-4000-8000-000000000001"
     },
     {
       "id": "33dc89f3-e0bd-45c4-b640-e7f7efbbe85f",
+      "short_id": "T9",
       "title": "e2e-promoted-1787306958036",
       "body": "from discovery",
       "goal_id": "rl010000-0000-4000-8000-000000000001"
     },
     {
+      "id": "6eb156e9-a3ca-4975-b6da-f2742b68812b",
+      "short_id": "T5",
+      "title": "e2e-promoted-1787306814320",
+      "body": "from discovery",
+      "goal_id": "rl010000-0000-4000-8000-000000000001"
+    },
+    {
+      "id": "cdd8acbf-6144-4789-b0b1-abd6a24dadb5",
+      "short_id": "T6",
+      "title": "e2e-promoted-1787306860669",
+      "body": "from discovery",
+      "goal_id": "rl010000-0000-4000-8000-000000000001"
+    },
+    {
       "id": "e146553e-4a38-4e3e-97c1-28a8b2aa3e99",
+      "short_id": "T10",
       "title": "e2e-promoted-1787307653728",
       "body": "from discovery",
       "goal_id": "rl010000-0000-4000-8000-000000000001"
     },
     {
-      "id": "bb3ecf1d-1ccf-49a3-ac7f-7a59d8efd23a",
-      "title": "ui-disc-1787307654106-task",
+      "id": "ff9862bc-2f0c-4eef-b7ce-3138e61dd466",
+      "short_id": "T7",
+      "title": "ui-disc-1787306861013-task",
       "body": "ui promote smoke",
       "goal_id": "rl010000-0000-4000-8000-000000000001"
     },
     {
-      "id": "5edbd66d-3288-4152-a3a3-efca8c05d76a",
-      "title": "e2e-promoted-1787308189518",
-      "body": "from discovery",
+      "id": "rl010000-0000-4000-8000-000000000010",
+      "short_id": "T2",
+      "title": "A1: v2 baseline (cursor + Bearer)",
+      "body": "Implement cursor pagination on GET /notes and Bearer auth on POST /notes.",
       "goal_id": "rl010000-0000-4000-8000-000000000001"
     },
     {
-      "id": "4d48bbce-e04a-4efd-a283-7c90189c1eaa",
-      "title": "ui-disc-1787318058703-task",
-      "body": "ui promote smoke",
+      "id": "rl010000-0000-4000-8000-000000000020",
+      "short_id": "T3",
+      "title": "A2: tags endpoints with overlap",
+      "body": "Add POST/GET tags endpoints without regressing A1 contract.",
       "goal_id": "rl010000-0000-4000-8000-000000000001"
     },
     {
-      "id": "baea6103-8118-41a0-80a8-60fbf680a927",
-      "title": "e2e-promoted-1787318058082",
-      "body": "from discovery",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
-    },
-    {
-      "id": "5153660e-af81-4c74-8f18-408983daecb8",
-      "title": "e2e-promoted-1787318157239",
-      "body": "from discovery",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
-    },
-    {
-      "id": "9f45097a-6d1e-44d4-8694-ef3cff242e64",
-      "title": "ui-disc-1787318157567-task",
-      "body": "ui promote smoke",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
-    },
-    {
-      "id": "1e6f0fda-21fb-4718-b815-19164e7af4bd",
-      "title": "ui-disc-1787318179329-task",
-      "body": "ui promote smoke",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
-    },
-    {
-      "id": "9341b9c0-4db6-459b-8d8d-4c45e0eb201c",
-      "title": "e2e-promoted-1787318179006",
-      "body": "from discovery",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
-    },
-    {
-      "id": "a17e8ef7-5995-47ae-a5d8-ecb5743e275e",
-      "title": "e2e-promoted-1787318299901",
-      "body": "from discovery",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
-    },
-    {
-      "id": "58a3319e-fa8b-4b35-b922-e36234a0eed2",
-      "title": "ui-disc-1787318300244-task",
-      "body": "ui promote smoke",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
-    },
-    {
-      "id": "b62b3975-654c-469d-bc26-eea225ebd292",
-      "title": "e2e-promoted-1787318730130",
-      "body": "from discovery",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
-    },
-    {
-      "id": "db09081f-e9ea-410c-bf65-a1bd633099de",
-      "title": "ui-disc-1787318730501-task",
-      "body": "ui promote smoke",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
-    },
-    {
-      "id": "55156fd7-f337-4980-9b1e-1ca7032155b0",
-      "title": "e2e-promoted-1787318816959",
-      "body": "from discovery",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
-    },
-    {
-      "id": "7970dac6-e709-4a3d-bf71-5d27f3b6803a",
-      "title": "ui-disc-1787318817469-task",
-      "body": "ui promote smoke",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
-    },
-    {
-      "id": "4512966e-0ef9-4de8-86a8-96c3102014fa",
-      "title": "e2e-promoted-1787319535227",
-      "body": "from discovery",
+      "id": "rl010000-0000-4000-8000-000000000030",
+      "short_id": "T4",
+      "title": "A3: search + tag filter with overlap",
+      "body": "Add GET /notes/search?q=\u0026tag= and preserve pagination/auth/tag semantics.",
       "goal_id": "rl010000-0000-4000-8000-000000000001"
     },
     {
       "id": "04966adf-e337-4382-bac9-ad76e0753335",
+      "short_id": "T26",
       "title": "e2e-promoted-1787319619036",
       "body": "from discovery",
       "goal_id": "rl010000-0000-4000-8000-000000000001"
     },
     {
+      "id": "1e6f0fda-21fb-4718-b815-19164e7af4bd",
+      "short_id": "T17",
+      "title": "ui-disc-1787318179329-task",
+      "body": "ui promote smoke",
+      "goal_id": "rl010000-0000-4000-8000-000000000001"
+    },
+    {
+      "id": "4512966e-0ef9-4de8-86a8-96c3102014fa",
+      "short_id": "T25",
+      "title": "e2e-promoted-1787319535227",
+      "body": "from discovery",
+      "goal_id": "rl010000-0000-4000-8000-000000000001"
+    },
+    {
+      "id": "4d48bbce-e04a-4efd-a283-7c90189c1eaa",
+      "short_id": "T13",
+      "title": "ui-disc-1787318058703-task",
+      "body": "ui promote smoke",
+      "goal_id": "rl010000-0000-4000-8000-000000000001"
+    },
+    {
+      "id": "5153660e-af81-4c74-8f18-408983daecb8",
+      "short_id": "T15",
+      "title": "e2e-promoted-1787318157239",
+      "body": "from discovery",
+      "goal_id": "rl010000-0000-4000-8000-000000000001"
+    },
+    {
+      "id": "55156fd7-f337-4980-9b1e-1ca7032155b0",
+      "short_id": "T23",
+      "title": "e2e-promoted-1787318816959",
+      "body": "from discovery",
+      "goal_id": "rl010000-0000-4000-8000-000000000001"
+    },
+    {
+      "id": "58a3319e-fa8b-4b35-b922-e36234a0eed2",
+      "short_id": "T20",
+      "title": "ui-disc-1787318300244-task",
+      "body": "ui promote smoke",
+      "goal_id": "rl010000-0000-4000-8000-000000000001"
+    },
+    {
+      "id": "5edbd66d-3288-4152-a3a3-efca8c05d76a",
+      "short_id": "T12",
+      "title": "e2e-promoted-1787308189518",
+      "body": "from discovery",
+      "goal_id": "rl010000-0000-4000-8000-000000000001"
+    },
+    {
       "id": "6c29119d-3049-4a17-8021-aeb1c060dbe7",
+      "short_id": "T27",
       "title": "ui-disc-1787319619405-task",
       "body": "ui promote smoke",
       "goal_id": "rl010000-0000-4000-8000-000000000001"
+    },
+    {
+      "id": "7970dac6-e709-4a3d-bf71-5d27f3b6803a",
+      "short_id": "T24",
+      "title": "ui-disc-1787318817469-task",
+      "body": "ui promote smoke",
+      "goal_id": "rl010000-0000-4000-8000-000000000001"
+    },
+    {
+      "id": "9341b9c0-4db6-459b-8d8d-4c45e0eb201c",
+      "short_id": "T18",
+      "title": "e2e-promoted-1787318179006",
+      "body": "from discovery",
+      "goal_id": "rl010000-0000-4000-8000-000000000001"
+    },
+    {
+      "id": "9f45097a-6d1e-44d4-8694-ef3cff242e64",
+      "short_id": "T16",
+      "title": "ui-disc-1787318157567-task",
+      "body": "ui promote smoke",
+      "goal_id": "rl010000-0000-4000-8000-000000000001"
+    },
+    {
+      "id": "a17e8ef7-5995-47ae-a5d8-ecb5743e275e",
+      "short_id": "T19",
+      "title": "e2e-promoted-1787318299901",
+      "body": "from discovery",
+      "goal_id": "rl010000-0000-4000-8000-000000000001"
+    },
+    {
+      "id": "b62b3975-654c-469d-bc26-eea225ebd292",
+      "short_id": "T21",
+      "title": "e2e-promoted-1787318730130",
+      "body": "from discovery",
+      "goal_id": "rl010000-0000-4000-8000-000000000001"
+    },
+    {
+      "id": "baea6103-8118-41a0-80a8-60fbf680a927",
+      "short_id": "T14",
+      "title": "e2e-promoted-1787318058082",
+      "body": "from discovery",
+      "goal_id": "rl010000-0000-4000-8000-000000000001"
+    },
+    {
+      "id": "bb3ecf1d-1ccf-49a3-ac7f-7a59d8efd23a",
+      "short_id": "T11",
+      "title": "ui-disc-1787307654106-task",
+      "body": "ui promote smoke",
+      "goal_id": "rl010000-0000-4000-8000-000000000001"
+    },
+    {
+      "id": "db09081f-e9ea-410c-bf65-a1bd633099de",
+      "short_id": "T22",
+      "title": "ui-disc-1787318730501-task",
+      "body": "ui promote smoke",
+      "goal_id": "rl010000-0000-4000-8000-000000000001"
+    },
+    {
+      "id": "5c337854-5424-44cb-8eb3-1c0058e74692",
+      "short_id": "T28",
+      "title": "Loop 2 re-dogfood: config+batch+short-ids capture, gate, seed merge-check",
+      "body": "Stage 5 re-dogfood at 10a57de: record D12-D15 via batch, gate internal/domain/decisions.go, export+merge-verify graph.json, propose legacy curation for D8-D11",
+      "goal_id": ""
+    },
+    {
+      "id": "176880a2-bc8a-4cfa-b229-ef96843a3deb",
+      "short_id": "T34",
+      "title": "Loop 3: decision files as portable form (revisit D3)",
+      "body": "Per-decision markdown files in-repo vs seed JSON graph.json: diffability, review in PRs, merge conflicts; D3 deferred this",
+      "goal_id": ""
+    },
+    {
+      "id": "3af36dd5-d4df-4b33-9cb2-56dea8eca984",
+      "short_id": "T32",
+      "title": "Loop 3: demote explore/search surface",
+      "body": "Search/explore/graph-dump surfaces invite knowledge-graph drift against D6; demote or scope them to decision retrieval (rules/why/impact)",
+      "goal_id": ""
+    },
+    {
+      "id": "4424b5b7-e8be-4630-b052-80aef065ceb5",
+      "short_id": "T29",
+      "title": "Loop 3: legacy decision curation (D8-D11 layer-0, no rule)",
+      "body": "D8/D9/D10 are removed API-era contracts, D11 is a review verdict not a rule; all layer 0 agent authority pollute rules --core/AGENTS.md. Supersede/retire or re-layer with rule+applies_to; needs a retire path that does not fabricate a successor rule",
+      "goal_id": ""
+    },
+    {
+      "id": "5397e9e2-9dfd-4e73-be8b-ffbba8069c33",
+      "short_id": "T35",
+      "title": "Loop 3: MCP EOF drain",
+      "body": "trace-mcp stdio server should drain in-flight requests on stdin EOF instead of dropping them",
+      "goal_id": ""
+    },
+    {
+      "id": "a6c5c771-6c85-4504-a3c8-15cc156022aa",
+      "short_id": "T33",
+      "title": "Loop 3: capture extraction from session/commit",
+      "body": "Extract candidate decisions from a session or diff for human/agent confirmation into batch markdown, instead of hand-writing every skeleton; explicit-reporting honesty per D2",
+      "goal_id": ""
+    },
+    {
+      "id": "c7b60cb7-e926-4529-a6c8-a45c94519661",
+      "short_id": "T31",
+      "title": "Loop 3: semantic conflict detection between decisions",
+      "body": "Overlapping applies_to with contradictory rules is undetected; gate/rules should flag likely conflicts at decide time, not only needs_review on ancestor change",
+      "goal_id": ""
+    },
+    {
+      "id": "deb16cda-2e3a-4165-8534-0b4c2177faf3",
+      "short_id": "T30",
+      "title": "Loop 3: actor identity beyond claimed string (D1)",
+      "body": "Actor is an unverified claim; authority checks trust --by. Harness signing or token-bound actor so user-authority cannot be claimed by an agent",
+      "goal_id": ""
     }
   ],
   "decisions": [
     {
-      "id": "rl010000-0000-4000-8000-0000000000a1",
-      "title": "Shared list envelope contract",
-      "body": "Endpoints returning note collections use items + next_cursor."
+      "id": "95cacb7c-8cb6-44c9-a42b-9738a1abbac6",
+      "short_id": "D4",
+      "title": "Strip before fix, gate only",
+      "body": "Direction had drifted; smaller sharper core",
+      "rule": "Remove sideways subsystems before adding features; from loop machinery keep only the gate",
+      "decided_by": "user",
+      "change_authority": "user",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "**"
+      ]
     },
     {
-      "id": "rl010000-0000-4000-8000-0000000000a2",
-      "title": "Cursor over offset",
-      "body": "Offset/page params are rejected to avoid drift regressions."
+      "id": "e18c6a07-ba30-4a80-a54e-4096d9eddbe6",
+      "short_id": "D5",
+      "title": "Binding but changeable decisions",
+      "body": "Many decisions change during a project; agents must know why",
+      "rule": "Accepted decisions bind; change only via successor with why, at the authority level of the decision; silent drift is the failure mode",
+      "decided_by": "user",
+      "change_authority": "user",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "**"
+      ]
     },
     {
-      "id": "rl010000-0000-4000-8000-0000000000a3",
-      "title": "Bearer on mutating routes",
-      "body": "Mutations require Authorization: Bearer NOTES_API_KEY; query api_key is rejected."
+      "id": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
+      "short_id": "D6",
+      "title": "Decision governance, not knowledge graph",
+      "body": "Ali intent: record layered decisions, agents follow them like rules",
+      "rule": "No general retrieval/entity-soup features; graph is substrate for applies_to and impact only",
+      "decided_by": "user",
+      "change_authority": "user",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "**"
+      ]
     },
     {
       "id": "cbcd38c6-461c-419a-80df-24a367f816c1",
+      "short_id": "D11",
       "title": "P32-S03-02 depth review PASS",
-      "body": "Independent review APPROVE high. Graph-home hybrid C, inspector depth map, select\u2260expand, budgets, getImpact only, no /v1/path verified. Build + e2e 6 passed. No spawns. Next P32-S04-00."
+      "body": "Independent review APPROVE high. Graph-home hybrid C, inspector depth map, select≠expand, budgets, getImpact only, no /v1/path verified. Build + e2e 6 passed. No spawns. Next P32-S04-00.",
+      "change_authority": "agent",
+      "lifecycle": "accepted"
+    },
+    {
+      "id": "rl010000-0000-4000-8000-0000000000a1",
+      "short_id": "D8",
+      "title": "Shared list envelope contract",
+      "body": "Endpoints returning note collections use items + next_cursor.",
+      "change_authority": "agent",
+      "lifecycle": "accepted"
+    },
+    {
+      "id": "rl010000-0000-4000-8000-0000000000a2",
+      "short_id": "D9",
+      "title": "Cursor over offset",
+      "body": "Offset/page params are rejected to avoid drift regressions.",
+      "change_authority": "agent",
+      "lifecycle": "accepted"
+    },
+    {
+      "id": "rl010000-0000-4000-8000-0000000000a3",
+      "short_id": "D10",
+      "title": "Bearer on mutating routes",
+      "body": "Mutations require Authorization: Bearer NOTES_API_KEY; query api_key is rejected.",
+      "change_authority": "agent",
+      "lifecycle": "accepted"
+    },
+    {
+      "id": "060cedb7-84e2-4e37-b28e-3f63463fb115",
+      "short_id": "D1",
+      "title": "Actor is claimed string",
+      "body": "No identity infra yet",
+      "layer": 1,
+      "rule": "Actor strings are claims, not identity, until harness signing exists; document everywhere",
+      "decided_by": "agent:muse",
+      "change_authority": "provisional",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "**"
+      ]
+    },
+    {
+      "id": "53000280-e1ae-4464-83a9-fd82f24856e1",
+      "short_id": "D2",
+      "title": "Recorder explicit",
+      "body": "Honesty of flight recorder surface",
+      "layer": 1,
+      "rule": "Trace records only reported actions; never claim capture of unreported tool calls or transcripts",
+      "decided_by": "user",
+      "change_authority": "user",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "cmd/**",
+        "internal/domain/**"
+      ]
+    },
+    {
+      "id": "7ca8006b-1a41-40ae-9f48-2da9449eee54",
+      "short_id": "D3",
+      "title": "SQLite source of truth for now",
+      "body": "Smallest complete slice",
+      "layer": 1,
+      "rule": "SQLite store is source of truth; seed JSON is portable form; decision files deferred",
+      "decided_by": "agent:muse",
+      "change_authority": "provisional",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "internal/domain/**",
+        "internal/store/**"
+      ]
+    },
+    {
+      "id": "025c713a-a3ce-4af9-9a48-e562e2f7a3b1",
+      "short_id": "D7",
+      "title": "Always-on core rules in AGENTS.md",
+      "body": "Agents carry core rules in every context; path packet stays just-in-time",
+      "layer": 1,
+      "rule": "Layer-0/user-authority rules generated into AGENTS.md between markers; check in CI",
+      "decided_by": "agent:muse",
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "AGENTS.md",
+        "cmd/**"
+      ]
+    },
+    {
+      "id": "037626b4-0a9d-4212-a8fa-13bc73da2451",
+      "short_id": "D14",
+      "title": "Seed merge never overwrites",
+      "body": "Dogfood store and committed graph diverged in Loop 1; merge must reconcile old+new without silently destroying either side",
+      "parent_id": "7ca8006b-1a41-40ae-9f48-2da9449eee54",
+      "layer": 2,
+      "rule": "seed import --merge unions into an existing store without overwriting: identical records skip, differing same-id records are reported conflicts (stored row unchanged), new records insert preserving short ids; trace/graph.json is the committed portable form, .trace/ never commits",
+      "decided_by": "agent:muse",
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "internal/**",
+        "trace/**"
+      ]
+    },
+    {
+      "id": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
+      "short_id": "D13",
+      "title": "Capture defaults plus batch are the capture path",
+      "body": "Loop 1 repeated --by/--applies-to/--authority on every decide; defaults+batch cut capture to writing the skeleton once",
+      "parent_id": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
+      "layer": 2,
+      "rule": "Settled choices are captured via .trace/config.json defaults (actor, default_applies_to) plus decide --from-file batch markdown (dry-run first, all-or-nothing); single decide is for one-offs, explicit flags override config",
+      "decided_by": "agent:muse",
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "cmd/**",
+        "internal/**"
+      ]
+    },
+    {
+      "id": "595e113c-8212-41ac-a629-66234e9b5c44",
+      "short_id": "D15",
+      "title": "Release via goreleaser tag, CGO truth stated",
+      "body": "No release path existed and CGO requirement was discoverable only by build failure; honest docs prevent broken installs",
+      "parent_id": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
+      "layer": 2,
+      "rule": "Releases ship via goreleaser on a v* tag with checksums; install docs state CGO truth plainly: trace needs CGO_ENABLED=1 plus a C compiler (tree-sitter), trace-mcp and the store are pure Go (CGO_ENABLED=0)",
+      "decided_by": "agent:muse",
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        ".github/**",
+        ".goreleaser.yaml",
+        "README.md",
+        "cmd/**"
+      ]
+    },
+    {
+      "id": "ca0b70cd-bad8-453a-bd88-e5ec5bfe2256",
+      "short_id": "D12",
+      "title": "Short ids are the human handle",
+      "body": "Loop 1 dogfood forced copying 36-char UUIDs for parents/refs; short ids make governance usable in conversation and commits",
+      "parent_id": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
+      "layer": 2,
+      "rule": "Decisions/tasks/goals are referenced by short id (D12/T1/G1), exact title, or UUID prefix; UUIDs are storage identity, never the required human handle in CLI, docs, or agent workflow",
+      "decided_by": "agent:muse",
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "cmd/**",
+        "internal/**"
+      ]
     }
   ],
   "assumptions": [],
   "discoveries": [
     {
-      "id": "58879e17-6906-4827-abf3-7351d86cac98",
-      "title": "#6228 fix gap review",
-      "body": "Primary client_traffics expiry/enable merge addresses #6228 without breaking #4917 same-expiry latch. Remaining gaps: (1) !dirty still adopts snapIb.Settings wholesale so stale enable=false/old expiry can overwrite master post-extend; (2) SyncInbound path keeps settings-derived clients.enable=false when nodeDisableIsStale (only skips cs.Enable latch); (3) intentional shorten vs longer stale node still loses (pre-existing monotonic adoption); (4) clearing expiry to 0 still loses to positive node expiry."
-    },
-    {
-      "id": "5ac9bd0d-a42e-430a-9add-6feb0204783e",
-      "title": "e2e-disc-1787306814208",
-      "body": "playwright promote"
-    },
-    {
-      "id": "f75f82f1-4514-4a61-926e-51eb9acb28b0",
-      "title": "ui-disc-1787306815248",
-      "body": "ui promote smoke"
-    },
-    {
-      "id": "d262e6bf-eaa0-4b28-ac96-b10a2a8de7af",
-      "title": "e2e-disc-1787306860619",
-      "body": "playwright promote"
-    },
-    {
-      "id": "7394a265-f107-4eff-8789-27803b3fbaf8",
-      "title": "ui-disc-1787306861013",
+      "id": "01b3de00-e667-4ab2-be15-b0ecc2dc93d4",
+      "title": "ui-disc-1787318058703",
       "body": "ui promote smoke"
     },
     {
@@ -225,28 +478,8 @@
       "body": "playwright promote"
     },
     {
-      "id": "91945f23-ba61-482d-b28f-b73b54305aaf",
-      "title": "ui-disc-1787306958380",
-      "body": "ui promote smoke"
-    },
-    {
-      "id": "b19f74cb-81ab-476f-aa4b-f9295102edb4",
-      "title": "e2e-disc-1787307653677",
-      "body": "playwright promote"
-    },
-    {
-      "id": "0e7e71f6-fbf6-4398-ad29-9696d677cb59",
-      "title": "ui-disc-1787307654106",
-      "body": "ui promote smoke"
-    },
-    {
-      "id": "dab8911f-8a23-4cf9-b619-cc4044c8d10f",
-      "title": "e2e-disc-1787308189472",
-      "body": "playwright promote"
-    },
-    {
-      "id": "01b3de00-e667-4ab2-be15-b0ecc2dc93d4",
-      "title": "ui-disc-1787318058703",
+      "id": "079e5425-a0a8-4b69-bbbc-51d41d2f7d02",
+      "title": "ui-disc-1787318179329",
       "body": "ui promote smoke"
     },
     {
@@ -260,18 +493,63 @@
       "body": "playwright promote"
     },
     {
+      "id": "0afba57c-a018-4dfa-9d43-ca36e141a998",
+      "title": "P35-00 phase plan: active-task default is tasks[0] when all DONE",
+      "body": "Phase planner P35-00: feet-seller has 123 DONE tasks; Overview pickActiveTask and Loop items[0] bind Step 1. HTTP handleListTasks currently ignores client limit:100. Scopes S00–S03 thickened; no product code."
+    },
+    {
+      "id": "0e7e71f6-fbf6-4398-ad29-9696d677cb59",
+      "title": "ui-disc-1787307654106",
+      "body": "ui promote smoke"
+    },
+    {
+      "id": "10fd636b-b1e7-4a20-b8bb-e46a07658a45",
+      "title": "ui-disc-1787318300244",
+      "body": "ui promote smoke"
+    },
+    {
+      "id": "31e3ed98-8527-479a-853f-2b60a07f62bd",
+      "title": "e2e-disc-1787319535172",
+      "body": "playwright promote"
+    },
+    {
+      "id": "58879e17-6906-4827-abf3-7351d86cac98",
+      "title": "#6228 fix gap review",
+      "body": "Primary client_traffics expiry/enable merge addresses #6228 without breaking #4917 same-expiry latch. Remaining gaps: (1) !dirty still adopts snapIb.Settings wholesale so stale enable=false/old expiry can overwrite master post-extend; (2) SyncInbound path keeps settings-derived clients.enable=false when nodeDisableIsStale (only skips cs.Enable latch); (3) intentional shorten vs longer stale node still loses (pre-existing monotonic adoption); (4) clearing expiry to 0 still loses to positive node expiry."
+    },
+    {
+      "id": "5ac9bd0d-a42e-430a-9add-6feb0204783e",
+      "title": "e2e-disc-1787306814208",
+      "body": "playwright promote"
+    },
+    {
       "id": "71aa8f99-2d5d-4171-9d38-045242c98cf9",
       "title": "ui-disc-1787318157567",
       "body": "ui promote smoke"
     },
     {
-      "id": "a2d2159e-41e6-4d2f-a114-0613fda9c990",
-      "title": "e2e-disc-1787318178964",
+      "id": "7394a265-f107-4eff-8789-27803b3fbaf8",
+      "title": "ui-disc-1787306861013",
+      "body": "ui promote smoke"
+    },
+    {
+      "id": "7764bf17-0365-4967-abff-3d71f5f377b4",
+      "title": "ui-disc-1787318817469",
+      "body": "ui promote smoke"
+    },
+    {
+      "id": "8b27fa6c-bef1-43fe-acaa-19e256b5418e",
+      "title": "e2e-disc-1787318816886",
       "body": "playwright promote"
     },
     {
-      "id": "079e5425-a0a8-4b69-bbbc-51d41d2f7d02",
-      "title": "ui-disc-1787318179329",
+      "id": "91945f23-ba61-482d-b28f-b73b54305aaf",
+      "title": "ui-disc-1787306958380",
+      "body": "ui promote smoke"
+    },
+    {
+      "id": "91ae692f-01fa-4f46-b0ad-3bd8082aef75",
+      "title": "ui-disc-1787319619405",
       "body": "ui promote smoke"
     },
     {
@@ -280,9 +558,24 @@
       "body": "playwright promote"
     },
     {
-      "id": "10fd636b-b1e7-4a20-b8bb-e46a07658a45",
-      "title": "ui-disc-1787318300244",
-      "body": "ui promote smoke"
+      "id": "a2d2159e-41e6-4d2f-a114-0613fda9c990",
+      "title": "e2e-disc-1787318178964",
+      "body": "playwright promote"
+    },
+    {
+      "id": "b19f74cb-81ab-476f-aa4b-f9295102edb4",
+      "title": "e2e-disc-1787307653677",
+      "body": "playwright promote"
+    },
+    {
+      "id": "d262e6bf-eaa0-4b28-ac96-b10a2a8de7af",
+      "title": "e2e-disc-1787306860619",
+      "body": "playwright promote"
+    },
+    {
+      "id": "dab8911f-8a23-4cf9-b619-cc4044c8d10f",
+      "title": "e2e-disc-1787308189472",
+      "body": "playwright promote"
     },
     {
       "id": "e6115f22-733a-4f53-93b3-1f6267d3f82d",
@@ -295,40 +588,55 @@
       "body": "playwright promote"
     },
     {
-      "id": "8b27fa6c-bef1-43fe-acaa-19e256b5418e",
-      "title": "e2e-disc-1787318816886",
-      "body": "playwright promote"
-    },
-    {
-      "id": "7764bf17-0365-4967-abff-3d71f5f377b4",
-      "title": "ui-disc-1787318817469",
-      "body": "ui promote smoke"
-    },
-    {
-      "id": "31e3ed98-8527-479a-853f-2b60a07f62bd",
-      "title": "e2e-disc-1787319535172",
-      "body": "playwright promote"
-    },
-    {
-      "id": "91ae692f-01fa-4f46-b0ad-3bd8082aef75",
-      "title": "ui-disc-1787319619405",
-      "body": "ui promote smoke"
-    },
-    {
       "id": "f3df08b1-f04c-4071-a9a1-385a9326b28b",
       "title": "e2e-disc-1787319618989",
       "body": "playwright promote"
     },
     {
-      "id": "0afba57c-a018-4dfa-9d43-ca36e141a998",
-      "title": "P35-00 phase plan: active-task default is tasks[0] when all DONE",
-      "body": "Phase planner P35-00: feet-seller has 123 DONE tasks; Overview pickActiveTask and Loop items[0] bind Step 1. HTTP handleListTasks currently ignores client limit:100. Scopes S00\u2013S03 thickened; no product code."
+      "id": "f75f82f1-4514-4a61-926e-51eb9acb28b0",
+      "title": "ui-disc-1787306815248",
+      "body": "ui promote smoke"
     }
   ],
   "plan_changes": [],
   "claims": [],
   "evidence": [],
   "links": [
+    {
+      "rel": "goal_has_task",
+      "from": "6e7c7488-8286-4c3e-9f2a-d05a56ac2a5c",
+      "to": "aace1644-1618-455f-a7e4-0c08007b24a4"
+    },
+    {
+      "rel": "goal_has_task",
+      "from": "rl010000-0000-4000-8000-000000000001",
+      "to": "224d5bc9-bf0c-4dda-ae26-0eb0a6ee3d24"
+    },
+    {
+      "rel": "goal_has_task",
+      "from": "rl010000-0000-4000-8000-000000000001",
+      "to": "33dc89f3-e0bd-45c4-b640-e7f7efbbe85f"
+    },
+    {
+      "rel": "goal_has_task",
+      "from": "rl010000-0000-4000-8000-000000000001",
+      "to": "6eb156e9-a3ca-4975-b6da-f2742b68812b"
+    },
+    {
+      "rel": "goal_has_task",
+      "from": "rl010000-0000-4000-8000-000000000001",
+      "to": "cdd8acbf-6144-4789-b0b1-abd6a24dadb5"
+    },
+    {
+      "rel": "goal_has_task",
+      "from": "rl010000-0000-4000-8000-000000000001",
+      "to": "e146553e-4a38-4e3e-97c1-28a8b2aa3e99"
+    },
+    {
+      "rel": "goal_has_task",
+      "from": "rl010000-0000-4000-8000-000000000001",
+      "to": "ff9862bc-2f0c-4eef-b7ce-3138e61dd466"
+    },
     {
       "rel": "goal_has_task",
       "from": "rl010000-0000-4000-8000-000000000001",
@@ -347,62 +655,7 @@
     {
       "rel": "goal_has_task",
       "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "6eb156e9-a3ca-4975-b6da-f2742b68812b"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "cdd8acbf-6144-4789-b0b1-abd6a24dadb5"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "ff9862bc-2f0c-4eef-b7ce-3138e61dd466"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "224d5bc9-bf0c-4dda-ae26-0eb0a6ee3d24"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "33dc89f3-e0bd-45c4-b640-e7f7efbbe85f"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "e146553e-4a38-4e3e-97c1-28a8b2aa3e99"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "bb3ecf1d-1ccf-49a3-ac7f-7a59d8efd23a"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "5edbd66d-3288-4152-a3a3-efca8c05d76a"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "4d48bbce-e04a-4efd-a283-7c90189c1eaa"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "baea6103-8118-41a0-80a8-60fbf680a927"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "5153660e-af81-4c74-8f18-408983daecb8"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "9f45097a-6d1e-44d4-8694-ef3cff242e64"
+      "to": "04966adf-e337-4382-bac9-ad76e0753335"
     },
     {
       "rel": "goal_has_task",
@@ -412,27 +665,17 @@
     {
       "rel": "goal_has_task",
       "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "9341b9c0-4db6-459b-8d8d-4c45e0eb201c"
+      "to": "4512966e-0ef9-4de8-86a8-96c3102014fa"
     },
     {
       "rel": "goal_has_task",
       "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "a17e8ef7-5995-47ae-a5d8-ecb5743e275e"
+      "to": "4d48bbce-e04a-4efd-a283-7c90189c1eaa"
     },
     {
       "rel": "goal_has_task",
       "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "58a3319e-fa8b-4b35-b922-e36234a0eed2"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "b62b3975-654c-469d-bc26-eea225ebd292"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "db09081f-e9ea-410c-bf65-a1bd633099de"
+      "to": "5153660e-af81-4c74-8f18-408983daecb8"
     },
     {
       "rel": "goal_has_task",
@@ -442,17 +685,12 @@
     {
       "rel": "goal_has_task",
       "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "7970dac6-e709-4a3d-bf71-5d27f3b6803a"
+      "to": "58a3319e-fa8b-4b35-b922-e36234a0eed2"
     },
     {
       "rel": "goal_has_task",
       "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "4512966e-0ef9-4de8-86a8-96c3102014fa"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "04966adf-e337-4382-bac9-ad76e0753335"
+      "to": "5edbd66d-3288-4152-a3a3-efca8c05d76a"
     },
     {
       "rel": "goal_has_task",
@@ -460,9 +698,49 @@
       "to": "6c29119d-3049-4a17-8021-aeb1c060dbe7"
     },
     {
+      "rel": "goal_has_task",
+      "from": "rl010000-0000-4000-8000-000000000001",
+      "to": "7970dac6-e709-4a3d-bf71-5d27f3b6803a"
+    },
+    {
+      "rel": "goal_has_task",
+      "from": "rl010000-0000-4000-8000-000000000001",
+      "to": "9341b9c0-4db6-459b-8d8d-4c45e0eb201c"
+    },
+    {
+      "rel": "goal_has_task",
+      "from": "rl010000-0000-4000-8000-000000000001",
+      "to": "9f45097a-6d1e-44d4-8694-ef3cff242e64"
+    },
+    {
+      "rel": "goal_has_task",
+      "from": "rl010000-0000-4000-8000-000000000001",
+      "to": "a17e8ef7-5995-47ae-a5d8-ecb5743e275e"
+    },
+    {
+      "rel": "goal_has_task",
+      "from": "rl010000-0000-4000-8000-000000000001",
+      "to": "b62b3975-654c-469d-bc26-eea225ebd292"
+    },
+    {
+      "rel": "goal_has_task",
+      "from": "rl010000-0000-4000-8000-000000000001",
+      "to": "baea6103-8118-41a0-80a8-60fbf680a927"
+    },
+    {
+      "rel": "goal_has_task",
+      "from": "rl010000-0000-4000-8000-000000000001",
+      "to": "bb3ecf1d-1ccf-49a3-ac7f-7a59d8efd23a"
+    },
+    {
+      "rel": "goal_has_task",
+      "from": "rl010000-0000-4000-8000-000000000001",
+      "to": "db09081f-e9ea-410c-bf65-a1bd633099de"
+    },
+    {
       "rel": "decision_affects_task",
-      "from": "rl010000-0000-4000-8000-0000000000a3",
-      "to": "rl010000-0000-4000-8000-000000000010",
+      "from": "rl010000-0000-4000-8000-0000000000a2",
+      "to": "rl010000-0000-4000-8000-000000000030",
       "source_type": "USER_ASSERTED"
     },
     {
@@ -473,13 +751,25 @@
     },
     {
       "rel": "decision_affects_task",
-      "from": "rl010000-0000-4000-8000-0000000000a2",
-      "to": "rl010000-0000-4000-8000-000000000010",
+      "from": "rl010000-0000-4000-8000-0000000000a3",
+      "to": "rl010000-0000-4000-8000-000000000020",
       "source_type": "USER_ASSERTED"
     },
     {
       "rel": "decision_affects_task",
       "from": "rl010000-0000-4000-8000-0000000000a1",
+      "to": "rl010000-0000-4000-8000-000000000010",
+      "source_type": "USER_ASSERTED"
+    },
+    {
+      "rel": "decision_affects_task",
+      "from": "rl010000-0000-4000-8000-0000000000a3",
+      "to": "rl010000-0000-4000-8000-000000000010",
+      "source_type": "USER_ASSERTED"
+    },
+    {
+      "rel": "decision_affects_task",
+      "from": "rl010000-0000-4000-8000-0000000000a2",
       "to": "rl010000-0000-4000-8000-000000000010",
       "source_type": "USER_ASSERTED"
     },
@@ -492,7 +782,7 @@
     {
       "rel": "decision_affects_task",
       "from": "rl010000-0000-4000-8000-0000000000a2",
-      "to": "rl010000-0000-4000-8000-000000000030",
+      "to": "rl010000-0000-4000-8000-000000000020",
       "source_type": "USER_ASSERTED"
     },
     {
@@ -503,21 +793,51 @@
     },
     {
       "rel": "decision_affects_task",
-      "from": "rl010000-0000-4000-8000-0000000000a3",
-      "to": "rl010000-0000-4000-8000-000000000020",
+      "from": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
+      "to": "5c337854-5424-44cb-8eb3-1c0058e74692",
       "source_type": "USER_ASSERTED"
     },
     {
       "rel": "decision_affects_task",
-      "from": "rl010000-0000-4000-8000-0000000000a2",
-      "to": "rl010000-0000-4000-8000-000000000020",
+      "from": "025c713a-a3ce-4af9-9a48-e562e2f7a3b1",
+      "to": "4424b5b7-e8be-4630-b052-80aef065ceb5",
       "source_type": "USER_ASSERTED"
     },
     {
-      "rel": "discovery_mentions_task",
-      "from": "5ac9bd0d-a42e-430a-9add-6feb0204783e",
-      "to": "6eb156e9-a3ca-4975-b6da-f2742b68812b",
-      "source_type": "e2e"
+      "rel": "decision_affects_task",
+      "from": "060cedb7-84e2-4e37-b28e-3f63463fb115",
+      "to": "deb16cda-2e3a-4165-8534-0b4c2177faf3",
+      "source_type": "USER_ASSERTED"
+    },
+    {
+      "rel": "decision_affects_task",
+      "from": "037626b4-0a9d-4212-a8fa-13bc73da2451",
+      "to": "176880a2-bc8a-4cfa-b229-ef96843a3deb",
+      "source_type": "USER_ASSERTED"
+    },
+    {
+      "rel": "decision_affects_task",
+      "from": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
+      "to": "3af36dd5-d4df-4b33-9cb2-56dea8eca984",
+      "source_type": "USER_ASSERTED"
+    },
+    {
+      "rel": "decision_affects_task",
+      "from": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
+      "to": "a6c5c771-6c85-4504-a3c8-15cc156022aa",
+      "source_type": "USER_ASSERTED"
+    },
+    {
+      "rel": "decision_affects_task",
+      "from": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
+      "to": "5397e9e2-9dfd-4e73-be8b-ffbba8069c33",
+      "source_type": "USER_ASSERTED"
+    },
+    {
+      "rel": "decision_affects_task",
+      "from": "e18c6a07-ba30-4a80-a54e-4096d9eddbe6",
+      "to": "c7b60cb7-e926-4529-a6c8-a45c94519661",
+      "source_type": "USER_ASSERTED"
     },
     {
       "rel": "discovery_mentions_task",
@@ -527,9 +847,123 @@
     },
     {
       "rel": "discovery_mentions_task",
+      "from": "91ae692f-01fa-4f46-b0ad-3bd8082aef75",
+      "to": "6c29119d-3049-4a17-8021-aeb1c060dbe7",
+      "source_type": "gui"
+    },
+    {
+      "rel": "discovery_mentions_task",
+      "from": "0a7ecd89-9766-4376-af16-ef4f365455a8",
+      "to": "5153660e-af81-4c74-8f18-408983daecb8",
+      "source_type": "e2e"
+    },
+    {
+      "rel": "discovery_mentions_task",
+      "from": "09851263-e855-4e5f-8929-05f7c8140d9a",
+      "to": "baea6103-8118-41a0-80a8-60fbf680a927",
+      "source_type": "e2e"
+    },
+    {
+      "rel": "discovery_mentions_task",
+      "from": "10fd636b-b1e7-4a20-b8bb-e46a07658a45",
+      "to": "58a3319e-fa8b-4b35-b922-e36234a0eed2",
+      "source_type": "gui"
+    },
+    {
+      "rel": "discovery_mentions_task",
+      "from": "01b3de00-e667-4ab2-be15-b0ecc2dc93d4",
+      "to": "4d48bbce-e04a-4efd-a283-7c90189c1eaa",
+      "source_type": "gui"
+    },
+    {
+      "rel": "discovery_mentions_task",
+      "from": "b19f74cb-81ab-476f-aa4b-f9295102edb4",
+      "to": "e146553e-4a38-4e3e-97c1-28a8b2aa3e99",
+      "source_type": "e2e"
+    },
+    {
+      "rel": "discovery_mentions_task",
+      "from": "f02720fa-35a6-4854-bfc1-07b36e04dd25",
+      "to": "b62b3975-654c-469d-bc26-eea225ebd292",
+      "source_type": "e2e"
+    },
+    {
+      "rel": "discovery_mentions_task",
+      "from": "0e7e71f6-fbf6-4398-ad29-9696d677cb59",
+      "to": "bb3ecf1d-1ccf-49a3-ac7f-7a59d8efd23a",
+      "source_type": "gui"
+    },
+    {
+      "rel": "discovery_mentions_task",
+      "from": "5ac9bd0d-a42e-430a-9add-6feb0204783e",
+      "to": "6eb156e9-a3ca-4975-b6da-f2742b68812b",
+      "source_type": "e2e"
+    },
+    {
+      "rel": "discovery_mentions_task",
+      "from": "8b27fa6c-bef1-43fe-acaa-19e256b5418e",
+      "to": "55156fd7-f337-4980-9b1e-1ca7032155b0",
+      "source_type": "e2e"
+    },
+    {
+      "rel": "discovery_mentions_task",
       "from": "7394a265-f107-4eff-8789-27803b3fbaf8",
       "to": "ff9862bc-2f0c-4eef-b7ce-3138e61dd466",
       "source_type": "gui"
+    },
+    {
+      "rel": "discovery_mentions_task",
+      "from": "71aa8f99-2d5d-4171-9d38-045242c98cf9",
+      "to": "9f45097a-6d1e-44d4-8694-ef3cff242e64",
+      "source_type": "gui"
+    },
+    {
+      "rel": "discovery_mentions_task",
+      "from": "9547151b-8815-4390-b1c4-84ded90cfe11",
+      "to": "a17e8ef7-5995-47ae-a5d8-ecb5743e275e",
+      "source_type": "e2e"
+    },
+    {
+      "rel": "discovery_mentions_task",
+      "from": "a2d2159e-41e6-4d2f-a114-0613fda9c990",
+      "to": "9341b9c0-4db6-459b-8d8d-4c45e0eb201c",
+      "source_type": "e2e"
+    },
+    {
+      "rel": "discovery_mentions_task",
+      "from": "31e3ed98-8527-479a-853f-2b60a07f62bd",
+      "to": "4512966e-0ef9-4de8-86a8-96c3102014fa",
+      "source_type": "e2e"
+    },
+    {
+      "rel": "discovery_mentions_task",
+      "from": "f3df08b1-f04c-4071-a9a1-385a9326b28b",
+      "to": "04966adf-e337-4382-bac9-ad76e0753335",
+      "source_type": "e2e"
+    },
+    {
+      "rel": "discovery_mentions_task",
+      "from": "7764bf17-0365-4967-abff-3d71f5f377b4",
+      "to": "7970dac6-e709-4a3d-bf71-5d27f3b6803a",
+      "source_type": "gui"
+    },
+    {
+      "rel": "discovery_mentions_task",
+      "from": "079e5425-a0a8-4b69-bbbc-51d41d2f7d02",
+      "to": "1e6f0fda-21fb-4718-b815-19164e7af4bd",
+      "source_type": "gui"
+    },
+    {
+      "rel": "discovery_mentions_task",
+      "from": "e6115f22-733a-4f53-93b3-1f6267d3f82d",
+      "to": "db09081f-e9ea-410c-bf65-a1bd633099de",
+      "source_type": "gui"
+    },
+    {
+      "rel": "discovery_mentions_task",
+      "from": "dab8911f-8a23-4cf9-b619-cc4044c8d10f",
+      "to": "5edbd66d-3288-4152-a3a3-efca8c05d76a",
+      "source_type": "e2e"
     },
     {
       "rel": "discovery_mentions_task",
@@ -542,117 +976,31 @@
       "from": "91945f23-ba61-482d-b28f-b73b54305aaf",
       "to": "224d5bc9-bf0c-4dda-ae26-0eb0a6ee3d24",
       "source_type": "gui"
-    },
-    {
-      "rel": "discovery_mentions_task",
-      "from": "b19f74cb-81ab-476f-aa4b-f9295102edb4",
-      "to": "e146553e-4a38-4e3e-97c1-28a8b2aa3e99",
-      "source_type": "e2e"
-    },
-    {
-      "rel": "discovery_mentions_task",
-      "from": "0e7e71f6-fbf6-4398-ad29-9696d677cb59",
-      "to": "bb3ecf1d-1ccf-49a3-ac7f-7a59d8efd23a",
-      "source_type": "gui"
-    },
-    {
-      "rel": "discovery_mentions_task",
-      "from": "dab8911f-8a23-4cf9-b619-cc4044c8d10f",
-      "to": "5edbd66d-3288-4152-a3a3-efca8c05d76a",
-      "source_type": "e2e"
-    },
-    {
-      "rel": "discovery_mentions_task",
-      "from": "09851263-e855-4e5f-8929-05f7c8140d9a",
-      "to": "baea6103-8118-41a0-80a8-60fbf680a927",
-      "source_type": "e2e"
-    },
-    {
-      "rel": "discovery_mentions_task",
-      "from": "01b3de00-e667-4ab2-be15-b0ecc2dc93d4",
-      "to": "4d48bbce-e04a-4efd-a283-7c90189c1eaa",
-      "source_type": "gui"
-    },
-    {
-      "rel": "discovery_mentions_task",
-      "from": "0a7ecd89-9766-4376-af16-ef4f365455a8",
-      "to": "5153660e-af81-4c74-8f18-408983daecb8",
-      "source_type": "e2e"
-    },
-    {
-      "rel": "discovery_mentions_task",
-      "from": "71aa8f99-2d5d-4171-9d38-045242c98cf9",
-      "to": "9f45097a-6d1e-44d4-8694-ef3cff242e64",
-      "source_type": "gui"
-    },
-    {
-      "rel": "discovery_mentions_task",
-      "from": "079e5425-a0a8-4b69-bbbc-51d41d2f7d02",
-      "to": "1e6f0fda-21fb-4718-b815-19164e7af4bd",
-      "source_type": "gui"
-    },
-    {
-      "rel": "discovery_mentions_task",
-      "from": "a2d2159e-41e6-4d2f-a114-0613fda9c990",
-      "to": "9341b9c0-4db6-459b-8d8d-4c45e0eb201c",
-      "source_type": "e2e"
-    },
-    {
-      "rel": "discovery_mentions_task",
-      "from": "9547151b-8815-4390-b1c4-84ded90cfe11",
-      "to": "a17e8ef7-5995-47ae-a5d8-ecb5743e275e",
-      "source_type": "e2e"
-    },
-    {
-      "rel": "discovery_mentions_task",
-      "from": "10fd636b-b1e7-4a20-b8bb-e46a07658a45",
-      "to": "58a3319e-fa8b-4b35-b922-e36234a0eed2",
-      "source_type": "gui"
-    },
-    {
-      "rel": "discovery_mentions_task",
-      "from": "f02720fa-35a6-4854-bfc1-07b36e04dd25",
-      "to": "b62b3975-654c-469d-bc26-eea225ebd292",
-      "source_type": "e2e"
-    },
-    {
-      "rel": "discovery_mentions_task",
-      "from": "e6115f22-733a-4f53-93b3-1f6267d3f82d",
-      "to": "db09081f-e9ea-410c-bf65-a1bd633099de",
-      "source_type": "gui"
-    },
-    {
-      "rel": "discovery_mentions_task",
-      "from": "8b27fa6c-bef1-43fe-acaa-19e256b5418e",
-      "to": "55156fd7-f337-4980-9b1e-1ca7032155b0",
-      "source_type": "e2e"
-    },
-    {
-      "rel": "discovery_mentions_task",
-      "from": "7764bf17-0365-4967-abff-3d71f5f377b4",
-      "to": "7970dac6-e709-4a3d-bf71-5d27f3b6803a",
-      "source_type": "gui"
-    },
-    {
-      "rel": "discovery_mentions_task",
-      "from": "31e3ed98-8527-479a-853f-2b60a07f62bd",
-      "to": "4512966e-0ef9-4de8-86a8-96c3102014fa",
-      "source_type": "e2e"
-    },
-    {
-      "rel": "discovery_mentions_task",
-      "from": "91ae692f-01fa-4f46-b0ad-3bd8082aef75",
-      "to": "6c29119d-3049-4a17-8021-aeb1c060dbe7",
-      "source_type": "gui"
-    },
-    {
-      "rel": "discovery_mentions_task",
-      "from": "f3df08b1-f04c-4071-a9a1-385a9326b28b",
-      "to": "04966adf-e337-4382-bac9-ad76e0753335",
-      "source_type": "e2e"
     }
   ],
   "findings": [],
   "alternatives": [],
-  "exported_at_commit": "6fc9bdfe6752b948ff8cee291eeec0d80fd5a996"
+  "decision_relations": [
+    {
+      "from_id": "037626b4-0a9d-4212-a8fa-13bc73da2451",
+      "to_id": "7ca8006b-1a41-40ae-9f48-2da9449eee54",
+      "kind": "refines"
+    },
+    {
+      "from_id": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
+      "to_id": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
+      "kind": "refines"
+    },
+    {
+      "from_id": "595e113c-8212-41ac-a629-66234e9b5c44",
+      "to_id": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
+      "kind": "refines"
+    },
+    {
+      "from_id": "ca0b70cd-bad8-453a-bd88-e5ec5bfe2256",
+      "to_id": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
+      "kind": "refines"
+    }
+  ],
+  "exported_at_commit": "10a57de87181dd5490e95899d0773324bf7749d1"
 }

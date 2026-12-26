@@ -15,6 +15,7 @@ import (
 // older provenance vocabulary (ACTIVE/STALE/...), not the lifecycle.
 type Decision struct {
 	ID              string
+	ShortID         string // human short id D<n> (mig 031), assigned at creation
 	Title           string
 	Body            string
 	SourceType      string
@@ -128,8 +129,20 @@ type Review struct {
 	LastVerifiedAt *string
 }
 
-// UpsertDecision inserts or replaces a decision by id.
+// UpsertDecision inserts or replaces a decision by id. Short id (D<n>)
+// semantics match UpsertGoal: assigned at creation, seed-requested ids
+// kept when free / freshly allocated on collision, never clobbered.
 func (s *Store) UpsertDecision(d Decision) (Decision, error) {
+	var out Decision
+	err := s.WithTx(func(stx *Store) error {
+		var err error
+		out, err = stx.upsertDecision(d)
+		return err
+	})
+	return out, err
+}
+
+func (s *Store) upsertDecision(d Decision) (Decision, error) {
 	now := nowRFC3339()
 	if d.ID == "" {
 		d.ID = uuid.NewString()
@@ -151,12 +164,18 @@ func (s *Store) UpsertDecision(d Decision) (Decision, error) {
 	if d.NeedsReview {
 		needsReview = 1
 	}
+	shortID, err := s.assignShortID("decision", d.ID, d.ShortID)
+	if err != nil {
+		return Decision{}, err
+	}
+	d.ShortID = shortID
 
-	_, err := s.db.Exec(`
-		INSERT INTO decisions(id, title, body, source_type, confidence, status, created_at, updated_at, last_verified_at,
+	_, err = s.db.Exec(`
+		INSERT INTO decisions(id, short_id, title, body, source_type, confidence, status, created_at, updated_at, last_verified_at,
 			parent_id, layer, rule, decided_by, change_authority, lifecycle, superseded_by_id, needs_review)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
+			short_id = CASE WHEN decisions.short_id IS NULL OR decisions.short_id = '' THEN excluded.short_id ELSE decisions.short_id END,
 			title = excluded.title,
 			body = excluded.body,
 			source_type = excluded.source_type,
@@ -172,7 +191,7 @@ func (s *Store) UpsertDecision(d Decision) (Decision, error) {
 			lifecycle = excluded.lifecycle,
 			superseded_by_id = excluded.superseded_by_id,
 			needs_review = excluded.needs_review
-	`, d.ID, d.Title, d.Body, d.SourceType, d.Confidence, d.Status, d.CreatedAt, d.UpdatedAt, nullStr(d.LastVerifiedAt),
+	`, d.ID, d.ShortID, d.Title, d.Body, d.SourceType, d.Confidence, d.Status, d.CreatedAt, d.UpdatedAt, nullStr(d.LastVerifiedAt),
 		nullIfEmpty(d.ParentID), d.Layer, d.Rule, d.DecidedBy, d.ChangeAuthority, d.Lifecycle,
 		nullIfEmpty(d.SupersededByID), needsReview)
 	if err != nil {

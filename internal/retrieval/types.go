@@ -30,6 +30,7 @@ const (
 type Hit struct {
 	EntityType     string  `json:"entity_type"`
 	EntityID       string  `json:"entity_id"`
+	ShortID        string  `json:"short_id,omitempty"`
 	Title          string  `json:"title,omitempty"`
 	Excerpt        string  `json:"excerpt,omitempty"`
 	Path           string  `json:"path,omitempty"`
@@ -43,6 +44,7 @@ type Hit struct {
 type WhyStep struct {
 	EntityType     string `json:"entity_type"`
 	EntityID       string `json:"entity_id"`
+	ShortID        string `json:"short_id,omitempty"`
 	Title          string `json:"title,omitempty"`
 	ReasonCode     string `json:"reason_code"`
 	Detail         string `json:"detail,omitempty"`

@@ -14,7 +14,17 @@ import (
 // otherwise the raw q string is used (backward compatible MCP path).
 func (e *Engine) Search(ctx context.Context, q string, opts SearchOptions) ([]Hit, error) {
 	hits, _, err := e.SearchWithQuery(ctx, q, opts)
+	e.enrichShortIDs(hits)
 	return hits, err
+}
+
+// enrichShortIDs fills Hit.ShortID for decision/task/goal hits.
+func (e *Engine) enrichShortIDs(hits []Hit) {
+	for i := range hits {
+		if hits[i].ShortID == "" {
+			hits[i].ShortID = e.store.ShortIDFor(hits[i].EntityType, hits[i].EntityID)
+		}
+	}
 }
 
 // SearchWithQuery is Search plus the compiled FTS query, so callers can report

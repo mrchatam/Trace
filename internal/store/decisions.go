@@ -40,14 +40,14 @@ type DecisionScope struct {
 	CreatedAt  string `json:"created_at,omitempty"`
 }
 
-const decisionCols = `id, title, body, source_type, confidence, status, created_at, updated_at, last_verified_at,
+const decisionCols = `id, short_id, title, body, source_type, confidence, status, created_at, updated_at, last_verified_at,
 	parent_id, layer, rule, decided_by, change_authority, lifecycle, superseded_by_id, needs_review`
 
 func scanDecision(scan func(...any) error) (Decision, error) {
 	var d Decision
-	var lastVerified, parentID, supersededBy sql.NullString
+	var lastVerified, parentID, supersededBy, shortID sql.NullString
 	var needsReview int
-	err := scan(&d.ID, &d.Title, &d.Body, &d.SourceType, &d.Confidence, &d.Status,
+	err := scan(&d.ID, &shortID, &d.Title, &d.Body, &d.SourceType, &d.Confidence, &d.Status,
 		&d.CreatedAt, &d.UpdatedAt, &lastVerified,
 		&parentID, &d.Layer, &d.Rule, &d.DecidedBy, &d.ChangeAuthority, &d.Lifecycle,
 		&supersededBy, &needsReview)
@@ -55,6 +55,7 @@ func scanDecision(scan func(...any) error) (Decision, error) {
 		return Decision{}, err
 	}
 	d.LastVerifiedAt = nullStrPtr(lastVerified)
+	d.ShortID = shortID.String
 	if parentID.Valid {
 		d.ParentID = parentID.String
 	}
