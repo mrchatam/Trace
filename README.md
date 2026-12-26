@@ -70,7 +70,7 @@ with `CGO_ENABLED=0`. **`trace-mcp` and the SQLite store are pure Go**
 `go install` below handle this for you; building from source needs the C
 compiler only for `trace`.
 
-### Binary download (after the first tagged release)
+### Binary download
 
 Tagged releases publish archives at
 <https://github.com/mrchatam/Trace/releases> — one archive per platform
@@ -87,11 +87,10 @@ trace version                          # → v0.1.0
 ```
 
 Platforms: linux and darwin on amd64/arm64, windows on amd64 only
-(`.zip`, no windows/arm64 — see [`.goreleaser.yaml`](.goreleaser.yaml)).
-Until the first `v*` tag is pushed there are no release archives; build
-from source instead.
+(`.zip`, no windows/arm64). Each OS archive is built on a native runner.
 
-### go install (after the first tagged release)
+
+### go install
 
 Requires Go matching [`go.mod`](go.mod) (currently **1.26+**) and, for
 `trace`, a C compiler:
@@ -123,18 +122,11 @@ binaries on PATH.
 
 ### Cutting a release (maintainers)
 
-Push a semver tag; [`.github/workflows/release.yml`](.github/workflows/release.yml)
-runs GoReleaser (zig cc cross-compiles the CGO `trace` binary for every
-target from one Linux runner) and publishes archives + `checksums.txt`
-with the tag stamped into both binaries:
-
-```bash
-git tag v0.1.0
-git push origin v0.1.0
-```
-
-Local dry run (needs [GoReleaser](https://goreleaser.com) and zig on PATH):
-`goreleaser release --snapshot --clean`.
+Create a semver tag/release; [`.github/workflows/release.yml`](.github/workflows/release.yml)
+builds each archive on a native runner for its OS (the CGO `trace` binary
+cannot cross-compile to darwin from Linux — no macOS SDK headers) and
+publishes archives + `checksums.txt` with the tag stamped into both
+binaries.
 
 ## 60-second quickstart
 
