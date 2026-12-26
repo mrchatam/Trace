@@ -5,6 +5,7 @@ on:
     branches: [main, master]
   pull_request:
     branches: [main, master]
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -14,9 +15,11 @@ permissions:
   contents: read
 
 jobs:
-  go-test:
-    name: Go (CGO tests + vet + build)
+  go:
+    name: Go (build + vet + test + dogfood)
     runs-on: ubuntu-latest
+    env:
+      CGO_ENABLED: "1" # trace links tree-sitter analyzers; see .goreleaser.yaml
     steps:
       - uses: actions/checkout@v7
 
@@ -29,15 +32,48 @@ jobs:
       - name: Install CGO toolchain
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc g++
 
-      - name: Run Go CI script
-        run: bash scripts/ci-go-test.sh
+      - name: gofmt
+        run: |
+          unformatted="$(gofmt -l internal cmd)"
+          if [ -n "$unformatted" ]; then
+            echo "gofmt needed on:" >&2
+            echo "$unformatted" >&2
+            exit 1
+          fi
 
-  # Pure-Go floor: these library packages promise CGO_ENABLED=0 buildability
-  # (README “CGO” bullet). DetectLanguage extraction (langdetect) exists exactly
-  # so detection-only consumers do not link the tree-sitter graph; build-only,
-  # because some of these packages' tests import the CGO analyzers.
+      - name: go vet
+        run: go vet ./...
+
+      - name: Build trace + trace-mcp
+        run: |
+          go build -o bin/trace ./cmd/trace
+          go build -o bin/trace-mcp ./cmd/trace-mcp
+          ./bin/trace version
+
+      # Full suite. The git-hook install tests need a git that honours
+      # core.hooksPath; a stock CI runner does (some sandboxes force
+      # hooksPath=/dev/null and those 5 tests fail there environmentally).
+      - name: go test (full suite)
+        run: go test ./... -count=1 -timeout=15m
+
+      # Dogfood: seed import of the committed trace/graph.json into a
+      # scratch store, core-rules write/check idempotence, seed
+      # export->import->export round-trip (canonical JSON compare), and an
+      # advisory rules --core --check against this repo's AGENTS.md.
+      # The AGENTS.md check is advisory for now: graph.json still carries
+      # legacy layer-0 decisions (removed HTTP surface) that the committed
+      # AGENTS.md core-rules block does not list, so it reports stale until
+      # someone curates/regenerates it. See scripts/ci-dogfood.sh.
+      - name: Dogfood (seed round-trip + core rules)
+        run: bash scripts/ci-dogfood.sh ./bin/trace
+
+  # Pure-Go floor: everything except internal/analyzers and cmd/trace
+  # builds with CGO_ENABLED=0 (store is modernc.org/sqlite; trace-mcp has
+  # no tree-sitter in its graph). Guard that so the release matrix and
+  # `go install` story stay honest. Build-only: some packages' tests
+  # import the CGO analyzers.
   go-pure:
-    name: Go (CGO_ENABLED=0 library build)
+    name: Go (CGO_ENABLED=0 floor)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -48,22 +84,27 @@ jobs:
           cache: true
           cache-dependency-path: go.sum
 
-      - name: Build pure-Go libraries without CGO
+      - name: Build pure-Go packages + trace-mcp without CGO
         run: |
           CGO_ENABLED=0 go build \
-            ./internal/store/ \
-            ./internal/vcs/ \
+            ./internal/buildmeta/ \
+            ./internal/compiler/ \
+            ./internal/config/ \
+            ./internal/domain/ \
+            ./internal/gate/ \
             ./internal/gitcli/ \
-            ./internal/deliberation/ \
-            ./internal/langdetect/ \
             ./internal/indexwalk/ \
-            ./internal/domain/
+            ./internal/install/ \
+            ./internal/langdetect/ \
+            ./internal/mcp/ \
+            ./internal/retrieval/ \
+            ./internal/store/ \
+            ./internal/vcs/
+          CGO_ENABLED=0 go build -o /dev/null ./cmd/trace-mcp
 
   # Race gate on the concurrency-carrying core (store locking, watch/heal
-  # goroutines, httpapi handlers, MCP, loop apply). One runner per package:
-  # raced domain/cmd-trace alone run 5-15 minutes, so a single sequential job
-  # would flirt with the timeout. Requires CGO (race detector constraint), so
-  # the toolchain install matches the go-test job.
+  # goroutines, MCP, index walk). One runner per package: raced cmd/trace
+  # alone runs several minutes. Requires CGO (race detector constraint).
   go-race:
     name: "Go (race: ${{ matrix.pkg }})"
     runs-on: ubuntu-latest
@@ -73,16 +114,12 @@ jobs:
         pkg:
           - ./cmd/trace/
           - ./internal/analyzers/
-          - ./internal/deliberation/
           - ./internal/domain/
           - ./internal/gitcli/
           - ./internal/indexwalk/
           - ./internal/langdetect/
-          - ./internal/loop/
           - ./internal/mcp/
-          - ./internal/httpapi/
           - ./internal/store/
-          - ./internal/testrun/
           - ./internal/vcs/
     steps:
       - uses: actions/checkout@v7
@@ -99,41 +136,13 @@ jobs:
       - name: go test -race ${{ matrix.pkg }}
         run: CGO_ENABLED=1 go test -race -count=1 -timeout=25m ${{ matrix.pkg }}
 
-  web:
-    name: Web (build + unit tests)
+  goreleaser-check:
+    name: GoReleaser config check
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: web
     steps:
       - uses: actions/checkout@v7
-
-      - uses: actions/setup-node@v7
         with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-
-      - name: npm ci + build
-        run: |
-          npm ci
-          npm run build
-
-      - name: web lib node tests
-        run: node --experimental-strip-types --test src/lib/*.test.ts
-
-  embed-gui:
-    name: Embed GUI (SPA → go:embed)
-    runs-on: ubuntu-latest
-    needs: [web]
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: web/package-lock.json
+          fetch-depth: 0
 
       - uses: actions/setup-go@v7
         with:
@@ -141,45 +150,8 @@ jobs:
           cache: true
           cache-dependency-path: go.sum
 
-      - name: Install CGO toolchain
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc g++
-
-      - name: embed-gui + compile check
-        run: |
-          bash scripts/embed-gui.sh
-          test -f internal/httpapi/embeddist/index.html
-          CGO_ENABLED=1 go build -o /dev/null ./cmd/trace
-
-      - name: Assert embeddist tracked (no drift)
-        run: |
-          git diff --exit-code internal/httpapi/embeddist/ || (
-            echo "::error::embeddist out of date — run scripts/embed-gui.sh and commit"
-            exit 1
-          )
-
-  openapi:
-    name: OpenAPI sanity
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - run: test -f api/openapi.yaml && grep -q 'BoundedGraph' api/openapi.yaml
-
-  # Advisory extended gates (compat Phase 29 HTTP policy + perf ladder).
-  # Required merge path: go-test, go-pure, go-race, web, embed-gui, openapi above.
-  evals-extended:
-    name: Evals (compat + perf gates)
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-go@v7
+      - uses: goreleaser/goreleaser-action@v7
         with:
-          go-version-file: go.mod
-          cache: false
-
-      - name: Install CGO toolchain
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc g++
-
-      - name: compat + perf evals
-        run: CGO_ENABLED=1 go test ./evals/compat/... ./evals/perf/... -count=1 -timeout=20m
+          distribution: goreleaser
+          version: "~> v2"
+          args: check

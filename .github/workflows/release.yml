@@ -1,0 +1,54 @@
+name: Release
+
+# Cutting a release: push a semver tag, e.g.
+#   git tag v0.1.0 && git push origin v0.1.0
+# GoReleaser builds trace + trace-mcp for linux/darwin (amd64+arm64) and
+# windows/amd64 (see .goreleaser.yaml for the CGO/zig cross-compile setup
+# and why windows/arm64 is excluded), stamps the tag into the binaries via
+# ldflags (internal/buildmeta.Version), and publishes archives +
+# checksums.txt to the GitHub Release for the tag.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  goreleaser:
+    name: GoReleaser (zig cross-compile)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # full history + tags for version/changelog
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+
+      # C compiler for the tree-sitter analyzers in `trace` (CGO required;
+      # trace-mcp is pure Go). zig cc cross-compiles every target.
+      - uses: mlugg/setup-zig@v2
+
+      - name: Validate GoReleaser config
+        uses: goreleaser/goreleaser-action@v7
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: check
+
+      - name: Run GoReleaser
+        uses: goreleaser/goreleaser-action@v7
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
