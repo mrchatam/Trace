@@ -193,8 +193,13 @@ Commands:
                         audited (decision.relayered), rule untouched
   decisions relate <from> <kind> <to> [--why "…"] [--by <actor>]
                         Record refines|constrains|depends_on|conflicts_with
-                        between existing decisions (possible-conflict
-                        warning remedy when they compose)
+                        between existing decisions. Compose pairs use
+                        refines/depends_on; constrains means true
+                        governance (expands rules packets).
+  decisions unrelate <from> <kind> <to> [--why "…"] [--by <actor>]
+                        Remove a relation (audited)
+  decisions retype <from> <old> <new> <to> --why "…" [--by <actor>]
+                        Change a relation kind (audited)
   decisions conflicts [--json]
                         List possible-conflict pairs: same layer,
                         overlapping applies_to, no relation (advisory;

@@ -16,7 +16,7 @@ import (
 // identity: "user"/"user:<name>" claims the user, anything else is an agent.
 type DecideInput struct {
 	Project    string          `json:"project,omitempty" jsonschema:"optional project root override"`
-	Action     string          `json:"action" jsonschema:"decide|propose|supersede|accept|reject|reconfirm|retire|relayer|relate|tree"`
+	Action     string          `json:"action" jsonschema:"decide|propose|supersede|accept|reject|reconfirm|retire|relayer|relate|unrelate|retype|tree"`
 	DecisionID string          `json:"decision_id,omitempty" jsonschema:"target decision (propose/supersede) or proposal (accept/reject/reconfirm); ref: short id D<n>, UUID, UUID prefix >=6 chars, or exact title"`
 	Title      string          `json:"title,omitempty" jsonschema:"decision title (decide; successor title for propose/supersede)"`
 	Rule       string          `json:"rule,omitempty" jsonschema:"enforceable rule statement"`
@@ -34,8 +34,9 @@ type DecideInput struct {
 
 // RelationInput is one typed decision->decision edge (trace_decide).
 type RelationInput struct {
-	Kind string `json:"kind" jsonschema:"refines|constrains|depends_on|conflicts_with|supersedes"`
-	ToID string `json:"to_id" jsonschema:"target decision ref: short id D<n>, UUID, UUID prefix >=6 chars, or exact title"`
+	Kind     string `json:"kind" jsonschema:"refines|constrains|depends_on|conflicts_with|supersedes (new kind for retype)"`
+	FromKind string `json:"from_kind,omitempty" jsonschema:"old kind (action=retype)"`
+	ToID     string `json:"to_id" jsonschema:"target decision ref: short id D<n>, UUID, UUID prefix >=6 chars, or exact title"`
 }
 
 func (s *Server) toolDecide(ctx context.Context, _ *sdkmcp.CallToolRequest, in DecideInput) (*sdkmcp.CallToolResult, any, error) {
@@ -161,6 +162,32 @@ func (s *Server) toolDecide(ctx context.Context, _ *sdkmcp.CallToolRequest, in D
 			return nil, nil, wrapToolErr("trace_decide", err)
 		}
 		out = map[string]any{"ok": true, "from": in.DecisionID, "kind": rel.Kind, "to": rel.ToID}
+	case "unrelate":
+		if len(in.Relations) != 1 {
+			return nil, nil, fmt.Errorf("trace_decide: action=unrelate requires exactly one relations entry {kind,to_id} with decision_id as from")
+		}
+		rel := in.Relations[0]
+		ctx = domain.WithUserProof(ctx, sign(domain.UserAction{
+			Action: "unrelate", Actor: in.Actor, Target: in.DecisionID, Why: in.Why,
+			Extra: rel.Kind + " " + rel.ToID,
+		}))
+		if err := svc.RemoveDecisionRelation(ctx, in.DecisionID, rel.Kind, rel.ToID, in.Actor, in.Why); err != nil {
+			return nil, nil, wrapToolErr("trace_decide", err)
+		}
+		out = map[string]any{"ok": true, "from": in.DecisionID, "kind": rel.Kind, "to": rel.ToID, "removed": true}
+	case "retype":
+		if len(in.Relations) != 1 || in.Relations[0].FromKind == "" {
+			return nil, nil, fmt.Errorf("trace_decide: action=retype requires exactly one relations entry {from_kind,kind,to_id} with decision_id as from")
+		}
+		rel := in.Relations[0]
+		ctx = domain.WithUserProof(ctx, sign(domain.UserAction{
+			Action: "retype", Actor: in.Actor, Target: in.DecisionID, Why: in.Why,
+			Extra: rel.FromKind + "->" + rel.Kind + " " + rel.ToID,
+		}))
+		if err := svc.RetypeDecisionRelation(ctx, in.DecisionID, rel.FromKind, rel.Kind, rel.ToID, in.Actor, in.Why); err != nil {
+			return nil, nil, wrapToolErr("trace_decide", err)
+		}
+		out = map[string]any{"ok": true, "from": in.DecisionID, "from_kind": rel.FromKind, "to_kind": rel.Kind, "to": rel.ToID}
 	case "tree":
 		tree, err := svc.DecisionTree(ctx)
 		if err != nil {

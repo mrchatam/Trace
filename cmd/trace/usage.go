@@ -202,7 +202,7 @@ a guess; authority defaults to agent. Next step after review:
 Governing accepted decisions for a path/task, ancestors first; or the
 always-on core rules block for AGENTS.md.`,
 	"decisions": `usage: trace decisions [--json]
-       trace decisions reconfirm|retire|relayer|relate|conflicts …
+       trace decisions reconfirm|retire|relayer|relate|unrelate|retype|conflicts …
        trace decisions export-files <dir> [--json]
        trace decisions import-files <dir> [--dry-run] [--by <actor>] [--json]
 Decision skeleton tree by layer; reconfirm clears needs_review.
@@ -218,7 +218,14 @@ Move a mis-filed decision to another layer/parent (audited).`,
 	"decisions relate": `usage: trace decisions relate <from-ref> <kind> <to-ref>
          [--why <text>] [--by <actor>] [--json]
 Record refines|constrains|depends_on|conflicts_with|supersedes
-between existing decisions.`,
+between existing decisions. Compose: refines/depends_on; constrains
+= true governance (expands rules packets).`,
+	"decisions unrelate": `usage: trace decisions unrelate <from-ref> <kind> <to-ref>
+         [--why <text>] [--by <actor>] [--json]
+Remove a relation between decisions (audited).`,
+	"decisions retype": `usage: trace decisions retype <from-ref> <old-kind> <new-kind> <to-ref>
+         --why <text> [--by <actor>] [--json]
+Change a relation kind (audited), e.g. constrains -> depends_on.`,
 	"decisions conflicts": `usage: trace decisions conflicts [--json]
 List possible-conflict pairs: same layer, overlapping applies_to,
 no relation (advisory).`,

@@ -89,9 +89,7 @@ func (s *Service) importSeedDocumentBody(ctx context.Context, doc SeedDocument, 
 			g := t.GoalID
 			gid = &g
 		}
-		ent, inserted, err := s.ImportSeedTask(ctx, SeedTask{
-			ID: t.ID, ShortID: t.ShortID, GoalID: t.GoalID, Title: t.Title, Body: t.Body,
-		}, gid)
+		ent, inserted, err := s.ImportSeedTask(ctx, t, gid)
 		if err != nil {
 			return err
 		}
@@ -181,8 +179,11 @@ func (s *Service) importSeedDocumentBody(ctx context.Context, doc SeedDocument, 
 			return &ErrValidation{Msg: "seed decision relation kind " + r.Kind + " must be refines|constrains|depends_on|conflicts_with|supersedes"}
 		}
 		if err := s.store.InsertDecisionRelation(store.DecisionRelation{
-			FromID: r.FromID, ToID: r.ToID, Kind: r.Kind,
+			FromID: r.FromID, ToID: r.ToID, Kind: r.Kind, CreatedAt: r.CreatedAt,
 		}); err != nil {
+			return err
+		}
+		if err := s.store.RestoreDecisionRelationCreatedAt(r.FromID, r.Kind, r.ToID, r.CreatedAt); err != nil {
 			return err
 		}
 	}
@@ -274,6 +275,15 @@ func (s *Service) upsertEntityCreated(entityType, entityID, title string, existe
 	return s.appendCreated(entityType, entityID, title)
 }
 
+// restoreSeedTimestamps preserves exported created_at/updated_at
+// verbatim (upserts stamp now). No-op for old seeds without them.
+func (s *Service) restoreSeedTimestamps(table, id, createdAt, updatedAt string) error {
+	if createdAt == "" && updatedAt == "" {
+		return nil
+	}
+	return s.store.RestoreSeedTimestamps(table, id, createdAt, updatedAt)
+}
+
 // ImportSeedGoal upserts a goal; entity.created only on first insert.
 func (s *Service) ImportSeedGoal(ctx context.Context, in SeedEntity) (store.Goal, bool, error) {
 	_ = ctx
@@ -295,6 +305,9 @@ func (s *Service) ImportSeedGoal(ctx context.Context, in SeedEntity) (store.Goal
 	})
 	if err != nil {
 		return store.Goal{}, false, err
+	}
+	if err := s.restoreSeedTimestamps("goals", g.ID, in.CreatedAt, in.UpdatedAt); err != nil {
+		return g, false, err
 	}
 	if err := s.upsertEntityCreated(EntityGoal, g.ID, g.Title, existed); err != nil {
 		return store.Goal{}, false, err
@@ -333,6 +346,9 @@ func (s *Service) ImportSeedTask(ctx context.Context, in SeedTask, goalID *strin
 	})
 	if err != nil {
 		return store.Task{}, false, err
+	}
+	if err := s.restoreSeedTimestamps("tasks", t.ID, in.CreatedAt, in.UpdatedAt); err != nil {
+		return t, false, err
 	}
 	if err := s.upsertEntityCreated(EntityTask, t.ID, t.Title, existed); err != nil {
 		return store.Task{}, false, err
@@ -398,6 +414,9 @@ func (s *Service) ImportSeedDecision(ctx context.Context, in SeedEntity) (store.
 	if err != nil {
 		return store.Decision{}, false, err
 	}
+	if err := s.restoreSeedTimestamps("decisions", d.ID, in.CreatedAt, in.UpdatedAt); err != nil {
+		return d, false, err
+	}
 	if err := s.upsertEntityCreated(EntityDecision, d.ID, d.Title, existed); err != nil {
 		return store.Decision{}, false, err
 	}
@@ -425,6 +444,9 @@ func (s *Service) ImportSeedAssumption(ctx context.Context, in SeedEntity) (stor
 	})
 	if err != nil {
 		return store.Assumption{}, false, err
+	}
+	if err := s.restoreSeedTimestamps("assumptions", a.ID, in.CreatedAt, in.UpdatedAt); err != nil {
+		return a, false, err
 	}
 	if err := s.upsertEntityCreated(EntityAssumption, a.ID, a.Title, existed); err != nil {
 		return store.Assumption{}, false, err
@@ -454,6 +476,9 @@ func (s *Service) ImportSeedDiscovery(ctx context.Context, in SeedEntity) (store
 	if err != nil {
 		return store.Discovery{}, false, err
 	}
+	if err := s.restoreSeedTimestamps("discoveries", d.ID, in.CreatedAt, in.UpdatedAt); err != nil {
+		return d, false, err
+	}
 	if err := s.upsertEntityCreated(EntityDiscovery, d.ID, d.Title, existed); err != nil {
 		return store.Discovery{}, false, err
 	}
@@ -481,6 +506,9 @@ func (s *Service) ImportSeedPlanChange(ctx context.Context, in SeedEntity) (stor
 	})
 	if err != nil {
 		return store.PlanChange{}, false, err
+	}
+	if err := s.restoreSeedTimestamps("plan_changes", p.ID, in.CreatedAt, in.UpdatedAt); err != nil {
+		return p, false, err
 	}
 	if err := s.upsertEntityCreated(EntityPlanChange, p.ID, p.Title, existed); err != nil {
 		return store.PlanChange{}, false, err
@@ -510,6 +538,9 @@ func (s *Service) ImportSeedClaim(ctx context.Context, in SeedEntity) (store.Cla
 	if err != nil {
 		return store.Claim{}, false, err
 	}
+	if err := s.restoreSeedTimestamps("claims", c.ID, in.CreatedAt, in.UpdatedAt); err != nil {
+		return c, false, err
+	}
 	if err := s.upsertEntityCreated(EntityClaim, c.ID, c.Title, existed); err != nil {
 		return store.Claim{}, false, err
 	}
@@ -537,6 +568,9 @@ func (s *Service) ImportSeedEvidence(ctx context.Context, in SeedEntity) (store.
 	})
 	if err != nil {
 		return store.Evidence{}, false, err
+	}
+	if err := s.restoreSeedTimestamps("evidence", e.ID, in.CreatedAt, in.UpdatedAt); err != nil {
+		return e, false, err
 	}
 	if err := s.upsertEntityCreated(EntityEvidence, e.ID, e.Title, existed); err != nil {
 		return store.Evidence{}, false, err
@@ -572,6 +606,7 @@ func (s *Service) importSeedLink(ctx context.Context, l SeedLink) (bool, error) 
 	if l.Confidence != 0 {
 		meta.Confidence = l.Confidence
 	}
+	meta.CreatedAt = l.CreatedAt
 	switch l.Rel {
 	case RelGoalHasTaskEvent, "goal-task":
 		return s.importSeedGoalTaskLink(ctx, from, to, meta)
@@ -643,7 +678,7 @@ func (s *Service) importSeedEntityLink(ctx context.Context, fromType, fromID, re
 	inserted, _, err := s.store.InsertLinkOrIgnore(store.EntityLink{
 		FromType: fromType, FromID: fromID, Rel: rel,
 		ToType: toType, ToID: toID,
-		SourceType: meta.SourceType, Confidence: meta.Confidence,
+		SourceType: meta.SourceType, Confidence: meta.Confidence, CreatedAt: meta.CreatedAt,
 	})
 	if err != nil {
 		return false, err
@@ -697,6 +732,9 @@ func (s *Service) ImportSeedScope(ctx context.Context, in SeedScope) (store.Scop
 	if err != nil {
 		return store.Scope{}, false, err
 	}
+	if err := s.restoreSeedTimestamps("scopes", sc.ID, in.CreatedAt, in.UpdatedAt); err != nil {
+		return sc, false, err
+	}
 	if err := s.upsertEntityCreated(EntityScope, sc.ID, sc.Title, existed); err != nil {
 		return store.Scope{}, false, err
 	}
@@ -739,11 +777,18 @@ func (s *Service) ImportSeedFinding(ctx context.Context, decisionID string, in S
 	if err != nil {
 		return store.DecisionImpactFinding{}, err
 	}
-	return s.store.UpsertDecisionImpactFinding(store.DecisionImpactFinding{
+	out, err := s.store.UpsertDecisionImpactFinding(store.DecisionImpactFinding{
 		ID: in.ID, DecisionID: decisionID,
 		ImpactClass: class, Uncertainty: unc, Kind: kind, Body: in.Body,
 		RelatedType: strings.TrimSpace(in.RelatedType), RelatedID: strings.TrimSpace(in.RelatedID),
 	})
+	if err != nil {
+		return out, err
+	}
+	if err := s.restoreSeedTimestamps("decision_impact_findings", out.ID, in.CreatedAt, in.UpdatedAt); err != nil {
+		return out, err
+	}
+	return out, nil
 }
 
 // ImportSeedAlternative upserts a decision alternative by id.
@@ -757,10 +802,17 @@ func (s *Service) ImportSeedAlternative(ctx context.Context, decisionID string, 
 	if err != nil {
 		return store.DecisionAlternative{}, err
 	}
-	return s.store.UpsertDecisionAlternative(store.DecisionAlternative{
+	out, err := s.store.UpsertDecisionAlternative(store.DecisionAlternative{
 		ID: in.ID, DecisionID: decisionID,
 		Title: title, Body: in.Body, IsRecommended: in.Recommended,
 	})
+	if err != nil {
+		return out, err
+	}
+	if err := s.restoreSeedTimestamps("decision_alternatives", out.ID, in.CreatedAt, in.UpdatedAt); err != nil {
+		return out, err
+	}
+	return out, nil
 }
 
 // ImportSeedPlanPhase upserts a plan phase by id.

@@ -64,13 +64,16 @@ type SeedEntity struct {
 	SupersededByID  string   `json:"superseded_by_id,omitempty"`
 	NeedsReview     bool     `json:"needs_review,omitempty"`
 	AppliesTo       []string `json:"applies_to,omitempty"`
+	CreatedAt       string   `json:"created_at,omitempty"`
+	UpdatedAt       string   `json:"updated_at,omitempty"`
 }
 
 // SeedDecisionRelation is one typed decision->decision edge.
 type SeedDecisionRelation struct {
-	FromID string `json:"from_id"`
-	ToID   string `json:"to_id"`
-	Kind   string `json:"kind"`
+	FromID    string `json:"from_id"`
+	ToID      string `json:"to_id"`
+	Kind      string `json:"kind"`
+	CreatedAt string `json:"created_at,omitempty"`
 }
 
 // SeedTask is portable identity (id, title, body, goal_id). Default export
@@ -78,10 +81,12 @@ type SeedDecisionRelation struct {
 type SeedTask struct {
 	ID string `json:"id"`
 	// ShortID is the human short id T<n>; see SeedEntity.ShortID.
-	ShortID string `json:"short_id,omitempty"`
-	Title   string `json:"title"`
-	Body    string `json:"body"`
-	GoalID  string `json:"goal_id"`
+	ShortID   string `json:"short_id,omitempty"`
+	Title     string `json:"title"`
+	Body      string `json:"body"`
+	GoalID    string `json:"goal_id"`
+	CreatedAt string `json:"created_at,omitempty"`
+	UpdatedAt string `json:"updated_at,omitempty"`
 }
 
 type SeedLink struct {
@@ -92,6 +97,7 @@ type SeedLink struct {
 	ToID       string  `json:"to_id,omitempty"`
 	SourceType string  `json:"source_type,omitempty"`
 	Confidence float64 `json:"confidence,omitempty"`
+	CreatedAt  string  `json:"created_at,omitempty"`
 }
 
 type SeedFinding struct {
@@ -103,6 +109,8 @@ type SeedFinding struct {
 	Body        string `json:"body"`
 	RelatedType string `json:"related_type,omitempty"`
 	RelatedID   string `json:"related_id,omitempty"`
+	CreatedAt   string `json:"created_at,omitempty"`
+	UpdatedAt   string `json:"updated_at,omitempty"`
 }
 
 type SeedAlternative struct {
@@ -111,14 +119,18 @@ type SeedAlternative struct {
 	Title       string `json:"title"`
 	Body        string `json:"body"`
 	Recommended bool   `json:"recommended"`
+	CreatedAt   string `json:"created_at,omitempty"`
+	UpdatedAt   string `json:"updated_at,omitempty"`
 }
 
 // SeedScope is a thin graph cartography scope (Phase 44; ≠ plan_scopes).
 type SeedScope struct {
-	ID    string `json:"id"`
-	Slug  string `json:"slug"`
-	Title string `json:"title"`
-	Kind  string `json:"kind"`
+	ID        string `json:"id"`
+	Slug      string `json:"slug"`
+	Title     string `json:"title"`
+	Kind      string `json:"kind"`
+	CreatedAt string `json:"created_at,omitempty"`
+	UpdatedAt string `json:"updated_at,omitempty"`
 }
 
 type SeedTransition struct {
@@ -188,7 +200,7 @@ func BuildSeedDocument(ctx context.Context, st *store.Store, opts ExportOpts) (S
 		return SeedDocument{}, err
 	}
 	for _, g := range goals {
-		doc.Goals = append(doc.Goals, SeedEntity{ID: g.ID, ShortID: g.ShortID, Title: g.Title, Body: g.Body})
+		doc.Goals = append(doc.Goals, SeedEntity{ID: g.ID, ShortID: g.ShortID, Title: g.Title, Body: g.Body, CreatedAt: g.CreatedAt, UpdatedAt: g.UpdatedAt})
 	}
 
 	tasks, err := st.ListAllTasks()
@@ -196,7 +208,7 @@ func BuildSeedDocument(ctx context.Context, st *store.Store, opts ExportOpts) (S
 		return SeedDocument{}, err
 	}
 	for _, t := range tasks {
-		st := SeedTask{ID: t.ID, ShortID: t.ShortID, Title: t.Title, Body: t.Body}
+		st := SeedTask{ID: t.ID, ShortID: t.ShortID, Title: t.Title, Body: t.Body, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt}
 		if t.GoalID != nil {
 			st.GoalID = *t.GoalID
 		}
@@ -228,7 +240,7 @@ func BuildSeedDocument(ctx context.Context, st *store.Store, opts ExportOpts) (S
 			ParentID: d.ParentID, Layer: d.Layer, Rule: d.Rule,
 			DecidedBy: d.DecidedBy, ChangeAuthority: d.ChangeAuthority,
 			Lifecycle: d.Lifecycle, SupersededByID: d.SupersededByID,
-			NeedsReview: d.NeedsReview, AppliesTo: scopesByDecision[d.ID],
+			NeedsReview: d.NeedsReview, AppliesTo: scopesByDecision[d.ID], CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt,
 		})
 	}
 	decisionRelations, err := st.ListDecisionRelations()
@@ -237,7 +249,7 @@ func BuildSeedDocument(ctx context.Context, st *store.Store, opts ExportOpts) (S
 	}
 	for _, r := range decisionRelations {
 		doc.DecisionRelations = append(doc.DecisionRelations, SeedDecisionRelation{
-			FromID: r.FromID, ToID: r.ToID, Kind: r.Kind,
+			FromID: r.FromID, ToID: r.ToID, Kind: r.Kind, CreatedAt: r.CreatedAt,
 		})
 	}
 
@@ -246,7 +258,7 @@ func BuildSeedDocument(ctx context.Context, st *store.Store, opts ExportOpts) (S
 		return SeedDocument{}, err
 	}
 	for _, a := range assumptions {
-		doc.Assumptions = append(doc.Assumptions, SeedEntity{ID: a.ID, Title: a.Title, Body: a.Body})
+		doc.Assumptions = append(doc.Assumptions, SeedEntity{ID: a.ID, Title: a.Title, Body: a.Body, CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt})
 	}
 
 	discoveries, err := st.ListDiscoveries()
@@ -254,7 +266,7 @@ func BuildSeedDocument(ctx context.Context, st *store.Store, opts ExportOpts) (S
 		return SeedDocument{}, err
 	}
 	for _, d := range discoveries {
-		doc.Discoveries = append(doc.Discoveries, SeedEntity{ID: d.ID, Title: d.Title, Body: d.Body})
+		doc.Discoveries = append(doc.Discoveries, SeedEntity{ID: d.ID, Title: d.Title, Body: d.Body, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt})
 	}
 
 	planChanges, err := st.ListPlanChanges()
@@ -262,7 +274,7 @@ func BuildSeedDocument(ctx context.Context, st *store.Store, opts ExportOpts) (S
 		return SeedDocument{}, err
 	}
 	for _, p := range planChanges {
-		doc.PlanChanges = append(doc.PlanChanges, SeedEntity{ID: p.ID, Title: p.Title, Body: p.Body})
+		doc.PlanChanges = append(doc.PlanChanges, SeedEntity{ID: p.ID, Title: p.Title, Body: p.Body, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt})
 	}
 
 	claims, err := st.ListClaims()
@@ -270,7 +282,7 @@ func BuildSeedDocument(ctx context.Context, st *store.Store, opts ExportOpts) (S
 		return SeedDocument{}, err
 	}
 	for _, c := range claims {
-		doc.Claims = append(doc.Claims, SeedEntity{ID: c.ID, Title: c.Title, Body: c.Body})
+		doc.Claims = append(doc.Claims, SeedEntity{ID: c.ID, Title: c.Title, Body: c.Body, CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt})
 	}
 
 	evidence, err := st.ListEvidence()
@@ -278,7 +290,7 @@ func BuildSeedDocument(ctx context.Context, st *store.Store, opts ExportOpts) (S
 		return SeedDocument{}, err
 	}
 	for _, e := range evidence {
-		doc.Evidence = append(doc.Evidence, SeedEntity{ID: e.ID, Title: e.Title, Body: e.Body})
+		doc.Evidence = append(doc.Evidence, SeedEntity{ID: e.ID, Title: e.Title, Body: e.Body, CreatedAt: e.CreatedAt, UpdatedAt: e.UpdatedAt})
 	}
 
 	graphScopes, err := st.ListScopes()
@@ -287,7 +299,7 @@ func BuildSeedDocument(ctx context.Context, st *store.Store, opts ExportOpts) (S
 	}
 	for _, sc := range graphScopes {
 		doc.Scopes = append(doc.Scopes, SeedScope{
-			ID: sc.ID, Slug: sc.Slug, Title: sc.Title, Kind: sc.Kind,
+			ID: sc.ID, Slug: sc.Slug, Title: sc.Title, Kind: sc.Kind, CreatedAt: sc.CreatedAt, UpdatedAt: sc.UpdatedAt,
 		})
 	}
 
@@ -338,6 +350,7 @@ func BuildSeedDocument(ctx context.Context, st *store.Store, opts ExportOpts) (S
 				To:         l.ToID,
 				SourceType: l.SourceType,
 				Confidence: l.Confidence,
+				CreatedAt:  l.CreatedAt,
 			})
 		}
 	}
@@ -350,7 +363,7 @@ func BuildSeedDocument(ctx context.Context, st *store.Store, opts ExportOpts) (S
 		doc.Findings = append(doc.Findings, SeedFinding{
 			ID: f.ID, DecisionID: f.DecisionID, ImpactClass: f.ImpactClass,
 			Kind: f.Kind, Uncertainty: f.Uncertainty, Body: f.Body,
-			RelatedType: f.RelatedType, RelatedID: f.RelatedID,
+			RelatedType: f.RelatedType, RelatedID: f.RelatedID, CreatedAt: f.CreatedAt, UpdatedAt: f.UpdatedAt,
 		})
 	}
 
@@ -361,7 +374,7 @@ func BuildSeedDocument(ctx context.Context, st *store.Store, opts ExportOpts) (S
 	for _, a := range alts {
 		doc.Alternatives = append(doc.Alternatives, SeedAlternative{
 			ID: a.ID, DecisionID: a.DecisionID, Title: a.Title, Body: a.Body,
-			Recommended: a.IsRecommended,
+			Recommended: a.IsRecommended, CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
 		})
 	}
 

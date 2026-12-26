@@ -5,19 +5,25 @@
       "id": "6e7c7488-8286-4c3e-9f2a-d05a56ac2a5c",
       "short_id": "G1",
       "title": "Loop 1: dogfood, audit, fix",
-      "body": ""
+      "body": "",
+      "created_at": "2026-12-26T03:27:10Z",
+      "updated_at": "2026-12-26T03:27:10Z"
     },
     {
       "id": "eaa53c51-5bda-4eb1-8d7f-65c7fe848134",
       "short_id": "G2",
       "title": "Dogfood Trace",
-      "body": ""
+      "body": "",
+      "created_at": "2026-12-26T03:51:48Z",
+      "updated_at": "2026-12-26T03:51:48Z"
     },
     {
       "id": "rl010000-0000-4000-8000-000000000001",
       "short_id": "G3",
       "title": "Relay project: v2 baseline + tags + search with overlap",
-      "body": "Three-agent relay with overlapping ownership on handlers/store/contracts."
+      "body": "Three-agent relay with overlapping ownership on handlers/store/contracts.",
+      "created_at": "2026-12-26T03:51:48Z",
+      "updated_at": "2026-12-26T03:51:48Z"
     }
   ],
   "tasks": [
@@ -26,280 +32,369 @@
       "short_id": "T1",
       "title": "AGENTS.md core-rules generation + audit fixes",
       "body": "",
-      "goal_id": "6e7c7488-8286-4c3e-9f2a-d05a56ac2a5c"
+      "goal_id": "6e7c7488-8286-4c3e-9f2a-d05a56ac2a5c",
+      "created_at": "2026-12-26T03:27:10Z",
+      "updated_at": "2026-12-26T03:27:10Z"
     },
     {
       "id": "224d5bc9-bf0c-4dda-ae26-0eb0a6ee3d24",
       "short_id": "T8",
       "title": "ui-disc-1787306958380-task",
       "body": "ui promote smoke",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
+      "goal_id": "rl010000-0000-4000-8000-000000000001",
+      "created_at": "2026-12-26T03:51:48Z",
+      "updated_at": "2026-12-26T03:51:48Z"
     },
     {
       "id": "33dc89f3-e0bd-45c4-b640-e7f7efbbe85f",
       "short_id": "T9",
       "title": "e2e-promoted-1787306958036",
       "body": "from discovery",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
+      "goal_id": "rl010000-0000-4000-8000-000000000001",
+      "created_at": "2026-12-26T03:51:48Z",
+      "updated_at": "2026-12-26T03:51:48Z"
     },
     {
       "id": "6eb156e9-a3ca-4975-b6da-f2742b68812b",
       "short_id": "T5",
       "title": "e2e-promoted-1787306814320",
       "body": "from discovery",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
+      "goal_id": "rl010000-0000-4000-8000-000000000001",
+      "created_at": "2026-12-26T03:51:48Z",
+      "updated_at": "2026-12-26T03:51:48Z"
     },
     {
       "id": "cdd8acbf-6144-4789-b0b1-abd6a24dadb5",
       "short_id": "T6",
       "title": "e2e-promoted-1787306860669",
       "body": "from discovery",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
+      "goal_id": "rl010000-0000-4000-8000-000000000001",
+      "created_at": "2026-12-26T03:51:48Z",
+      "updated_at": "2026-12-26T03:51:48Z"
     },
     {
       "id": "e146553e-4a38-4e3e-97c1-28a8b2aa3e99",
       "short_id": "T10",
       "title": "e2e-promoted-1787307653728",
       "body": "from discovery",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
+      "goal_id": "rl010000-0000-4000-8000-000000000001",
+      "created_at": "2026-12-26T03:51:48Z",
+      "updated_at": "2026-12-26T03:51:48Z"
     },
     {
       "id": "ff9862bc-2f0c-4eef-b7ce-3138e61dd466",
       "short_id": "T7",
       "title": "ui-disc-1787306861013-task",
       "body": "ui promote smoke",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
+      "goal_id": "rl010000-0000-4000-8000-000000000001",
+      "created_at": "2026-12-26T03:51:48Z",
+      "updated_at": "2026-12-26T03:51:48Z"
     },
     {
       "id": "rl010000-0000-4000-8000-000000000010",
       "short_id": "T2",
       "title": "A1: v2 baseline (cursor + Bearer)",
       "body": "Implement cursor pagination on GET /notes and Bearer auth on POST /notes.",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
+      "goal_id": "rl010000-0000-4000-8000-000000000001",
+      "created_at": "2026-12-26T03:51:48Z",
+      "updated_at": "2026-12-26T03:51:48Z"
     },
     {
       "id": "rl010000-0000-4000-8000-000000000020",
       "short_id": "T3",
       "title": "A2: tags endpoints with overlap",
       "body": "Add POST/GET tags endpoints without regressing A1 contract.",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
+      "goal_id": "rl010000-0000-4000-8000-000000000001",
+      "created_at": "2026-12-26T03:51:48Z",
+      "updated_at": "2026-12-26T03:51:48Z"
     },
     {
       "id": "rl010000-0000-4000-8000-000000000030",
       "short_id": "T4",
       "title": "A3: search + tag filter with overlap",
       "body": "Add GET /notes/search?q=\u0026tag= and preserve pagination/auth/tag semantics.",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
+      "goal_id": "rl010000-0000-4000-8000-000000000001",
+      "created_at": "2026-12-26T03:51:48Z",
+      "updated_at": "2026-12-26T03:51:48Z"
     },
     {
       "id": "04966adf-e337-4382-bac9-ad76e0753335",
       "short_id": "T26",
       "title": "e2e-promoted-1787319619036",
       "body": "from discovery",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
+      "goal_id": "rl010000-0000-4000-8000-000000000001",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "1e6f0fda-21fb-4718-b815-19164e7af4bd",
       "short_id": "T17",
       "title": "ui-disc-1787318179329-task",
       "body": "ui promote smoke",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
+      "goal_id": "rl010000-0000-4000-8000-000000000001",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "4512966e-0ef9-4de8-86a8-96c3102014fa",
       "short_id": "T25",
       "title": "e2e-promoted-1787319535227",
       "body": "from discovery",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
+      "goal_id": "rl010000-0000-4000-8000-000000000001",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "4d48bbce-e04a-4efd-a283-7c90189c1eaa",
       "short_id": "T13",
       "title": "ui-disc-1787318058703-task",
       "body": "ui promote smoke",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
+      "goal_id": "rl010000-0000-4000-8000-000000000001",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "5153660e-af81-4c74-8f18-408983daecb8",
       "short_id": "T15",
       "title": "e2e-promoted-1787318157239",
       "body": "from discovery",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
+      "goal_id": "rl010000-0000-4000-8000-000000000001",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "55156fd7-f337-4980-9b1e-1ca7032155b0",
       "short_id": "T23",
       "title": "e2e-promoted-1787318816959",
       "body": "from discovery",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
+      "goal_id": "rl010000-0000-4000-8000-000000000001",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "58a3319e-fa8b-4b35-b922-e36234a0eed2",
       "short_id": "T20",
       "title": "ui-disc-1787318300244-task",
       "body": "ui promote smoke",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
+      "goal_id": "rl010000-0000-4000-8000-000000000001",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "5edbd66d-3288-4152-a3a3-efca8c05d76a",
       "short_id": "T12",
       "title": "e2e-promoted-1787308189518",
       "body": "from discovery",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
+      "goal_id": "rl010000-0000-4000-8000-000000000001",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "6c29119d-3049-4a17-8021-aeb1c060dbe7",
       "short_id": "T27",
       "title": "ui-disc-1787319619405-task",
       "body": "ui promote smoke",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
+      "goal_id": "rl010000-0000-4000-8000-000000000001",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "7970dac6-e709-4a3d-bf71-5d27f3b6803a",
       "short_id": "T24",
       "title": "ui-disc-1787318817469-task",
       "body": "ui promote smoke",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
+      "goal_id": "rl010000-0000-4000-8000-000000000001",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "9341b9c0-4db6-459b-8d8d-4c45e0eb201c",
       "short_id": "T18",
       "title": "e2e-promoted-1787318179006",
       "body": "from discovery",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
+      "goal_id": "rl010000-0000-4000-8000-000000000001",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "9f45097a-6d1e-44d4-8694-ef3cff242e64",
       "short_id": "T16",
       "title": "ui-disc-1787318157567-task",
       "body": "ui promote smoke",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
+      "goal_id": "rl010000-0000-4000-8000-000000000001",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "a17e8ef7-5995-47ae-a5d8-ecb5743e275e",
       "short_id": "T19",
       "title": "e2e-promoted-1787318299901",
       "body": "from discovery",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
+      "goal_id": "rl010000-0000-4000-8000-000000000001",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "b62b3975-654c-469d-bc26-eea225ebd292",
       "short_id": "T21",
       "title": "e2e-promoted-1787318730130",
       "body": "from discovery",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
+      "goal_id": "rl010000-0000-4000-8000-000000000001",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "baea6103-8118-41a0-80a8-60fbf680a927",
       "short_id": "T14",
       "title": "e2e-promoted-1787318058082",
       "body": "from discovery",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
+      "goal_id": "rl010000-0000-4000-8000-000000000001",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "bb3ecf1d-1ccf-49a3-ac7f-7a59d8efd23a",
       "short_id": "T11",
       "title": "ui-disc-1787307654106-task",
       "body": "ui promote smoke",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
+      "goal_id": "rl010000-0000-4000-8000-000000000001",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "db09081f-e9ea-410c-bf65-a1bd633099de",
       "short_id": "T22",
       "title": "ui-disc-1787318730501-task",
       "body": "ui promote smoke",
-      "goal_id": "rl010000-0000-4000-8000-000000000001"
+      "goal_id": "rl010000-0000-4000-8000-000000000001",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "5c337854-5424-44cb-8eb3-1c0058e74692",
       "short_id": "T28",
       "title": "Loop 2 re-dogfood: config+batch+short-ids capture, gate, seed merge-check",
       "body": "Stage 5 re-dogfood at 10a57de: record D12-D15 via batch, gate internal/domain/decisions.go, export+merge-verify graph.json, propose legacy curation for D8-D11",
-      "goal_id": ""
+      "goal_id": "",
+      "created_at": "2026-12-26T04:01:53Z",
+      "updated_at": "2026-12-26T04:01:53Z"
     },
     {
       "id": "176880a2-bc8a-4cfa-b229-ef96843a3deb",
       "short_id": "T34",
       "title": "Loop 3: decision files as portable form (revisit D3)",
       "body": "Per-decision markdown files in-repo vs seed JSON graph.json: diffability, review in PRs, merge conflicts; D3 deferred this",
-      "goal_id": ""
+      "goal_id": "",
+      "created_at": "2026-12-26T04:01:54Z",
+      "updated_at": "2026-12-26T05:05:28Z"
     },
     {
       "id": "3af36dd5-d4df-4b33-9cb2-56dea8eca984",
       "short_id": "T32",
       "title": "Loop 3: demote explore/search surface",
       "body": "Search/explore/graph-dump surfaces invite knowledge-graph drift against D6; demote or scope them to decision retrieval (rules/why/impact)",
-      "goal_id": ""
+      "goal_id": "",
+      "created_at": "2026-12-26T04:01:54Z",
+      "updated_at": "2026-12-26T05:05:13Z"
     },
     {
       "id": "4424b5b7-e8be-4630-b052-80aef065ceb5",
       "short_id": "T29",
       "title": "Loop 3: legacy decision curation (D8-D11 layer-0, no rule)",
       "body": "D8/D9/D10 are removed API-era contracts, D11 is a review verdict not a rule; all layer 0 agent authority pollute rules --core/AGENTS.md. Supersede/retire or re-layer with rule+applies_to; needs a retire path that does not fabricate a successor rule",
-      "goal_id": ""
+      "goal_id": "",
+      "created_at": "2026-12-26T04:01:54Z",
+      "updated_at": "2026-12-26T04:01:54Z"
     },
     {
       "id": "5397e9e2-9dfd-4e73-be8b-ffbba8069c33",
       "short_id": "T35",
       "title": "Loop 3: MCP EOF drain",
       "body": "trace-mcp stdio server should drain in-flight requests on stdin EOF instead of dropping them",
-      "goal_id": ""
+      "goal_id": "",
+      "created_at": "2026-12-26T04:01:54Z",
+      "updated_at": "2026-12-26T05:05:35Z"
     },
     {
       "id": "a6c5c771-6c85-4504-a3c8-15cc156022aa",
       "short_id": "T33",
       "title": "Loop 3: capture extraction from session/commit",
       "body": "Extract candidate decisions from a session or diff for human/agent confirmation into batch markdown, instead of hand-writing every skeleton; explicit-reporting honesty per D2",
-      "goal_id": ""
+      "goal_id": "",
+      "created_at": "2026-12-26T04:01:54Z",
+      "updated_at": "2026-12-26T05:05:21Z"
     },
     {
       "id": "c7b60cb7-e926-4529-a6c8-a45c94519661",
       "short_id": "T31",
       "title": "Loop 3: semantic conflict detection between decisions",
       "body": "Overlapping applies_to with contradictory rules is undetected; gate/rules should flag likely conflicts at decide time, not only needs_review on ancestor change",
-      "goal_id": ""
+      "goal_id": "",
+      "created_at": "2026-12-26T04:01:54Z",
+      "updated_at": "2026-12-26T04:01:54Z"
     },
     {
       "id": "deb16cda-2e3a-4165-8534-0b4c2177faf3",
       "short_id": "T30",
       "title": "Loop 3: actor identity beyond claimed string (D1)",
       "body": "Actor is an unverified claim; authority checks trust --by. Harness signing or token-bound actor so user-authority cannot be claimed by an agent",
-      "goal_id": ""
+      "goal_id": "",
+      "created_at": "2026-12-26T04:01:54Z",
+      "updated_at": "2026-12-26T04:01:54Z"
     },
     {
       "id": "2468ad87-cfb1-40a0-a338-f46dc3c14426",
       "short_id": "T37",
       "title": "Loop 5: semantic rule-text contradiction detection",
       "body": "D18 v1 is scope-overlap only; rule-text contradiction between overlapping decisions is not judged. Deterministic-first options (negation/antonym heuristics, must/never polarity) vs opt-in model check; advisory only, never block. Continues T31 framing.",
-      "goal_id": ""
+      "goal_id": "",
+      "created_at": "2026-12-26T05:05:44Z",
+      "updated_at": "2026-12-26T05:05:44Z"
     },
     {
       "id": "9bbf3b93-d561-48be-a504-d823578c5f3e",
       "short_id": "T36",
       "title": "Loop 5 (human): Ali auth keygen + relate 8 user conflict pairs",
       "body": "Human step: Ali runs trace auth keygen (private key outside repo) to enable user-identity enforcement (D17; not enabled in dogfood store yet, would lock him out), then relates the 8 remaining possible-conflict pairs that touch user-authority decisions and agents may not relate: D1-D2, D16-D2, D18-D2, D2-D22, D2-D7, D4-D5, D4-D6, D5-D6. Count is 8, not 7: superseding D3 removed D2-D3 but D22-D2 is new and agent relate to user-authority D2 is refused.",
-      "goal_id": ""
+      "goal_id": "",
+      "created_at": "2026-12-26T05:05:44Z",
+      "updated_at": "2026-12-26T05:05:44Z"
     },
     {
       "id": "a29b8253-2286-4e7b-b5eb-4deff8779ffe",
       "short_id": "T40",
       "title": "Loop 5: tag v0.1.0 after merge",
       "body": "After strip/decision-core merges: tag v0.1.0 to trigger goreleaser release per D15 (checksums, CGO truth in install docs); verify release archives for both binaries.",
-      "goal_id": ""
+      "goal_id": "",
+      "created_at": "2026-12-26T05:05:44Z",
+      "updated_at": "2026-12-26T05:05:44Z"
     },
     {
       "id": "ba3bfdf6-2aec-4203-a553-804568f595bd",
       "short_id": "T38",
       "title": "Loop 5: extract as MCP tool?",
       "body": "D20 extract is CLI-only (no store access, MCP registry locked at 15 tools after D21 demotion). Decide whether trace_extract earns a 16th tool or stays CLI; if added, registry/descriptions/instructions/tests move together.",
-      "goal_id": ""
+      "goal_id": "",
+      "created_at": "2026-12-26T05:05:44Z",
+      "updated_at": "2026-12-26T05:05:44Z"
     },
     {
       "id": "dbd2d511-0805-4a01-bd57-da4767d06cb4",
       "short_id": "T39",
       "title": "Loop 5: commit decision-files projection dir?",
       "body": "D22: decision files are a reviewable projection, graph.json canonical. Decide whether to commit an exported projection dir (e.g. trace/decisions/) for PR diffs, and if so add a freshness check (re-export byte-identical) so it cannot drift from graph.json.",
-      "goal_id": ""
+      "goal_id": "",
+      "created_at": "2026-12-26T05:05:44Z",
+      "updated_at": "2026-12-26T05:05:44Z"
+    },
+    {
+      "id": "06ed7faf-b558-4f21-be94-9fe82ee53415",
+      "short_id": "T41",
+      "title": "Loop 5: constrains split + import fidelity",
+      "body": "",
+      "goal_id": "",
+      "created_at": "2026-12-26T17:37:32Z",
+      "updated_at": "2026-12-26T17:37:32Z"
     }
   ],
   "decisions": [
@@ -314,7 +409,9 @@
       "lifecycle": "accepted",
       "applies_to": [
         "**"
-      ]
+      ],
+      "created_at": "2026-12-26T03:27:07Z",
+      "updated_at": "2026-12-26T03:27:07Z"
     },
     {
       "id": "e18c6a07-ba30-4a80-a54e-4096d9eddbe6",
@@ -327,7 +424,9 @@
       "lifecycle": "accepted",
       "applies_to": [
         "**"
-      ]
+      ],
+      "created_at": "2026-12-26T03:27:07Z",
+      "updated_at": "2026-12-26T03:27:07Z"
     },
     {
       "id": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
@@ -340,7 +439,9 @@
       "lifecycle": "accepted",
       "applies_to": [
         "**"
-      ]
+      ],
+      "created_at": "2026-12-26T03:27:07Z",
+      "updated_at": "2026-12-26T03:27:07Z"
     },
     {
       "id": "rl010000-0000-4000-8000-0000000000a3",
@@ -348,7 +449,9 @@
       "title": "Bearer on mutating routes",
       "body": "Mutations require Authorization: Bearer NOTES_API_KEY; query api_key is rejected.",
       "change_authority": "agent",
-      "lifecycle": "retired"
+      "lifecycle": "retired",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T04:06:46Z"
     },
     {
       "id": "cbcd38c6-461c-419a-80df-24a367f816c1",
@@ -356,7 +459,9 @@
       "title": "P32-S03-02 depth review PASS",
       "body": "Independent review APPROVE high. Graph-home hybrid C, inspector depth map, select≠expand, budgets, getImpact only, no /v1/path verified. Build + e2e 6 passed. No spawns. Next P32-S04-00.",
       "change_authority": "agent",
-      "lifecycle": "retired"
+      "lifecycle": "retired",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T04:06:46Z"
     },
     {
       "id": "060cedb7-84e2-4e37-b28e-3f63463fb115",
@@ -370,7 +475,9 @@
       "lifecycle": "accepted",
       "applies_to": [
         "**"
-      ]
+      ],
+      "created_at": "2026-12-26T03:27:07Z",
+      "updated_at": "2026-12-26T03:27:07Z"
     },
     {
       "id": "53000280-e1ae-4464-83a9-fd82f24856e1",
@@ -385,7 +492,9 @@
       "applies_to": [
         "cmd/**",
         "internal/domain/**"
-      ]
+      ],
+      "created_at": "2026-12-26T03:27:07Z",
+      "updated_at": "2026-12-26T03:27:07Z"
     },
     {
       "id": "7ca8006b-1a41-40ae-9f48-2da9449eee54",
@@ -401,7 +510,9 @@
       "applies_to": [
         "internal/domain/**",
         "internal/store/**"
-      ]
+      ],
+      "created_at": "2026-12-26T03:27:07Z",
+      "updated_at": "2026-12-26T05:03:14Z"
     },
     {
       "id": "025c713a-a3ce-4af9-9a48-e562e2f7a3b1",
@@ -416,7 +527,9 @@
       "applies_to": [
         "AGENTS.md",
         "cmd/**"
-      ]
+      ],
+      "created_at": "2026-12-26T03:29:06Z",
+      "updated_at": "2026-12-26T03:29:06Z"
     },
     {
       "id": "fb6ab0e1-f58a-40f8-b224-494bcf78cb15",
@@ -432,7 +545,9 @@
       "applies_to": [
         "cmd/**",
         "internal/domain/**"
-      ]
+      ],
+      "created_at": "2026-12-26T04:06:50Z",
+      "updated_at": "2026-12-26T04:06:50Z"
     },
     {
       "id": "28f2f352-45cd-4339-b863-da58dbd84a11",
@@ -448,7 +563,9 @@
       "applies_to": [
         "cmd/**",
         "internal/domain/**"
-      ]
+      ],
+      "created_at": "2026-12-26T04:11:59Z",
+      "updated_at": "2026-12-26T04:11:59Z"
     },
     {
       "id": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
@@ -464,7 +581,26 @@
         "cmd/trace/decisions_files.go",
         "internal/domain/decision_files.go",
         "trace/**"
-      ]
+      ],
+      "created_at": "2026-12-26T05:03:14Z",
+      "updated_at": "2026-12-26T05:03:14Z"
+    },
+    {
+      "id": "53840526-c434-4384-9c19-5a736f688732",
+      "short_id": "D24",
+      "title": "Constrains is governance, compose is depends_on/refines",
+      "body": "35 dogfood constrains edges were compose notes; packets carried unrelated rules (MCP drain governing retrieval). Loop 5 retyped all 35 to depends_on, packet 12-\u003e9, conflicts unchanged",
+      "layer": 1,
+      "rule": "constrains only when a decision truly governs everywhere its target governs (expands rules packets); compose pairs recorded to silence conflict warnings use refines/depends_on; unrelate/retype are the audited cleanup verbs",
+      "decided_by": "agent:muse",
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "cmd/**",
+        "internal/domain/**"
+      ],
+      "created_at": "2026-12-26T17:37:27Z",
+      "updated_at": "2026-12-26T17:37:27Z"
     },
     {
       "id": "rl010000-0000-4000-8000-0000000000a1",
@@ -473,7 +609,9 @@
       "body": "Endpoints returning note collections use items + next_cursor.",
       "layer": 2,
       "change_authority": "agent",
-      "lifecycle": "accepted"
+      "lifecycle": "accepted",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T04:06:46Z"
     },
     {
       "id": "rl010000-0000-4000-8000-0000000000a2",
@@ -482,7 +620,9 @@
       "body": "Offset/page params are rejected to avoid drift regressions.",
       "layer": 2,
       "change_authority": "agent",
-      "lifecycle": "accepted"
+      "lifecycle": "accepted",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T04:06:46Z"
     },
     {
       "id": "ca0b70cd-bad8-453a-bd88-e5ec5bfe2256",
@@ -498,7 +638,9 @@
       "applies_to": [
         "cmd/**",
         "internal/**"
-      ]
+      ],
+      "created_at": "2026-12-26T04:01:48Z",
+      "updated_at": "2026-12-26T04:01:48Z"
     },
     {
       "id": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
@@ -514,7 +656,9 @@
       "applies_to": [
         "cmd/**",
         "internal/**"
-      ]
+      ],
+      "created_at": "2026-12-26T04:01:48Z",
+      "updated_at": "2026-12-26T04:01:48Z"
     },
     {
       "id": "037626b4-0a9d-4212-a8fa-13bc73da2451",
@@ -530,7 +674,9 @@
       "applies_to": [
         "internal/**",
         "trace/**"
-      ]
+      ],
+      "created_at": "2026-12-26T04:01:48Z",
+      "updated_at": "2026-12-26T05:03:16Z"
     },
     {
       "id": "595e113c-8212-41ac-a629-66234e9b5c44",
@@ -548,7 +694,9 @@
         ".goreleaser.yaml",
         "README.md",
         "cmd/**"
-      ]
+      ],
+      "created_at": "2026-12-26T04:01:48Z",
+      "updated_at": "2026-12-26T04:01:48Z"
     },
     {
       "id": "a598a893-4b55-4996-810c-540aff8be760",
@@ -565,7 +713,9 @@
         "cmd/**",
         "internal/domain/**",
         "internal/mcp/**"
-      ]
+      ],
+      "created_at": "2026-12-26T04:09:03Z",
+      "updated_at": "2026-12-26T04:09:03Z"
     },
     {
       "id": "45d0dc6d-9cd3-4101-810e-65df624d0211",
@@ -581,7 +731,9 @@
       "applies_to": [
         "cmd/**",
         "trace/**"
-      ]
+      ],
+      "created_at": "2026-12-26T04:14:21Z",
+      "updated_at": "2026-12-26T05:03:16Z"
     },
     {
       "id": "b4e2feb0-daec-4057-8f7c-b1270de8dcbf",
@@ -599,7 +751,9 @@
         "internal/mcp/tools_context.go",
         "internal/mcp/tools_search.go",
         "internal/retrieval/**"
-      ]
+      ],
+      "created_at": "2026-12-26T05:03:13Z",
+      "updated_at": "2026-12-26T05:03:13Z"
     },
     {
       "id": "808497c8-7241-47bd-88da-514548592306",
@@ -615,7 +769,26 @@
       "applies_to": [
         "internal/mcp/server.go",
         "internal/mcp/stdio_drain.go"
-      ]
+      ],
+      "created_at": "2026-12-26T05:03:16Z",
+      "updated_at": "2026-12-26T05:03:16Z"
+    },
+    {
+      "id": "a9e4cfe7-469f-43a5-bc48-0f6f6be7738e",
+      "short_id": "D25",
+      "title": "Seed import is fidelity-preserving",
+      "body": "Clone timeline was 273 vs origin 224 from re-emitted link events and timestamps restamped on import",
+      "layer": 2,
+      "rule": "seed export carries created_at/updated_at and relation/link created_at; import and merge restore them verbatim and never re-emit entity.created/entity.linked when history is replayed; export-import-export is byte-stable and clone timeline count equals origin",
+      "decided_by": "agent:muse",
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "internal/domain/**",
+        "trace/**"
+      ],
+      "created_at": "2026-12-26T17:37:28Z",
+      "updated_at": "2026-12-26T17:37:28Z"
     },
     {
       "id": "7a90df07-4763-467d-a235-c4bf146a9367",
@@ -631,7 +804,9 @@
       "applies_to": [
         "cmd/trace/decide_batch.go",
         "cmd/trace/extract.go"
-      ]
+      ],
+      "created_at": "2026-12-26T05:03:13Z",
+      "updated_at": "2026-12-26T05:03:13Z"
     }
   ],
   "assumptions": [],
@@ -639,132 +814,184 @@
     {
       "id": "01b3de00-e667-4ab2-be15-b0ecc2dc93d4",
       "title": "ui-disc-1787318058703",
-      "body": "ui promote smoke"
+      "body": "ui promote smoke",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "06c001f7-a48b-448f-87a3-ab4253f01a1d",
       "title": "e2e-disc-1787306957976",
-      "body": "playwright promote"
+      "body": "playwright promote",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "079e5425-a0a8-4b69-bbbc-51d41d2f7d02",
       "title": "ui-disc-1787318179329",
-      "body": "ui promote smoke"
+      "body": "ui promote smoke",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "09851263-e855-4e5f-8929-05f7c8140d9a",
       "title": "e2e-disc-1787318058026",
-      "body": "playwright promote"
+      "body": "playwright promote",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "0a7ecd89-9766-4376-af16-ef4f365455a8",
       "title": "e2e-disc-1787318157193",
-      "body": "playwright promote"
+      "body": "playwright promote",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "0afba57c-a018-4dfa-9d43-ca36e141a998",
       "title": "P35-00 phase plan: active-task default is tasks[0] when all DONE",
-      "body": "Phase planner P35-00: feet-seller has 123 DONE tasks; Overview pickActiveTask and Loop items[0] bind Step 1. HTTP handleListTasks currently ignores client limit:100. Scopes S00–S03 thickened; no product code."
+      "body": "Phase planner P35-00: feet-seller has 123 DONE tasks; Overview pickActiveTask and Loop items[0] bind Step 1. HTTP handleListTasks currently ignores client limit:100. Scopes S00–S03 thickened; no product code.",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "0e7e71f6-fbf6-4398-ad29-9696d677cb59",
       "title": "ui-disc-1787307654106",
-      "body": "ui promote smoke"
+      "body": "ui promote smoke",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "10fd636b-b1e7-4a20-b8bb-e46a07658a45",
       "title": "ui-disc-1787318300244",
-      "body": "ui promote smoke"
+      "body": "ui promote smoke",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "31e3ed98-8527-479a-853f-2b60a07f62bd",
       "title": "e2e-disc-1787319535172",
-      "body": "playwright promote"
+      "body": "playwright promote",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "58879e17-6906-4827-abf3-7351d86cac98",
       "title": "#6228 fix gap review",
-      "body": "Primary client_traffics expiry/enable merge addresses #6228 without breaking #4917 same-expiry latch. Remaining gaps: (1) !dirty still adopts snapIb.Settings wholesale so stale enable=false/old expiry can overwrite master post-extend; (2) SyncInbound path keeps settings-derived clients.enable=false when nodeDisableIsStale (only skips cs.Enable latch); (3) intentional shorten vs longer stale node still loses (pre-existing monotonic adoption); (4) clearing expiry to 0 still loses to positive node expiry."
+      "body": "Primary client_traffics expiry/enable merge addresses #6228 without breaking #4917 same-expiry latch. Remaining gaps: (1) !dirty still adopts snapIb.Settings wholesale so stale enable=false/old expiry can overwrite master post-extend; (2) SyncInbound path keeps settings-derived clients.enable=false when nodeDisableIsStale (only skips cs.Enable latch); (3) intentional shorten vs longer stale node still loses (pre-existing monotonic adoption); (4) clearing expiry to 0 still loses to positive node expiry.",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "5ac9bd0d-a42e-430a-9add-6feb0204783e",
       "title": "e2e-disc-1787306814208",
-      "body": "playwright promote"
+      "body": "playwright promote",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "71aa8f99-2d5d-4171-9d38-045242c98cf9",
       "title": "ui-disc-1787318157567",
-      "body": "ui promote smoke"
+      "body": "ui promote smoke",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "7394a265-f107-4eff-8789-27803b3fbaf8",
       "title": "ui-disc-1787306861013",
-      "body": "ui promote smoke"
+      "body": "ui promote smoke",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "7764bf17-0365-4967-abff-3d71f5f377b4",
       "title": "ui-disc-1787318817469",
-      "body": "ui promote smoke"
+      "body": "ui promote smoke",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "8b27fa6c-bef1-43fe-acaa-19e256b5418e",
       "title": "e2e-disc-1787318816886",
-      "body": "playwright promote"
+      "body": "playwright promote",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "91945f23-ba61-482d-b28f-b73b54305aaf",
       "title": "ui-disc-1787306958380",
-      "body": "ui promote smoke"
+      "body": "ui promote smoke",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "91ae692f-01fa-4f46-b0ad-3bd8082aef75",
       "title": "ui-disc-1787319619405",
-      "body": "ui promote smoke"
+      "body": "ui promote smoke",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "9547151b-8815-4390-b1c4-84ded90cfe11",
       "title": "e2e-disc-1787318299851",
-      "body": "playwright promote"
+      "body": "playwright promote",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "a2d2159e-41e6-4d2f-a114-0613fda9c990",
       "title": "e2e-disc-1787318178964",
-      "body": "playwright promote"
+      "body": "playwright promote",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "b19f74cb-81ab-476f-aa4b-f9295102edb4",
       "title": "e2e-disc-1787307653677",
-      "body": "playwright promote"
+      "body": "playwright promote",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "d262e6bf-eaa0-4b28-ac96-b10a2a8de7af",
       "title": "e2e-disc-1787306860619",
-      "body": "playwright promote"
+      "body": "playwright promote",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "dab8911f-8a23-4cf9-b619-cc4044c8d10f",
       "title": "e2e-disc-1787308189472",
-      "body": "playwright promote"
+      "body": "playwright promote",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "e6115f22-733a-4f53-93b3-1f6267d3f82d",
       "title": "ui-disc-1787318730501",
-      "body": "ui promote smoke"
+      "body": "ui promote smoke",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "f02720fa-35a6-4854-bfc1-07b36e04dd25",
       "title": "e2e-disc-1787318730084",
-      "body": "playwright promote"
+      "body": "playwright promote",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "f3df08b1-f04c-4071-a9a1-385a9326b28b",
       "title": "e2e-disc-1787319618989",
-      "body": "playwright promote"
+      "body": "playwright promote",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "f75f82f1-4514-4a61-926e-51eb9acb28b0",
       "title": "ui-disc-1787306815248",
-      "body": "ui promote smoke"
+      "body": "ui promote smoke",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
     }
   ],
   "plan_changes": [],
@@ -910,295 +1137,344 @@
       "rel": "decision_affects_task",
       "from": "rl010000-0000-4000-8000-0000000000a2",
       "to": "rl010000-0000-4000-8000-000000000030",
-      "source_type": "USER_ASSERTED"
+      "source_type": "USER_ASSERTED",
+      "created_at": "2026-12-26T03:51:49Z"
     },
     {
       "rel": "decision_affects_task",
       "from": "rl010000-0000-4000-8000-0000000000a1",
       "to": "rl010000-0000-4000-8000-000000000020",
-      "source_type": "USER_ASSERTED"
+      "source_type": "USER_ASSERTED",
+      "created_at": "2026-12-26T03:51:49Z"
     },
     {
       "rel": "decision_affects_task",
       "from": "rl010000-0000-4000-8000-0000000000a3",
       "to": "rl010000-0000-4000-8000-000000000020",
-      "source_type": "USER_ASSERTED"
+      "source_type": "USER_ASSERTED",
+      "created_at": "2026-12-26T03:51:49Z"
     },
     {
       "rel": "decision_affects_task",
       "from": "rl010000-0000-4000-8000-0000000000a1",
       "to": "rl010000-0000-4000-8000-000000000010",
-      "source_type": "USER_ASSERTED"
+      "source_type": "USER_ASSERTED",
+      "created_at": "2026-12-26T03:51:49Z"
     },
     {
       "rel": "decision_affects_task",
       "from": "rl010000-0000-4000-8000-0000000000a3",
       "to": "rl010000-0000-4000-8000-000000000010",
-      "source_type": "USER_ASSERTED"
+      "source_type": "USER_ASSERTED",
+      "created_at": "2026-12-26T03:51:49Z"
     },
     {
       "rel": "decision_affects_task",
       "from": "rl010000-0000-4000-8000-0000000000a2",
       "to": "rl010000-0000-4000-8000-000000000010",
-      "source_type": "USER_ASSERTED"
+      "source_type": "USER_ASSERTED",
+      "created_at": "2026-12-26T03:51:49Z"
     },
     {
       "rel": "decision_affects_task",
       "from": "rl010000-0000-4000-8000-0000000000a1",
       "to": "rl010000-0000-4000-8000-000000000030",
-      "source_type": "USER_ASSERTED"
+      "source_type": "USER_ASSERTED",
+      "created_at": "2026-12-26T03:51:49Z"
     },
     {
       "rel": "decision_affects_task",
       "from": "rl010000-0000-4000-8000-0000000000a2",
       "to": "rl010000-0000-4000-8000-000000000020",
-      "source_type": "USER_ASSERTED"
+      "source_type": "USER_ASSERTED",
+      "created_at": "2026-12-26T03:51:49Z"
     },
     {
       "rel": "decision_affects_task",
       "from": "rl010000-0000-4000-8000-0000000000a3",
       "to": "rl010000-0000-4000-8000-000000000030",
-      "source_type": "USER_ASSERTED"
+      "source_type": "USER_ASSERTED",
+      "created_at": "2026-12-26T03:51:49Z"
     },
     {
       "rel": "decision_affects_task",
       "from": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
       "to": "5c337854-5424-44cb-8eb3-1c0058e74692",
-      "source_type": "USER_ASSERTED"
+      "source_type": "USER_ASSERTED",
+      "created_at": "2026-12-26T04:01:55Z"
     },
     {
       "rel": "decision_affects_task",
       "from": "025c713a-a3ce-4af9-9a48-e562e2f7a3b1",
       "to": "4424b5b7-e8be-4630-b052-80aef065ceb5",
-      "source_type": "USER_ASSERTED"
+      "source_type": "USER_ASSERTED",
+      "created_at": "2026-12-26T04:01:55Z"
     },
     {
       "rel": "decision_affects_task",
       "from": "060cedb7-84e2-4e37-b28e-3f63463fb115",
       "to": "deb16cda-2e3a-4165-8534-0b4c2177faf3",
-      "source_type": "USER_ASSERTED"
+      "source_type": "USER_ASSERTED",
+      "created_at": "2026-12-26T04:01:55Z"
     },
     {
       "rel": "decision_affects_task",
       "from": "037626b4-0a9d-4212-a8fa-13bc73da2451",
       "to": "176880a2-bc8a-4cfa-b229-ef96843a3deb",
-      "source_type": "USER_ASSERTED"
+      "source_type": "USER_ASSERTED",
+      "created_at": "2026-12-26T04:01:56Z"
     },
     {
       "rel": "decision_affects_task",
       "from": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
       "to": "3af36dd5-d4df-4b33-9cb2-56dea8eca984",
-      "source_type": "USER_ASSERTED"
+      "source_type": "USER_ASSERTED",
+      "created_at": "2026-12-26T04:01:56Z"
     },
     {
       "rel": "decision_affects_task",
       "from": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
       "to": "a6c5c771-6c85-4504-a3c8-15cc156022aa",
-      "source_type": "USER_ASSERTED"
+      "source_type": "USER_ASSERTED",
+      "created_at": "2026-12-26T04:01:56Z"
     },
     {
       "rel": "decision_affects_task",
       "from": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
       "to": "5397e9e2-9dfd-4e73-be8b-ffbba8069c33",
-      "source_type": "USER_ASSERTED"
+      "source_type": "USER_ASSERTED",
+      "created_at": "2026-12-26T04:01:56Z"
     },
     {
       "rel": "decision_affects_task",
       "from": "e18c6a07-ba30-4a80-a54e-4096d9eddbe6",
       "to": "c7b60cb7-e926-4529-a6c8-a45c94519661",
-      "source_type": "USER_ASSERTED"
+      "source_type": "USER_ASSERTED",
+      "created_at": "2026-12-26T04:01:56Z"
     },
     {
       "rel": "decision_affects_task",
       "from": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
       "to": "176880a2-bc8a-4cfa-b229-ef96843a3deb",
-      "source_type": "USER_ASSERTED"
+      "source_type": "USER_ASSERTED",
+      "created_at": "2026-12-26T05:05:03Z"
     },
     {
       "rel": "decision_affects_task",
       "from": "7a90df07-4763-467d-a235-c4bf146a9367",
       "to": "a6c5c771-6c85-4504-a3c8-15cc156022aa",
-      "source_type": "USER_ASSERTED"
+      "source_type": "USER_ASSERTED",
+      "created_at": "2026-12-26T05:05:03Z"
     },
     {
       "rel": "decision_affects_task",
       "from": "b4e2feb0-daec-4057-8f7c-b1270de8dcbf",
       "to": "3af36dd5-d4df-4b33-9cb2-56dea8eca984",
-      "source_type": "USER_ASSERTED"
+      "source_type": "USER_ASSERTED",
+      "created_at": "2026-12-26T05:05:03Z"
     },
     {
       "rel": "decision_affects_task",
       "from": "808497c8-7241-47bd-88da-514548592306",
       "to": "5397e9e2-9dfd-4e73-be8b-ffbba8069c33",
-      "source_type": "USER_ASSERTED"
+      "source_type": "USER_ASSERTED",
+      "created_at": "2026-12-26T05:05:03Z"
     },
     {
       "rel": "decision_affects_task",
       "from": "595e113c-8212-41ac-a629-66234e9b5c44",
       "to": "a29b8253-2286-4e7b-b5eb-4deff8779ffe",
-      "source_type": "USER_ASSERTED"
+      "source_type": "USER_ASSERTED",
+      "created_at": "2026-12-26T05:05:47Z"
     },
     {
       "rel": "decision_affects_task",
       "from": "28f2f352-45cd-4339-b863-da58dbd84a11",
       "to": "2468ad87-cfb1-40a0-a338-f46dc3c14426",
-      "source_type": "USER_ASSERTED"
+      "source_type": "USER_ASSERTED",
+      "created_at": "2026-12-26T05:05:47Z"
     },
     {
       "rel": "decision_affects_task",
       "from": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
       "to": "dbd2d511-0805-4a01-bd57-da4767d06cb4",
-      "source_type": "USER_ASSERTED"
+      "source_type": "USER_ASSERTED",
+      "created_at": "2026-12-26T05:05:47Z"
     },
     {
       "rel": "decision_affects_task",
       "from": "7a90df07-4763-467d-a235-c4bf146a9367",
       "to": "ba3bfdf6-2aec-4203-a553-804568f595bd",
-      "source_type": "USER_ASSERTED"
+      "source_type": "USER_ASSERTED",
+      "created_at": "2026-12-26T05:05:47Z"
     },
     {
       "rel": "decision_affects_task",
       "from": "a598a893-4b55-4996-810c-540aff8be760",
       "to": "9bbf3b93-d561-48be-a504-d823578c5f3e",
-      "source_type": "USER_ASSERTED"
+      "source_type": "USER_ASSERTED",
+      "created_at": "2026-12-26T05:05:47Z"
     },
     {
       "rel": "discovery_mentions_task",
       "from": "d262e6bf-eaa0-4b28-ac96-b10a2a8de7af",
       "to": "cdd8acbf-6144-4789-b0b1-abd6a24dadb5",
-      "source_type": "e2e"
+      "source_type": "e2e",
+      "created_at": "2026-12-26T03:51:49Z"
     },
     {
       "rel": "discovery_mentions_task",
       "from": "91ae692f-01fa-4f46-b0ad-3bd8082aef75",
       "to": "6c29119d-3049-4a17-8021-aeb1c060dbe7",
-      "source_type": "gui"
+      "source_type": "gui",
+      "created_at": "2026-12-26T03:51:49Z"
     },
     {
       "rel": "discovery_mentions_task",
       "from": "0a7ecd89-9766-4376-af16-ef4f365455a8",
       "to": "5153660e-af81-4c74-8f18-408983daecb8",
-      "source_type": "e2e"
+      "source_type": "e2e",
+      "created_at": "2026-12-26T03:51:49Z"
     },
     {
       "rel": "discovery_mentions_task",
       "from": "09851263-e855-4e5f-8929-05f7c8140d9a",
       "to": "baea6103-8118-41a0-80a8-60fbf680a927",
-      "source_type": "e2e"
+      "source_type": "e2e",
+      "created_at": "2026-12-26T03:51:49Z"
     },
     {
       "rel": "discovery_mentions_task",
       "from": "10fd636b-b1e7-4a20-b8bb-e46a07658a45",
       "to": "58a3319e-fa8b-4b35-b922-e36234a0eed2",
-      "source_type": "gui"
+      "source_type": "gui",
+      "created_at": "2026-12-26T03:51:49Z"
     },
     {
       "rel": "discovery_mentions_task",
       "from": "01b3de00-e667-4ab2-be15-b0ecc2dc93d4",
       "to": "4d48bbce-e04a-4efd-a283-7c90189c1eaa",
-      "source_type": "gui"
+      "source_type": "gui",
+      "created_at": "2026-12-26T03:51:49Z"
     },
     {
       "rel": "discovery_mentions_task",
       "from": "b19f74cb-81ab-476f-aa4b-f9295102edb4",
       "to": "e146553e-4a38-4e3e-97c1-28a8b2aa3e99",
-      "source_type": "e2e"
+      "source_type": "e2e",
+      "created_at": "2026-12-26T03:51:49Z"
     },
     {
       "rel": "discovery_mentions_task",
       "from": "f02720fa-35a6-4854-bfc1-07b36e04dd25",
       "to": "b62b3975-654c-469d-bc26-eea225ebd292",
-      "source_type": "e2e"
+      "source_type": "e2e",
+      "created_at": "2026-12-26T03:51:49Z"
     },
     {
       "rel": "discovery_mentions_task",
       "from": "0e7e71f6-fbf6-4398-ad29-9696d677cb59",
       "to": "bb3ecf1d-1ccf-49a3-ac7f-7a59d8efd23a",
-      "source_type": "gui"
+      "source_type": "gui",
+      "created_at": "2026-12-26T03:51:49Z"
     },
     {
       "rel": "discovery_mentions_task",
       "from": "5ac9bd0d-a42e-430a-9add-6feb0204783e",
       "to": "6eb156e9-a3ca-4975-b6da-f2742b68812b",
-      "source_type": "e2e"
+      "source_type": "e2e",
+      "created_at": "2026-12-26T03:51:49Z"
     },
     {
       "rel": "discovery_mentions_task",
       "from": "8b27fa6c-bef1-43fe-acaa-19e256b5418e",
       "to": "55156fd7-f337-4980-9b1e-1ca7032155b0",
-      "source_type": "e2e"
+      "source_type": "e2e",
+      "created_at": "2026-12-26T03:51:49Z"
     },
     {
       "rel": "discovery_mentions_task",
       "from": "7394a265-f107-4eff-8789-27803b3fbaf8",
       "to": "ff9862bc-2f0c-4eef-b7ce-3138e61dd466",
-      "source_type": "gui"
+      "source_type": "gui",
+      "created_at": "2026-12-26T03:51:49Z"
     },
     {
       "rel": "discovery_mentions_task",
       "from": "71aa8f99-2d5d-4171-9d38-045242c98cf9",
       "to": "9f45097a-6d1e-44d4-8694-ef3cff242e64",
-      "source_type": "gui"
+      "source_type": "gui",
+      "created_at": "2026-12-26T03:51:49Z"
     },
     {
       "rel": "discovery_mentions_task",
       "from": "9547151b-8815-4390-b1c4-84ded90cfe11",
       "to": "a17e8ef7-5995-47ae-a5d8-ecb5743e275e",
-      "source_type": "e2e"
+      "source_type": "e2e",
+      "created_at": "2026-12-26T03:51:49Z"
     },
     {
       "rel": "discovery_mentions_task",
       "from": "a2d2159e-41e6-4d2f-a114-0613fda9c990",
       "to": "9341b9c0-4db6-459b-8d8d-4c45e0eb201c",
-      "source_type": "e2e"
+      "source_type": "e2e",
+      "created_at": "2026-12-26T03:51:49Z"
     },
     {
       "rel": "discovery_mentions_task",
       "from": "31e3ed98-8527-479a-853f-2b60a07f62bd",
       "to": "4512966e-0ef9-4de8-86a8-96c3102014fa",
-      "source_type": "e2e"
+      "source_type": "e2e",
+      "created_at": "2026-12-26T03:51:49Z"
     },
     {
       "rel": "discovery_mentions_task",
       "from": "f3df08b1-f04c-4071-a9a1-385a9326b28b",
       "to": "04966adf-e337-4382-bac9-ad76e0753335",
-      "source_type": "e2e"
+      "source_type": "e2e",
+      "created_at": "2026-12-26T03:51:49Z"
     },
     {
       "rel": "discovery_mentions_task",
       "from": "7764bf17-0365-4967-abff-3d71f5f377b4",
       "to": "7970dac6-e709-4a3d-bf71-5d27f3b6803a",
-      "source_type": "gui"
+      "source_type": "gui",
+      "created_at": "2026-12-26T03:51:49Z"
     },
     {
       "rel": "discovery_mentions_task",
       "from": "079e5425-a0a8-4b69-bbbc-51d41d2f7d02",
       "to": "1e6f0fda-21fb-4718-b815-19164e7af4bd",
-      "source_type": "gui"
+      "source_type": "gui",
+      "created_at": "2026-12-26T03:51:49Z"
     },
     {
       "rel": "discovery_mentions_task",
       "from": "e6115f22-733a-4f53-93b3-1f6267d3f82d",
       "to": "db09081f-e9ea-410c-bf65-a1bd633099de",
-      "source_type": "gui"
+      "source_type": "gui",
+      "created_at": "2026-12-26T03:51:49Z"
     },
     {
       "rel": "discovery_mentions_task",
       "from": "dab8911f-8a23-4cf9-b619-cc4044c8d10f",
       "to": "5edbd66d-3288-4152-a3a3-efca8c05d76a",
-      "source_type": "e2e"
+      "source_type": "e2e",
+      "created_at": "2026-12-26T03:51:49Z"
     },
     {
       "rel": "discovery_mentions_task",
       "from": "06c001f7-a48b-448f-87a3-ab4253f01a1d",
       "to": "33dc89f3-e0bd-45c4-b640-e7f7efbbe85f",
-      "source_type": "e2e"
+      "source_type": "e2e",
+      "created_at": "2026-12-26T03:51:49Z"
     },
     {
       "rel": "discovery_mentions_task",
       "from": "91945f23-ba61-482d-b28f-b73b54305aaf",
       "to": "224d5bc9-bf0c-4dda-ae26-0eb0a6ee3d24",
-      "source_type": "gui"
+      "source_type": "gui",
+      "created_at": "2026-12-26T03:51:49Z"
     }
   ],
   "findings": [],
@@ -1207,240 +1483,347 @@
     {
       "from_id": "037626b4-0a9d-4212-a8fa-13bc73da2451",
       "to_id": "7ca8006b-1a41-40ae-9f48-2da9449eee54",
-      "kind": "refines"
+      "kind": "refines",
+      "created_at": "2026-12-26T04:01:48Z"
     },
     {
       "from_id": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
       "to_id": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
-      "kind": "refines"
+      "kind": "refines",
+      "created_at": "2026-12-26T04:01:48Z"
     },
     {
       "from_id": "595e113c-8212-41ac-a629-66234e9b5c44",
       "to_id": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
-      "kind": "refines"
+      "kind": "refines",
+      "created_at": "2026-12-26T04:01:48Z"
     },
     {
       "from_id": "ca0b70cd-bad8-453a-bd88-e5ec5bfe2256",
       "to_id": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
-      "kind": "refines"
+      "kind": "refines",
+      "created_at": "2026-12-26T04:01:48Z"
     },
     {
       "from_id": "fb6ab0e1-f58a-40f8-b224-494bcf78cb15",
       "to_id": "e18c6a07-ba30-4a80-a54e-4096d9eddbe6",
-      "kind": "refines"
+      "kind": "refines",
+      "created_at": "2026-12-26T04:06:50Z"
     },
     {
       "from_id": "a598a893-4b55-4996-810c-540aff8be760",
       "to_id": "060cedb7-84e2-4e37-b28e-3f63463fb115",
-      "kind": "refines"
+      "kind": "refines",
+      "created_at": "2026-12-26T04:09:03Z"
     },
     {
       "from_id": "060cedb7-84e2-4e37-b28e-3f63463fb115",
       "to_id": "025c713a-a3ce-4af9-9a48-e562e2f7a3b1",
-      "kind": "constrains"
+      "kind": "depends_on",
+      "created_at": "2026-12-26T04:11:58Z"
     },
     {
       "from_id": "060cedb7-84e2-4e37-b28e-3f63463fb115",
       "to_id": "7ca8006b-1a41-40ae-9f48-2da9449eee54",
-      "kind": "constrains"
+      "kind": "depends_on",
+      "created_at": "2026-12-26T04:11:58Z"
     },
     {
       "from_id": "060cedb7-84e2-4e37-b28e-3f63463fb115",
       "to_id": "fb6ab0e1-f58a-40f8-b224-494bcf78cb15",
-      "kind": "constrains"
+      "kind": "depends_on",
+      "created_at": "2026-12-26T04:11:58Z"
     },
     {
       "from_id": "037626b4-0a9d-4212-a8fa-13bc73da2451",
       "to_id": "a598a893-4b55-4996-810c-540aff8be760",
-      "kind": "constrains"
+      "kind": "depends_on",
+      "created_at": "2026-12-26T04:11:59Z"
     },
     {
       "from_id": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
       "to_id": "037626b4-0a9d-4212-a8fa-13bc73da2451",
-      "kind": "constrains"
+      "kind": "depends_on",
+      "created_at": "2026-12-26T04:11:59Z"
     },
     {
       "from_id": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
       "to_id": "595e113c-8212-41ac-a629-66234e9b5c44",
-      "kind": "constrains"
+      "kind": "depends_on",
+      "created_at": "2026-12-26T04:11:59Z"
     },
     {
       "from_id": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
       "to_id": "a598a893-4b55-4996-810c-540aff8be760",
-      "kind": "constrains"
+      "kind": "depends_on",
+      "created_at": "2026-12-26T04:11:59Z"
     },
     {
       "from_id": "28f2f352-45cd-4339-b863-da58dbd84a11",
       "to_id": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
-      "kind": "refines"
+      "kind": "refines",
+      "created_at": "2026-12-26T04:11:59Z"
     },
     {
       "from_id": "595e113c-8212-41ac-a629-66234e9b5c44",
       "to_id": "a598a893-4b55-4996-810c-540aff8be760",
-      "kind": "constrains"
+      "kind": "depends_on",
+      "created_at": "2026-12-26T04:11:59Z"
     },
     {
       "from_id": "ca0b70cd-bad8-453a-bd88-e5ec5bfe2256",
       "to_id": "037626b4-0a9d-4212-a8fa-13bc73da2451",
-      "kind": "constrains"
+      "kind": "depends_on",
+      "created_at": "2026-12-26T04:11:59Z"
     },
     {
       "from_id": "ca0b70cd-bad8-453a-bd88-e5ec5bfe2256",
       "to_id": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
-      "kind": "constrains"
+      "kind": "depends_on",
+      "created_at": "2026-12-26T04:11:59Z"
     },
     {
       "from_id": "ca0b70cd-bad8-453a-bd88-e5ec5bfe2256",
       "to_id": "595e113c-8212-41ac-a629-66234e9b5c44",
-      "kind": "constrains"
+      "kind": "depends_on",
+      "created_at": "2026-12-26T04:11:59Z"
     },
     {
       "from_id": "ca0b70cd-bad8-453a-bd88-e5ec5bfe2256",
       "to_id": "a598a893-4b55-4996-810c-540aff8be760",
-      "kind": "constrains"
+      "kind": "depends_on",
+      "created_at": "2026-12-26T04:11:59Z"
     },
     {
       "from_id": "fb6ab0e1-f58a-40f8-b224-494bcf78cb15",
       "to_id": "025c713a-a3ce-4af9-9a48-e562e2f7a3b1",
-      "kind": "constrains"
+      "kind": "depends_on",
+      "created_at": "2026-12-26T04:11:59Z"
     },
     {
       "from_id": "fb6ab0e1-f58a-40f8-b224-494bcf78cb15",
       "to_id": "7ca8006b-1a41-40ae-9f48-2da9449eee54",
-      "kind": "constrains"
+      "kind": "depends_on",
+      "created_at": "2026-12-26T04:11:59Z"
     },
     {
       "from_id": "28f2f352-45cd-4339-b863-da58dbd84a11",
       "to_id": "025c713a-a3ce-4af9-9a48-e562e2f7a3b1",
-      "kind": "constrains"
+      "kind": "depends_on",
+      "created_at": "2026-12-26T04:12:02Z"
     },
     {
       "from_id": "28f2f352-45cd-4339-b863-da58dbd84a11",
       "to_id": "060cedb7-84e2-4e37-b28e-3f63463fb115",
-      "kind": "constrains"
+      "kind": "depends_on",
+      "created_at": "2026-12-26T04:12:02Z"
     },
     {
       "from_id": "28f2f352-45cd-4339-b863-da58dbd84a11",
       "to_id": "7ca8006b-1a41-40ae-9f48-2da9449eee54",
-      "kind": "constrains"
+      "kind": "depends_on",
+      "created_at": "2026-12-26T04:12:02Z"
     },
     {
       "from_id": "28f2f352-45cd-4339-b863-da58dbd84a11",
       "to_id": "fb6ab0e1-f58a-40f8-b224-494bcf78cb15",
-      "kind": "constrains"
+      "kind": "depends_on",
+      "created_at": "2026-12-26T04:12:02Z"
     },
     {
       "from_id": "45d0dc6d-9cd3-4101-810e-65df624d0211",
       "to_id": "7ca8006b-1a41-40ae-9f48-2da9449eee54",
-      "kind": "refines"
+      "kind": "refines",
+      "created_at": "2026-12-26T04:14:21Z"
     },
     {
       "from_id": "45d0dc6d-9cd3-4101-810e-65df624d0211",
       "to_id": "037626b4-0a9d-4212-a8fa-13bc73da2451",
-      "kind": "constrains"
+      "kind": "depends_on",
+      "created_at": "2026-12-26T04:14:24Z"
     },
     {
       "from_id": "45d0dc6d-9cd3-4101-810e-65df624d0211",
       "to_id": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
-      "kind": "constrains"
+      "kind": "depends_on",
+      "created_at": "2026-12-26T04:14:24Z"
     },
     {
       "from_id": "45d0dc6d-9cd3-4101-810e-65df624d0211",
       "to_id": "595e113c-8212-41ac-a629-66234e9b5c44",
-      "kind": "constrains"
+      "kind": "depends_on",
+      "created_at": "2026-12-26T04:14:24Z"
     },
     {
       "from_id": "45d0dc6d-9cd3-4101-810e-65df624d0211",
       "to_id": "a598a893-4b55-4996-810c-540aff8be760",
-      "kind": "constrains"
+      "kind": "depends_on",
+      "created_at": "2026-12-26T04:14:24Z"
     },
     {
       "from_id": "45d0dc6d-9cd3-4101-810e-65df624d0211",
       "to_id": "ca0b70cd-bad8-453a-bd88-e5ec5bfe2256",
-      "kind": "constrains"
+      "kind": "depends_on",
+      "created_at": "2026-12-26T04:14:24Z"
     },
     {
       "from_id": "7a90df07-4763-467d-a235-c4bf146a9367",
       "to_id": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
-      "kind": "refines"
+      "kind": "refines",
+      "created_at": "2026-12-26T05:03:13Z"
     },
     {
       "from_id": "b4e2feb0-daec-4057-8f7c-b1270de8dcbf",
       "to_id": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
-      "kind": "refines"
+      "kind": "refines",
+      "created_at": "2026-12-26T05:03:13Z"
     },
     {
       "from_id": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
       "to_id": "7ca8006b-1a41-40ae-9f48-2da9449eee54",
-      "kind": "supersedes"
+      "kind": "supersedes",
+      "created_at": "2026-12-26T05:03:14Z"
     },
     {
       "from_id": "808497c8-7241-47bd-88da-514548592306",
       "to_id": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
-      "kind": "refines"
+      "kind": "refines",
+      "created_at": "2026-12-26T05:03:16Z"
     },
     {
       "from_id": "808497c8-7241-47bd-88da-514548592306",
       "to_id": "ca0b70cd-bad8-453a-bd88-e5ec5bfe2256",
-      "kind": "constrains"
+      "kind": "depends_on",
+      "created_at": "2026-12-26T05:03:19Z"
     },
     {
       "from_id": "b4e2feb0-daec-4057-8f7c-b1270de8dcbf",
       "to_id": "037626b4-0a9d-4212-a8fa-13bc73da2451",
-      "kind": "constrains"
+      "kind": "depends_on",
+      "created_at": "2026-12-26T05:03:19Z"
     },
     {
       "from_id": "b4e2feb0-daec-4057-8f7c-b1270de8dcbf",
       "to_id": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
-      "kind": "constrains"
+      "kind": "depends_on",
+      "created_at": "2026-12-26T05:03:19Z"
     },
     {
       "from_id": "b4e2feb0-daec-4057-8f7c-b1270de8dcbf",
       "to_id": "a598a893-4b55-4996-810c-540aff8be760",
-      "kind": "constrains"
+      "kind": "depends_on",
+      "created_at": "2026-12-26T05:03:19Z"
     },
     {
       "from_id": "b4e2feb0-daec-4057-8f7c-b1270de8dcbf",
       "to_id": "ca0b70cd-bad8-453a-bd88-e5ec5bfe2256",
-      "kind": "constrains"
+      "kind": "depends_on",
+      "created_at": "2026-12-26T05:03:19Z"
     },
     {
       "from_id": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
       "to_id": "025c713a-a3ce-4af9-9a48-e562e2f7a3b1",
-      "kind": "constrains"
+      "kind": "depends_on",
+      "created_at": "2026-12-26T05:03:20Z"
     },
     {
       "from_id": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
       "to_id": "060cedb7-84e2-4e37-b28e-3f63463fb115",
-      "kind": "constrains"
+      "kind": "depends_on",
+      "created_at": "2026-12-26T05:03:20Z"
     },
     {
       "from_id": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
       "to_id": "28f2f352-45cd-4339-b863-da58dbd84a11",
-      "kind": "constrains"
+      "kind": "depends_on",
+      "created_at": "2026-12-26T05:03:20Z"
     },
     {
       "from_id": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
       "to_id": "fb6ab0e1-f58a-40f8-b224-494bcf78cb15",
-      "kind": "constrains"
+      "kind": "depends_on",
+      "created_at": "2026-12-26T05:03:20Z"
     },
     {
       "from_id": "808497c8-7241-47bd-88da-514548592306",
       "to_id": "037626b4-0a9d-4212-a8fa-13bc73da2451",
-      "kind": "constrains"
+      "kind": "depends_on",
+      "created_at": "2026-12-26T05:03:20Z"
     },
     {
       "from_id": "808497c8-7241-47bd-88da-514548592306",
       "to_id": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
-      "kind": "constrains"
+      "kind": "depends_on",
+      "created_at": "2026-12-26T05:03:20Z"
     },
     {
       "from_id": "808497c8-7241-47bd-88da-514548592306",
       "to_id": "a598a893-4b55-4996-810c-540aff8be760",
-      "kind": "constrains"
+      "kind": "depends_on",
+      "created_at": "2026-12-26T05:03:20Z"
+    },
+    {
+      "from_id": "53840526-c434-4384-9c19-5a736f688732",
+      "to_id": "28f2f352-45cd-4339-b863-da58dbd84a11",
+      "kind": "depends_on",
+      "created_at": "2026-12-26T17:37:27Z"
+    },
+    {
+      "from_id": "a9e4cfe7-469f-43a5-bc48-0f6f6be7738e",
+      "to_id": "037626b4-0a9d-4212-a8fa-13bc73da2451",
+      "kind": "refines",
+      "created_at": "2026-12-26T17:37:28Z"
+    },
+    {
+      "from_id": "53840526-c434-4384-9c19-5a736f688732",
+      "to_id": "025c713a-a3ce-4af9-9a48-e562e2f7a3b1",
+      "kind": "depends_on",
+      "created_at": "2026-12-26T17:37:30Z"
+    },
+    {
+      "from_id": "53840526-c434-4384-9c19-5a736f688732",
+      "to_id": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
+      "kind": "depends_on",
+      "created_at": "2026-12-26T17:37:30Z"
+    },
+    {
+      "from_id": "53840526-c434-4384-9c19-5a736f688732",
+      "to_id": "060cedb7-84e2-4e37-b28e-3f63463fb115",
+      "kind": "depends_on",
+      "created_at": "2026-12-26T17:37:30Z"
+    },
+    {
+      "from_id": "53840526-c434-4384-9c19-5a736f688732",
+      "to_id": "fb6ab0e1-f58a-40f8-b224-494bcf78cb15",
+      "kind": "depends_on",
+      "created_at": "2026-12-26T17:37:30Z"
+    },
+    {
+      "from_id": "a9e4cfe7-469f-43a5-bc48-0f6f6be7738e",
+      "to_id": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
+      "kind": "depends_on",
+      "created_at": "2026-12-26T17:37:30Z"
+    },
+    {
+      "from_id": "a9e4cfe7-469f-43a5-bc48-0f6f6be7738e",
+      "to_id": "45d0dc6d-9cd3-4101-810e-65df624d0211",
+      "kind": "depends_on",
+      "created_at": "2026-12-26T17:37:30Z"
+    },
+    {
+      "from_id": "a9e4cfe7-469f-43a5-bc48-0f6f6be7738e",
+      "to_id": "a598a893-4b55-4996-810c-540aff8be760",
+      "kind": "depends_on",
+      "created_at": "2026-12-26T17:37:30Z"
+    },
+    {
+      "from_id": "a9e4cfe7-469f-43a5-bc48-0f6f6be7738e",
+      "to_id": "ca0b70cd-bad8-453a-bd88-e5ec5bfe2256",
+      "kind": "depends_on",
+      "created_at": "2026-12-26T17:37:30Z"
     }
   ],
-  "exported_at_commit": "2575fc67c9fec1610ca58858952073649d7d1712",
+  "exported_at_commit": "edb8ec002e42defb6b304322cb85d2006ff53a09",
   "events": [
     {
       "id": "df9f8743-b6e7-45a9-8712-6dde6ff331af",
@@ -4376,6 +4759,824 @@
         "actor": "agent:muse",
         "session_id": "loop4-stage5",
         "summary": "Loop 4 complete: extract proposes-never-writes (D20), retrieval demoted decisions-first/no explore (D21), decision files projection graph.json canonical (D22 supersedes D3), MCP EOF drain (D23); T32-T35 DONE via review PASS+gate+operator; Loop 5 candidates T36-T40"
+      }
+    },
+    {
+      "id": "2a9f8ae0-164b-45ad-bb89-4d68c6381d9c",
+      "ts": "2026-12-26T17:37:18.095331472Z",
+      "type": "decision.retyped",
+      "entity_type": "decision",
+      "entity_id": "060cedb7-84e2-4e37-b28e-3f63463fb115",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "provisional",
+        "from_kind": "constrains",
+        "layer": 1,
+        "lifecycle": "accepted",
+        "title": "Actor is claimed string",
+        "to": "025c713a-a3ce-4af9-9a48-e562e2f7a3b1",
+        "to_kind": "depends_on",
+        "why": "Loop 5 constrains split: compose pair recorded to silence conflict warning, not governance inheritance; scopes already declare where each governs"
+      }
+    },
+    {
+      "id": "7e1c57c6-c866-4976-b313-6c647ec915bd",
+      "ts": "2026-12-26T17:37:18.174447913Z",
+      "type": "decision.retyped",
+      "entity_type": "decision",
+      "entity_id": "060cedb7-84e2-4e37-b28e-3f63463fb115",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "provisional",
+        "from_kind": "constrains",
+        "layer": 1,
+        "lifecycle": "accepted",
+        "title": "Actor is claimed string",
+        "to": "7ca8006b-1a41-40ae-9f48-2da9449eee54",
+        "to_kind": "depends_on",
+        "why": "Loop 5 constrains split: compose pair recorded to silence conflict warning, not governance inheritance; scopes already declare where each governs"
+      }
+    },
+    {
+      "id": "7ad341b3-3280-476d-a017-2e46688eff6e",
+      "ts": "2026-12-26T17:37:18.247467132Z",
+      "type": "decision.retyped",
+      "entity_type": "decision",
+      "entity_id": "060cedb7-84e2-4e37-b28e-3f63463fb115",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "provisional",
+        "from_kind": "constrains",
+        "layer": 1,
+        "lifecycle": "accepted",
+        "title": "Actor is claimed string",
+        "to": "fb6ab0e1-f58a-40f8-b224-494bcf78cb15",
+        "to_kind": "depends_on",
+        "why": "Loop 5 constrains split: compose pair recorded to silence conflict warning, not governance inheritance; scopes already declare where each governs"
+      }
+    },
+    {
+      "id": "017fc51c-d9b3-4a7a-822f-dab52e116c38",
+      "ts": "2026-12-26T17:37:18.316769223Z",
+      "type": "decision.retyped",
+      "entity_type": "decision",
+      "entity_id": "037626b4-0a9d-4212-a8fa-13bc73da2451",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "from_kind": "constrains",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "title": "Seed merge never overwrites",
+        "to": "a598a893-4b55-4996-810c-540aff8be760",
+        "to_kind": "depends_on",
+        "why": "Loop 5 constrains split: compose pair recorded to silence conflict warning, not governance inheritance; scopes already declare where each governs"
+      }
+    },
+    {
+      "id": "9562f311-c081-41ff-af73-898cef56f6a2",
+      "ts": "2026-12-26T17:37:18.387474379Z",
+      "type": "decision.retyped",
+      "entity_type": "decision",
+      "entity_id": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "from_kind": "constrains",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "title": "Capture defaults plus batch are the capture path",
+        "to": "037626b4-0a9d-4212-a8fa-13bc73da2451",
+        "to_kind": "depends_on",
+        "why": "Loop 5 constrains split: compose pair recorded to silence conflict warning, not governance inheritance; scopes already declare where each governs"
+      }
+    },
+    {
+      "id": "fa2502cc-3615-4fee-9aca-ac6df0f83d1b",
+      "ts": "2026-12-26T17:37:18.45818911Z",
+      "type": "decision.retyped",
+      "entity_type": "decision",
+      "entity_id": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "from_kind": "constrains",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "title": "Capture defaults plus batch are the capture path",
+        "to": "595e113c-8212-41ac-a629-66234e9b5c44",
+        "to_kind": "depends_on",
+        "why": "Loop 5 constrains split: compose pair recorded to silence conflict warning, not governance inheritance; scopes already declare where each governs"
+      }
+    },
+    {
+      "id": "72aafe8b-e284-4900-a988-353a12cc74cc",
+      "ts": "2026-12-26T17:37:18.52972305Z",
+      "type": "decision.retyped",
+      "entity_type": "decision",
+      "entity_id": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "from_kind": "constrains",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "title": "Capture defaults plus batch are the capture path",
+        "to": "a598a893-4b55-4996-810c-540aff8be760",
+        "to_kind": "depends_on",
+        "why": "Loop 5 constrains split: compose pair recorded to silence conflict warning, not governance inheritance; scopes already declare where each governs"
+      }
+    },
+    {
+      "id": "942fb86b-544e-419c-9c6f-3308b81abd08",
+      "ts": "2026-12-26T17:37:18.599825372Z",
+      "type": "decision.retyped",
+      "entity_type": "decision",
+      "entity_id": "595e113c-8212-41ac-a629-66234e9b5c44",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "from_kind": "constrains",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "title": "Release via goreleaser tag, CGO truth stated",
+        "to": "a598a893-4b55-4996-810c-540aff8be760",
+        "to_kind": "depends_on",
+        "why": "Loop 5 constrains split: compose pair recorded to silence conflict warning, not governance inheritance; scopes already declare where each governs"
+      }
+    },
+    {
+      "id": "e1ca5a4b-7e4d-47ae-b2b7-4f9a813a7bc2",
+      "ts": "2026-12-26T17:37:18.67740768Z",
+      "type": "decision.retyped",
+      "entity_type": "decision",
+      "entity_id": "ca0b70cd-bad8-453a-bd88-e5ec5bfe2256",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "from_kind": "constrains",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "title": "Short ids are the human handle",
+        "to": "037626b4-0a9d-4212-a8fa-13bc73da2451",
+        "to_kind": "depends_on",
+        "why": "Loop 5 constrains split: compose pair recorded to silence conflict warning, not governance inheritance; scopes already declare where each governs"
+      }
+    },
+    {
+      "id": "e34232aa-b432-4e00-bad2-4d2c73be7b4c",
+      "ts": "2026-12-26T17:37:18.74933439Z",
+      "type": "decision.retyped",
+      "entity_type": "decision",
+      "entity_id": "ca0b70cd-bad8-453a-bd88-e5ec5bfe2256",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "from_kind": "constrains",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "title": "Short ids are the human handle",
+        "to": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
+        "to_kind": "depends_on",
+        "why": "Loop 5 constrains split: compose pair recorded to silence conflict warning, not governance inheritance; scopes already declare where each governs"
+      }
+    },
+    {
+      "id": "df5738bf-6792-4481-bed9-32038e83cd0a",
+      "ts": "2026-12-26T17:37:18.823388853Z",
+      "type": "decision.retyped",
+      "entity_type": "decision",
+      "entity_id": "ca0b70cd-bad8-453a-bd88-e5ec5bfe2256",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "from_kind": "constrains",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "title": "Short ids are the human handle",
+        "to": "595e113c-8212-41ac-a629-66234e9b5c44",
+        "to_kind": "depends_on",
+        "why": "Loop 5 constrains split: compose pair recorded to silence conflict warning, not governance inheritance; scopes already declare where each governs"
+      }
+    },
+    {
+      "id": "5f289ecb-a76a-4388-a1e2-85285e6ead10",
+      "ts": "2026-12-26T17:37:18.896398148Z",
+      "type": "decision.retyped",
+      "entity_type": "decision",
+      "entity_id": "ca0b70cd-bad8-453a-bd88-e5ec5bfe2256",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "from_kind": "constrains",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "title": "Short ids are the human handle",
+        "to": "a598a893-4b55-4996-810c-540aff8be760",
+        "to_kind": "depends_on",
+        "why": "Loop 5 constrains split: compose pair recorded to silence conflict warning, not governance inheritance; scopes already declare where each governs"
+      }
+    },
+    {
+      "id": "a5468bd0-0852-4b42-aac8-0ea6baa69a25",
+      "ts": "2026-12-26T17:37:18.971770799Z",
+      "type": "decision.retyped",
+      "entity_type": "decision",
+      "entity_id": "fb6ab0e1-f58a-40f8-b224-494bcf78cb15",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "from_kind": "constrains",
+        "layer": 1,
+        "lifecycle": "accepted",
+        "title": "Retire and relayer are curation verbs",
+        "to": "025c713a-a3ce-4af9-9a48-e562e2f7a3b1",
+        "to_kind": "depends_on",
+        "why": "Loop 5 constrains split: compose pair recorded to silence conflict warning, not governance inheritance; scopes already declare where each governs"
+      }
+    },
+    {
+      "id": "9a16702b-913f-4f52-867e-cf4b64c69a97",
+      "ts": "2026-12-26T17:37:19.043397298Z",
+      "type": "decision.retyped",
+      "entity_type": "decision",
+      "entity_id": "fb6ab0e1-f58a-40f8-b224-494bcf78cb15",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "from_kind": "constrains",
+        "layer": 1,
+        "lifecycle": "accepted",
+        "title": "Retire and relayer are curation verbs",
+        "to": "7ca8006b-1a41-40ae-9f48-2da9449eee54",
+        "to_kind": "depends_on",
+        "why": "Loop 5 constrains split: compose pair recorded to silence conflict warning, not governance inheritance; scopes already declare where each governs"
+      }
+    },
+    {
+      "id": "84a9b8a0-88a5-4c3a-bbae-2630b5d3a29e",
+      "ts": "2026-12-26T17:37:19.119185223Z",
+      "type": "decision.retyped",
+      "entity_type": "decision",
+      "entity_id": "28f2f352-45cd-4339-b863-da58dbd84a11",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "from_kind": "constrains",
+        "layer": 1,
+        "lifecycle": "accepted",
+        "title": "Conflict warnings are advisory and summarized",
+        "to": "025c713a-a3ce-4af9-9a48-e562e2f7a3b1",
+        "to_kind": "depends_on",
+        "why": "Loop 5 constrains split: compose pair recorded to silence conflict warning, not governance inheritance; scopes already declare where each governs"
+      }
+    },
+    {
+      "id": "51fb5e25-d4b8-49ab-a467-77aa70169be4",
+      "ts": "2026-12-26T17:37:19.195209583Z",
+      "type": "decision.retyped",
+      "entity_type": "decision",
+      "entity_id": "28f2f352-45cd-4339-b863-da58dbd84a11",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "from_kind": "constrains",
+        "layer": 1,
+        "lifecycle": "accepted",
+        "title": "Conflict warnings are advisory and summarized",
+        "to": "060cedb7-84e2-4e37-b28e-3f63463fb115",
+        "to_kind": "depends_on",
+        "why": "Loop 5 constrains split: compose pair recorded to silence conflict warning, not governance inheritance; scopes already declare where each governs"
+      }
+    },
+    {
+      "id": "6130a46e-8698-4fd0-ac50-4b759bb56c5f",
+      "ts": "2026-12-26T17:37:19.271523066Z",
+      "type": "decision.retyped",
+      "entity_type": "decision",
+      "entity_id": "28f2f352-45cd-4339-b863-da58dbd84a11",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "from_kind": "constrains",
+        "layer": 1,
+        "lifecycle": "accepted",
+        "title": "Conflict warnings are advisory and summarized",
+        "to": "7ca8006b-1a41-40ae-9f48-2da9449eee54",
+        "to_kind": "depends_on",
+        "why": "Loop 5 constrains split: compose pair recorded to silence conflict warning, not governance inheritance; scopes already declare where each governs"
+      }
+    },
+    {
+      "id": "a9b6d222-6817-42fa-9fc5-727aed5e329c",
+      "ts": "2026-12-26T17:37:19.348109289Z",
+      "type": "decision.retyped",
+      "entity_type": "decision",
+      "entity_id": "28f2f352-45cd-4339-b863-da58dbd84a11",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "from_kind": "constrains",
+        "layer": 1,
+        "lifecycle": "accepted",
+        "title": "Conflict warnings are advisory and summarized",
+        "to": "fb6ab0e1-f58a-40f8-b224-494bcf78cb15",
+        "to_kind": "depends_on",
+        "why": "Loop 5 constrains split: compose pair recorded to silence conflict warning, not governance inheritance; scopes already declare where each governs"
+      }
+    },
+    {
+      "id": "3a261901-ead0-4076-92f3-b8e26ad3452c",
+      "ts": "2026-12-26T17:37:19.419965503Z",
+      "type": "decision.retyped",
+      "entity_type": "decision",
+      "entity_id": "45d0dc6d-9cd3-4101-810e-65df624d0211",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "from_kind": "constrains",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "title": "Seed export carries flight-recorder events by default",
+        "to": "037626b4-0a9d-4212-a8fa-13bc73da2451",
+        "to_kind": "depends_on",
+        "why": "Loop 5 constrains split: compose pair recorded to silence conflict warning, not governance inheritance; scopes already declare where each governs"
+      }
+    },
+    {
+      "id": "ea09e82b-adbe-4c51-be1c-e0cf0b6c6efd",
+      "ts": "2026-12-26T17:37:19.490733754Z",
+      "type": "decision.retyped",
+      "entity_type": "decision",
+      "entity_id": "45d0dc6d-9cd3-4101-810e-65df624d0211",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "from_kind": "constrains",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "title": "Seed export carries flight-recorder events by default",
+        "to": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
+        "to_kind": "depends_on",
+        "why": "Loop 5 constrains split: compose pair recorded to silence conflict warning, not governance inheritance; scopes already declare where each governs"
+      }
+    },
+    {
+      "id": "da506edc-8e49-4d81-8f8a-8771bf66eeb7",
+      "ts": "2026-12-26T17:37:19.607753932Z",
+      "type": "decision.retyped",
+      "entity_type": "decision",
+      "entity_id": "45d0dc6d-9cd3-4101-810e-65df624d0211",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "from_kind": "constrains",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "title": "Seed export carries flight-recorder events by default",
+        "to": "595e113c-8212-41ac-a629-66234e9b5c44",
+        "to_kind": "depends_on",
+        "why": "Loop 5 constrains split: compose pair recorded to silence conflict warning, not governance inheritance; scopes already declare where each governs"
+      }
+    },
+    {
+      "id": "7801ece2-fc52-497a-9f7a-956928e5e220",
+      "ts": "2026-12-26T17:37:19.683791501Z",
+      "type": "decision.retyped",
+      "entity_type": "decision",
+      "entity_id": "45d0dc6d-9cd3-4101-810e-65df624d0211",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "from_kind": "constrains",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "title": "Seed export carries flight-recorder events by default",
+        "to": "a598a893-4b55-4996-810c-540aff8be760",
+        "to_kind": "depends_on",
+        "why": "Loop 5 constrains split: compose pair recorded to silence conflict warning, not governance inheritance; scopes already declare where each governs"
+      }
+    },
+    {
+      "id": "216a5d5a-c64a-4fc1-8f76-b1489d76c018",
+      "ts": "2026-12-26T17:37:19.75646355Z",
+      "type": "decision.retyped",
+      "entity_type": "decision",
+      "entity_id": "45d0dc6d-9cd3-4101-810e-65df624d0211",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "from_kind": "constrains",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "title": "Seed export carries flight-recorder events by default",
+        "to": "ca0b70cd-bad8-453a-bd88-e5ec5bfe2256",
+        "to_kind": "depends_on",
+        "why": "Loop 5 constrains split: compose pair recorded to silence conflict warning, not governance inheritance; scopes already declare where each governs"
+      }
+    },
+    {
+      "id": "2e55386c-5b7f-4a9e-a441-9ea0cad40288",
+      "ts": "2026-12-26T17:37:19.827821896Z",
+      "type": "decision.retyped",
+      "entity_type": "decision",
+      "entity_id": "808497c8-7241-47bd-88da-514548592306",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "from_kind": "constrains",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "title": "MCP stdio drains queued requests on EOF",
+        "to": "ca0b70cd-bad8-453a-bd88-e5ec5bfe2256",
+        "to_kind": "depends_on",
+        "why": "Loop 5 constrains split: compose pair recorded to silence conflict warning, not governance inheritance; scopes already declare where each governs"
+      }
+    },
+    {
+      "id": "cc21156e-6119-4a84-83e6-164a57457f90",
+      "ts": "2026-12-26T17:37:19.89714559Z",
+      "type": "decision.retyped",
+      "entity_type": "decision",
+      "entity_id": "b4e2feb0-daec-4057-8f7c-b1270de8dcbf",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "from_kind": "constrains",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "title": "Retrieval demoted: decisions-first, no explore",
+        "to": "037626b4-0a9d-4212-a8fa-13bc73da2451",
+        "to_kind": "depends_on",
+        "why": "Loop 5 constrains split: compose pair recorded to silence conflict warning, not governance inheritance; scopes already declare where each governs"
+      }
+    },
+    {
+      "id": "09464828-bbf1-4c3d-9450-0ed60243041e",
+      "ts": "2026-12-26T17:37:19.983852051Z",
+      "type": "decision.retyped",
+      "entity_type": "decision",
+      "entity_id": "b4e2feb0-daec-4057-8f7c-b1270de8dcbf",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "from_kind": "constrains",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "title": "Retrieval demoted: decisions-first, no explore",
+        "to": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
+        "to_kind": "depends_on",
+        "why": "Loop 5 constrains split: compose pair recorded to silence conflict warning, not governance inheritance; scopes already declare where each governs"
+      }
+    },
+    {
+      "id": "a7f4d726-72f8-4553-917d-b40dcf3a76d6",
+      "ts": "2026-12-26T17:37:20.056652302Z",
+      "type": "decision.retyped",
+      "entity_type": "decision",
+      "entity_id": "b4e2feb0-daec-4057-8f7c-b1270de8dcbf",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "from_kind": "constrains",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "title": "Retrieval demoted: decisions-first, no explore",
+        "to": "a598a893-4b55-4996-810c-540aff8be760",
+        "to_kind": "depends_on",
+        "why": "Loop 5 constrains split: compose pair recorded to silence conflict warning, not governance inheritance; scopes already declare where each governs"
+      }
+    },
+    {
+      "id": "489a6d79-2da1-45d2-9157-dfc25990856e",
+      "ts": "2026-12-26T17:37:20.125650457Z",
+      "type": "decision.retyped",
+      "entity_type": "decision",
+      "entity_id": "b4e2feb0-daec-4057-8f7c-b1270de8dcbf",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "from_kind": "constrains",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "title": "Retrieval demoted: decisions-first, no explore",
+        "to": "ca0b70cd-bad8-453a-bd88-e5ec5bfe2256",
+        "to_kind": "depends_on",
+        "why": "Loop 5 constrains split: compose pair recorded to silence conflict warning, not governance inheritance; scopes already declare where each governs"
+      }
+    },
+    {
+      "id": "a0384767-54c3-4b5b-a5c4-b3f8e6a628c1",
+      "ts": "2026-12-26T17:37:20.196059749Z",
+      "type": "decision.retyped",
+      "entity_type": "decision",
+      "entity_id": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "from_kind": "constrains",
+        "layer": 1,
+        "lifecycle": "accepted",
+        "title": "Decision files are a reviewable projection, graph.json canonical",
+        "to": "025c713a-a3ce-4af9-9a48-e562e2f7a3b1",
+        "to_kind": "depends_on",
+        "why": "Loop 5 constrains split: compose pair recorded to silence conflict warning, not governance inheritance; scopes already declare where each governs"
+      }
+    },
+    {
+      "id": "a653369c-3c3f-4fe1-ae67-0d2bca070bc1",
+      "ts": "2026-12-26T17:37:20.263818353Z",
+      "type": "decision.retyped",
+      "entity_type": "decision",
+      "entity_id": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "from_kind": "constrains",
+        "layer": 1,
+        "lifecycle": "accepted",
+        "title": "Decision files are a reviewable projection, graph.json canonical",
+        "to": "060cedb7-84e2-4e37-b28e-3f63463fb115",
+        "to_kind": "depends_on",
+        "why": "Loop 5 constrains split: compose pair recorded to silence conflict warning, not governance inheritance; scopes already declare where each governs"
+      }
+    },
+    {
+      "id": "93a86bbd-0227-47fd-9e50-faf783b5683b",
+      "ts": "2026-12-26T17:37:20.332634124Z",
+      "type": "decision.retyped",
+      "entity_type": "decision",
+      "entity_id": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "from_kind": "constrains",
+        "layer": 1,
+        "lifecycle": "accepted",
+        "title": "Decision files are a reviewable projection, graph.json canonical",
+        "to": "28f2f352-45cd-4339-b863-da58dbd84a11",
+        "to_kind": "depends_on",
+        "why": "Loop 5 constrains split: compose pair recorded to silence conflict warning, not governance inheritance; scopes already declare where each governs"
+      }
+    },
+    {
+      "id": "599d7407-570b-4851-9f7e-c27b20bdf38f",
+      "ts": "2026-12-26T17:37:20.399825877Z",
+      "type": "decision.retyped",
+      "entity_type": "decision",
+      "entity_id": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "from_kind": "constrains",
+        "layer": 1,
+        "lifecycle": "accepted",
+        "title": "Decision files are a reviewable projection, graph.json canonical",
+        "to": "fb6ab0e1-f58a-40f8-b224-494bcf78cb15",
+        "to_kind": "depends_on",
+        "why": "Loop 5 constrains split: compose pair recorded to silence conflict warning, not governance inheritance; scopes already declare where each governs"
+      }
+    },
+    {
+      "id": "80b64510-1537-46f3-b4a5-5ba099d033a6",
+      "ts": "2026-12-26T17:37:20.471111174Z",
+      "type": "decision.retyped",
+      "entity_type": "decision",
+      "entity_id": "808497c8-7241-47bd-88da-514548592306",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "from_kind": "constrains",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "title": "MCP stdio drains queued requests on EOF",
+        "to": "037626b4-0a9d-4212-a8fa-13bc73da2451",
+        "to_kind": "depends_on",
+        "why": "Loop 5 constrains split: compose pair recorded to silence conflict warning, not governance inheritance; scopes already declare where each governs"
+      }
+    },
+    {
+      "id": "6933e2bf-cc2d-4ce4-bf0e-c1368deae713",
+      "ts": "2026-12-26T17:37:20.539626715Z",
+      "type": "decision.retyped",
+      "entity_type": "decision",
+      "entity_id": "808497c8-7241-47bd-88da-514548592306",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "from_kind": "constrains",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "title": "MCP stdio drains queued requests on EOF",
+        "to": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
+        "to_kind": "depends_on",
+        "why": "Loop 5 constrains split: compose pair recorded to silence conflict warning, not governance inheritance; scopes already declare where each governs"
+      }
+    },
+    {
+      "id": "88dd1bac-9ea8-43d9-94d9-9d31b9e8c33f",
+      "ts": "2026-12-26T17:37:20.608234093Z",
+      "type": "decision.retyped",
+      "entity_type": "decision",
+      "entity_id": "808497c8-7241-47bd-88da-514548592306",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "from_kind": "constrains",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "title": "MCP stdio drains queued requests on EOF",
+        "to": "a598a893-4b55-4996-810c-540aff8be760",
+        "to_kind": "depends_on",
+        "why": "Loop 5 constrains split: compose pair recorded to silence conflict warning, not governance inheritance; scopes already declare where each governs"
+      }
+    },
+    {
+      "id": "aa495229-1ec1-4078-b772-2adf64f5faaa",
+      "ts": "2026-12-26T17:37:27.938753227Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "53840526-c434-4384-9c19-5a736f688732",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "layer": 1,
+        "lifecycle": "accepted",
+        "rule": "constrains only when a decision truly governs everywhere its target governs (expands rules packets); compose pairs recorded to silence conflict warnings use refines/depends_on; unrelate/retype are the audited cleanup verbs",
+        "title": "Constrains is governance, compose is depends_on/refines"
+      }
+    },
+    {
+      "id": "8602c340-5566-4869-b745-d87d72c2b3fc",
+      "ts": "2026-12-26T17:37:28.022661039Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "a9e4cfe7-469f-43a5-bc48-0f6f6be7738e",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "rule": "seed export carries created_at/updated_at and relation/link created_at; import and merge restore them verbatim and never re-emit entity.created/entity.linked when history is replayed; export-import-export is byte-stable and clone timeline count equals origin",
+        "title": "Seed import is fidelity-preserving"
+      }
+    },
+    {
+      "id": "5eb15616-2133-4425-90e5-c50885675d7f",
+      "ts": "2026-12-26T17:37:30.078213504Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "53840526-c434-4384-9c19-5a736f688732",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "kind": "depends_on",
+        "layer": 1,
+        "lifecycle": "accepted",
+        "title": "Constrains is governance, compose is depends_on/refines",
+        "to": "060cedb7-84e2-4e37-b28e-3f63463fb115",
+        "why": "Loop 5 compose pair"
+      }
+    },
+    {
+      "id": "439290f3-9eeb-43a9-ad53-aacafb120453",
+      "ts": "2026-12-26T17:37:30.156585647Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "53840526-c434-4384-9c19-5a736f688732",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "kind": "depends_on",
+        "layer": 1,
+        "lifecycle": "accepted",
+        "title": "Constrains is governance, compose is depends_on/refines",
+        "to": "fb6ab0e1-f58a-40f8-b224-494bcf78cb15",
+        "why": "Loop 5 compose pair"
+      }
+    },
+    {
+      "id": "7884c0c5-064d-4798-97ad-45e69c30a576",
+      "ts": "2026-12-26T17:37:30.22521593Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "53840526-c434-4384-9c19-5a736f688732",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "kind": "depends_on",
+        "layer": 1,
+        "lifecycle": "accepted",
+        "title": "Constrains is governance, compose is depends_on/refines",
+        "to": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
+        "why": "Loop 5 compose pair"
+      }
+    },
+    {
+      "id": "4ba96440-f24e-4acd-89bb-c4df91a11d81",
+      "ts": "2026-12-26T17:37:30.294083698Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "53840526-c434-4384-9c19-5a736f688732",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "kind": "depends_on",
+        "layer": 1,
+        "lifecycle": "accepted",
+        "title": "Constrains is governance, compose is depends_on/refines",
+        "to": "025c713a-a3ce-4af9-9a48-e562e2f7a3b1",
+        "why": "Loop 5 compose pair"
+      }
+    },
+    {
+      "id": "719b8b8d-dd8d-47c9-9694-97d8feef5e73",
+      "ts": "2026-12-26T17:37:30.375377827Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "a9e4cfe7-469f-43a5-bc48-0f6f6be7738e",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "kind": "depends_on",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "title": "Seed import is fidelity-preserving",
+        "to": "ca0b70cd-bad8-453a-bd88-e5ec5bfe2256",
+        "why": "Loop 5 compose pair"
+      }
+    },
+    {
+      "id": "30bd67a2-c4bd-4c50-b6d2-464be16c6739",
+      "ts": "2026-12-26T17:37:30.490692234Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "a9e4cfe7-469f-43a5-bc48-0f6f6be7738e",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "kind": "depends_on",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "title": "Seed import is fidelity-preserving",
+        "to": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
+        "why": "Loop 5 compose pair"
+      }
+    },
+    {
+      "id": "fea64ea0-9b80-43ae-b8c5-856ce2d34e2c",
+      "ts": "2026-12-26T17:37:30.561685293Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "a9e4cfe7-469f-43a5-bc48-0f6f6be7738e",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "kind": "depends_on",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "title": "Seed import is fidelity-preserving",
+        "to": "a598a893-4b55-4996-810c-540aff8be760",
+        "why": "Loop 5 compose pair"
+      }
+    },
+    {
+      "id": "24a7bc33-40be-4286-a5c2-c2069fda2257",
+      "ts": "2026-12-26T17:37:30.632370189Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "a9e4cfe7-469f-43a5-bc48-0f6f6be7738e",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "kind": "depends_on",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "title": "Seed import is fidelity-preserving",
+        "to": "45d0dc6d-9cd3-4101-810e-65df624d0211",
+        "why": "Loop 5 compose pair"
+      }
+    },
+    {
+      "id": "2034df66-c725-418e-a2c0-188fb939cd17",
+      "ts": "2026-12-26T17:37:32.58377781Z",
+      "type": "entity.created",
+      "entity_type": "task",
+      "entity_id": "06ed7faf-b558-4f21-be94-9fe82ee53415",
+      "payload": {
+        "actor": "agent:muse",
+        "title": "Loop 5: constrains split + import fidelity"
+      }
+    },
+    {
+      "id": "bea72f5a-20cb-4604-b3c9-7e4f60c3f8ee",
+      "ts": "2026-12-26T17:37:34.419943964Z",
+      "type": "command.run",
+      "entity_type": "task",
+      "entity_id": "06ed7faf-b558-4f21-be94-9fe82ee53415",
+      "payload": {
+        "actor": "agent:muse",
+        "summary": "Loop 5: retyped 35 constrains-\u003edepends_on, packet 12-\u003e9, conflicts 8 user pairs +1 new D2-D24"
       }
     }
   ]

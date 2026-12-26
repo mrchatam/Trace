@@ -224,9 +224,9 @@ func (m *seedMerger) merge(ctx context.Context, doc SeedDocument) error {
 		if goalID != "" {
 			gid = &goalID
 		}
-		ent, _, err := s.ImportSeedTask(ctx, SeedTask{
-			ID: t.ID, ShortID: t.ShortID, GoalID: goalID, Title: t.Title, Body: t.Body,
-		}, gid)
+		seedTask := t
+		seedTask.GoalID = goalID
+		ent, _, err := s.ImportSeedTask(ctx, seedTask, gid)
 		if err != nil {
 			return err
 		}
@@ -631,19 +631,23 @@ func (m *seedMerger) mergeRelations(rels []SeedDecisionRelation) error {
 		have[SeedDecisionRelation{FromID: r.FromID, ToID: r.ToID, Kind: r.Kind}] = true
 	}
 	for _, r := range rels {
+		key := SeedDecisionRelation{FromID: r.FromID, ToID: r.ToID, Kind: r.Kind}
 		if !validRelationKind(r.Kind) {
 			return &ErrValidation{Msg: "seed decision relation kind " + r.Kind + " must be refines|constrains|depends_on|conflicts_with|supersedes"}
 		}
-		if have[r] {
+		if have[key] {
 			m.skipped("decision_relation")
 			continue
 		}
 		if err := s.store.InsertDecisionRelation(store.DecisionRelation{
-			FromID: r.FromID, ToID: r.ToID, Kind: r.Kind,
+			FromID: r.FromID, ToID: r.ToID, Kind: r.Kind, CreatedAt: r.CreatedAt,
 		}); err != nil {
 			return err
 		}
-		have[r] = true
+		if err := s.store.RestoreDecisionRelationCreatedAt(r.FromID, r.Kind, r.ToID, r.CreatedAt); err != nil {
+			return err
+		}
+		have[key] = true
 		m.count("decision_relation", func(c *SeedMergeKindCounts) { c.Inserted++ })
 	}
 	return nil

@@ -198,6 +198,50 @@ func (s *Store) InsertDecisionRelation(r DecisionRelation) error {
 	return nil
 }
 
+// DeleteDecisionRelation removes one typed edge; reports whether it existed.
+func (s *Store) DeleteDecisionRelation(fromID, kind, toID string) (bool, error) {
+	res, err := s.db.Exec(`DELETE FROM decision_relations WHERE from_id=? AND kind=? AND to_id=?`, fromID, kind, toID)
+	if err != nil {
+		return false, fmt.Errorf("store: delete decision relation: %w", err)
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// RetypeDecisionRelation changes an edge kind in place, preserving
+// created_at; reports whether the old edge existed. If the new edge
+// already exists, the old is simply removed.
+func (s *Store) RetypeDecisionRelation(fromID, oldKind, newKind, toID string) (bool, error) {
+	var created string
+	err := s.db.QueryRow(`SELECT created_at FROM decision_relations WHERE from_id=? AND kind=? AND to_id=?`, fromID, oldKind, toID).Scan(&created)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return false, nil
+		}
+		return false, fmt.Errorf("store: retype decision relation: %w", err)
+	}
+	if _, err := s.db.Exec(`DELETE FROM decision_relations WHERE from_id=? AND kind=? AND to_id=?`, fromID, oldKind, toID); err != nil {
+		return false, fmt.Errorf("store: retype decision relation: %w", err)
+	}
+	if err := s.InsertDecisionRelation(DecisionRelation{FromID: fromID, ToID: toID, Kind: newKind, CreatedAt: created}); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// RestoreDecisionRelationCreatedAt sets an edge's created_at verbatim
+// (seed import fidelity; auto-created parent edges stamp now first).
+func (s *Store) RestoreDecisionRelationCreatedAt(fromID, kind, toID, createdAt string) error {
+	if createdAt == "" {
+		return nil
+	}
+	_, err := s.db.Exec(`UPDATE decision_relations SET created_at=? WHERE from_id=? AND kind=? AND to_id=?`, createdAt, fromID, kind, toID)
+	if err != nil {
+		return fmt.Errorf("store: restore relation created_at: %w", err)
+	}
+	return nil
+}
+
 // ListDecisionRelations returns all decision->decision edges.
 func (s *Store) ListDecisionRelations() ([]DecisionRelation, error) {
 	rows, err := s.db.Query(`SELECT from_id,to_id,kind,created_at FROM decision_relations ORDER BY created_at ASC, from_id ASC, to_id ASC, kind ASC`)

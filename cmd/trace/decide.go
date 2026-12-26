@@ -279,6 +279,10 @@ func cmdDecisions(root string, args []string) int {
 			return cmdDecisionRelayer(root, args[1:])
 		case "relate":
 			return cmdDecisionRelate(root, args[1:])
+		case "unrelate":
+			return cmdDecisionUnrelate(root, args[1:])
+		case "retype":
+			return cmdDecisionRetype(root, args[1:])
 		case "conflicts":
 			return cmdDecisionConflicts(root, args[1:])
 		case "export-files":
@@ -665,6 +669,72 @@ func cmdRulesCore(root string, svc *domain.Service, write, check bool, agentsPat
 		fmt.Println(`{"ok":true,"changed":true}`)
 	} else {
 		fmt.Printf("wrote %d core rules to %s\n", len(rules), agentsPath)
+	}
+	return exitOK
+}
+
+// cmdDecisionUnrelate implements `trace decisions unrelate <from> <kind> <to>`.
+func cmdDecisionUnrelate(root string, args []string) int {
+	fs := flag.NewFlagSet("decisions unrelate", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	why := fs.String("why", "", "why remove it (recorded)")
+	by := fs.String("by", "", "claimed actor")
+	asJSON := fs.Bool("json", false, "JSON output")
+	args = flagsFirst(args, map[string]bool{"why": true, "by": true})
+	if err := fs.Parse(args); err != nil || fs.NArg() != 3 {
+		fmt.Fprintf(os.Stderr, "usage: trace decisions unrelate <from-ref> <refines|constrains|depends_on|conflicts_with|supersedes> <to-ref> [--why \"…\"] [--by <actor>] [--json]\n")
+		return exitUsage
+	}
+	st, svc, code := openGovernance(root, "decisions")
+	if st == nil {
+		return code
+	}
+	defer st.Close()
+	ctx := domain.WithUserProof(context.Background(), signUserAction(root, domain.UserAction{
+		Action: "unrelate", Actor: *by, Target: fs.Arg(0), Why: *why,
+		Extra: fs.Arg(1) + " " + fs.Arg(2),
+	}))
+	if err := svc.RemoveDecisionRelation(ctx, fs.Arg(0), fs.Arg(1), fs.Arg(2), *by, *why); err != nil {
+		fmt.Fprintf(os.Stderr, "decisions unrelate: %v\n", err)
+		return exitFail
+	}
+	if *asJSON {
+		fmt.Printf("{\"ok\":true,\"from\":%q,\"kind\":%q,\"to\":%q,\"removed\":true}\n", fs.Arg(0), fs.Arg(1), fs.Arg(2))
+	} else {
+		fmt.Printf("removed %s %s %s\n", fs.Arg(0), fs.Arg(1), fs.Arg(2))
+	}
+	return exitOK
+}
+
+// cmdDecisionRetype implements `trace decisions retype <from> <old> <new> <to> --why …`.
+func cmdDecisionRetype(root string, args []string) int {
+	fs := flag.NewFlagSet("decisions retype", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	why := fs.String("why", "", "why retype (required, audited)")
+	by := fs.String("by", "", "claimed actor")
+	asJSON := fs.Bool("json", false, "JSON output")
+	args = flagsFirst(args, map[string]bool{"why": true, "by": true})
+	if err := fs.Parse(args); err != nil || fs.NArg() != 4 {
+		fmt.Fprintf(os.Stderr, "usage: trace decisions retype <from-ref> <old-kind> <new-kind> <to-ref> --why \"…\" [--by <actor>] [--json]\n")
+		return exitUsage
+	}
+	st, svc, code := openGovernance(root, "decisions")
+	if st == nil {
+		return code
+	}
+	defer st.Close()
+	ctx := domain.WithUserProof(context.Background(), signUserAction(root, domain.UserAction{
+		Action: "retype", Actor: *by, Target: fs.Arg(0), Why: *why,
+		Extra: fs.Arg(1) + "->" + fs.Arg(2) + " " + fs.Arg(3),
+	}))
+	if err := svc.RetypeDecisionRelation(ctx, fs.Arg(0), fs.Arg(1), fs.Arg(2), fs.Arg(3), *by, *why); err != nil {
+		fmt.Fprintf(os.Stderr, "decisions retype: %v\n", err)
+		return exitFail
+	}
+	if *asJSON {
+		fmt.Printf("{\"ok\":true,\"from\":%q,\"from_kind\":%q,\"to_kind\":%q,\"to\":%q}\n", fs.Arg(0), fs.Arg(1), fs.Arg(2), fs.Arg(3))
+	} else {
+		fmt.Printf("%s %s->%s %s\n", fs.Arg(0), fs.Arg(1), fs.Arg(2), fs.Arg(3))
 	}
 	return exitOK
 }

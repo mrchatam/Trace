@@ -178,6 +178,7 @@ func (s *Service) withStore(st *store.Store) *Service {
 type LinkMeta struct {
 	SourceType string
 	Confidence float64
+	CreatedAt  string // seed import fidelity; empty stamps now
 }
 
 func (m LinkMeta) withDefaults() LinkMeta {

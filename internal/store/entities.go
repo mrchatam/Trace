@@ -394,3 +394,27 @@ func EnsureRFC3339(t time.Time) string {
 	}
 	return t.UTC().Format(time.RFC3339)
 }
+
+// RestoreSeedTimestamps sets created_at/updated_at verbatim after a
+// seed upsert (which stamps now). Table is whitelisted; empty values
+// leave the column untouched. Seed import fidelity (Loop 5).
+func (s *Store) RestoreSeedTimestamps(table, id, createdAt, updatedAt string) error {
+	switch table {
+	case "goals", "tasks", "decisions", "assumptions", "discoveries",
+		"plan_changes", "claims", "evidence", "scopes",
+		"decision_impact_findings", "decision_alternatives":
+	default:
+		return fmt.Errorf("store: restore timestamps: unknown table %q", table)
+	}
+	if createdAt != "" {
+		if _, err := s.db.Exec(`UPDATE `+table+` SET created_at=? WHERE id=?`, createdAt, id); err != nil {
+			return fmt.Errorf("store: restore created_at: %w", err)
+		}
+	}
+	if updatedAt != "" {
+		if _, err := s.db.Exec(`UPDATE `+table+` SET updated_at=? WHERE id=?`, updatedAt, id); err != nil {
+			return fmt.Errorf("store: restore updated_at: %w", err)
+		}
+	}
+	return nil
+}

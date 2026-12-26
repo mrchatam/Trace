@@ -9,6 +9,11 @@ import (
 )
 
 func (s *Service) appendLinked(fromType, fromID, rel, toType, toID string, meta LinkMeta) error {
+	if s.suppressCreatedEvents {
+		// Seed import replaying history verbatim: the original
+		// entity.linked events arrive in doc.Events; do not re-emit.
+		return nil
+	}
 	payload, _ := json.Marshal(map[string]any{
 		"rel":       rel,
 		"to_type":   toType,

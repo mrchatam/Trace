@@ -12,7 +12,7 @@ import (
 // Semantic conflict warnings v1 (deterministic, no NLP).
 //
 // Two accepted decisions at the same layer whose applies_to scopes
-// overlap, with no ancestor relation and no constrains/refines/
+// overlap, with no ancestor relation and no refines/depends_on/constrains/
 // conflicts_with edge between them, may be silently contradicting
 // each other: both govern the same paths and nothing records how
 // they relate. Trace cannot judge whether the rule texts actually
@@ -129,7 +129,7 @@ func (s *Service) conflictWarningsFor(decisions []store.Decision) ([]string, err
 			}
 			sort.Strings(overlaps)
 			warnings = append(warnings, fmt.Sprintf(
-				"possible conflict: %s (%s) and %s (%s) are both accepted at layer %d with overlapping scopes (%s) and no relation between them; if they compose, record a constrains/refines relation, else narrow a scope or supersede one",
+				"possible conflict: %s (%s) and %s (%s) are both accepted at layer %d with overlapping scopes (%s) and no relation between them; if they compose, record a refines/depends_on relation (constrains only when one truly governs everywhere the other does), else narrow a scope or supersede one",
 				shortLabel(a), a.Title, shortLabel(b), b.Title, a.Layer, strings.Join(overlaps, ", ")))
 		}
 	}
@@ -224,4 +224,96 @@ func (s *Service) ConflictWarnings() ([]string, error) {
 		return nil, err
 	}
 	return s.conflictWarningsFor(all)
+}
+
+// relationEndpoints resolves both refs and enforces the authority
+// rule shared by relate/unrelate/retype.
+func (s *Service) relationEndpoints(ctx context.Context, action, fromRef, extra, toRef, actor, why string) (store.Decision, store.Decision, error) {
+	fromID, err := s.resolve(EntityDecision, fromRef)
+	if err != nil {
+		return store.Decision{}, store.Decision{}, err
+	}
+	toID, err := s.resolve(EntityDecision, toRef)
+	if err != nil {
+		return store.Decision{}, store.Decision{}, err
+	}
+	if fromID == toID {
+		return store.Decision{}, store.Decision{}, &ErrValidation{Msg: action + ": a decision cannot relate to itself"}
+	}
+	from, err := s.store.GetDecision(fromID)
+	if err != nil {
+		return store.Decision{}, store.Decision{}, err
+	}
+	to, err := s.store.GetDecision(toID)
+	if err != nil {
+		return store.Decision{}, store.Decision{}, err
+	}
+	if from.ChangeAuthority == store.AuthorityUser || to.ChangeAuthority == store.AuthorityUser {
+		if !IsUserActor(actor) {
+			return store.Decision{}, store.Decision{}, &ErrAuthority{DecisionID: from.ID, Authority: store.AuthorityUser, Actor: actor,
+				Msg: fmt.Sprintf("%s: %s/%s touches a user-authority decision; actor %q may not change the relation", action, shortLabel(from), shortLabel(to), actor)}
+		}
+		if err := s.requireUserProof(UserAction{
+			Action: action, Actor: actor, Target: fromRef, Why: why,
+			Extra: extra + " " + toRef,
+		}, proofFrom(ctx, "")); err != nil {
+			return store.Decision{}, store.Decision{}, err
+		}
+	}
+	return from, to, nil
+}
+
+// RemoveDecisionRelation deletes a typed relation (audited
+// decision.unrelated). Missing edge is an error, not a silent no-op.
+func (s *Service) RemoveDecisionRelation(ctx context.Context, fromRef, kind, toRef, actor, why string) error {
+	if !validRelationKind(kind) {
+		return &ErrValidation{Msg: fmt.Sprintf("unrelate: kind %q must be refines|constrains|depends_on|conflicts_with|supersedes", kind)}
+	}
+	from, to, err := s.relationEndpoints(ctx, "unrelate", fromRef, kind, toRef, actor, why)
+	if err != nil {
+		return err
+	}
+	return s.store.WithTx(func(stx *store.Store) error {
+		ok, err := stx.DeleteDecisionRelation(from.ID, kind, to.ID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return &ErrValidation{Msg: fmt.Sprintf("unrelate: no %s relation %s -> %s", kind, shortLabel(from), shortLabel(to))}
+		}
+		return s.withStore(stx).appendDecisionEvent("decision.unrelated", from, actor, map[string]any{
+			"kind": kind, "to": to.ID, "why": why,
+		})
+	})
+}
+
+// RetypeDecisionRelation changes a relation kind (audited
+// decision.retyped), e.g. constrains -> depends_on when the pair
+// merely composes rather than governs. Why is required.
+func (s *Service) RetypeDecisionRelation(ctx context.Context, fromRef, oldKind, newKind, toRef, actor, why string) error {
+	if !validRelationKind(oldKind) || !validRelationKind(newKind) {
+		return &ErrValidation{Msg: fmt.Sprintf("retype: kinds %q -> %q must be refines|constrains|depends_on|conflicts_with|supersedes", oldKind, newKind)}
+	}
+	if oldKind == newKind {
+		return &ErrValidation{Msg: "retype: old and new kind are the same"}
+	}
+	if strings.TrimSpace(why) == "" {
+		return &ErrValidation{Msg: "retype: --why is required (audited)"}
+	}
+	from, to, err := s.relationEndpoints(ctx, "retype", fromRef, oldKind+"->"+newKind, toRef, actor, why)
+	if err != nil {
+		return err
+	}
+	return s.store.WithTx(func(stx *store.Store) error {
+		ok, err := stx.RetypeDecisionRelation(from.ID, oldKind, newKind, to.ID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return &ErrValidation{Msg: fmt.Sprintf("retype: no %s relation %s -> %s", oldKind, shortLabel(from), shortLabel(to))}
+		}
+		return s.withStore(stx).appendDecisionEvent("decision.retyped", from, actor, map[string]any{
+			"from_kind": oldKind, "to_kind": newKind, "to": to.ID, "why": why,
+		})
+	})
 }
