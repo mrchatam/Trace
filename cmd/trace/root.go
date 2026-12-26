@@ -77,32 +77,12 @@ func run(args []string) int {
 		return cmdInstall(root, cmdArgs)
 	case "changes":
 		return cmdChanges(root, cmdArgs)
-	case "patterns":
-		return cmdPatterns(root, cmdArgs)
-	case "knowledge":
-		return cmdKnowledge(root, cmdArgs)
 	case "search":
 		return cmdSearch(root, cmdArgs)
 	case "record":
 		return cmdRecord(root, cmdArgs)
 	case "timeline":
 		return cmdTimeline(root, cmdArgs)
-	case "test":
-		return cmdTest(root, cmdArgs)
-	case "tests":
-		return cmdTests(root, cmdArgs)
-	case "verify":
-		return cmdVerify(root, cmdArgs)
-	case "eval":
-		return cmdEval(root, cmdArgs)
-	case "outcomes":
-		return cmdOutcomes(root, cmdArgs)
-	case "regressions":
-		return cmdRegressions(root, cmdArgs)
-	case "serve":
-		return cmdServe(root, cmdArgs)
-	case "gui":
-		return cmdGui(root, cmdArgs)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command: %s\n\n", cmd)
 		printHelp(os.Stderr)

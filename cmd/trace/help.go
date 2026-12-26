@@ -143,14 +143,6 @@ Commands:
                         Show one change and path refs (no file content); JSON on stdout
   changes similar --path <prefix> | --kind <kind> [--limit N]
                         Query historical changes similar by path prefix or change kind; JSON on stdout
-  patterns refresh      Rebuild change_patterns from stored changes; JSON {ok,patterns_updated}
-  patterns list [--limit N]
-                        List stored change_patterns rows; JSON array on stdout
-  knowledge list [--topic <t>] [--limit N]
-                        List engineering_knowledge rows; JSON array on stdout
-  knowledge synthesize  Synthesize knowledge from patterns and cognition; JSON {ok,created,updated}
-  knowledge tendencies [--limit N]
-                        List change-pattern tendencies (help/hurt); JSON array on stdout
   record --type <type> (--task <id> | --entity-type <t> --entity-id <id> | --session <id>)
                         Flight recorder: append one agent action (tool.call|
                         command.run|file.edited|session.started|session.ended|
@@ -164,52 +156,6 @@ Commands:
                         most recent across the project (default 50, cap 500).
   search <query> [--limit N]
                         Full-text search over indexed entities; JSON {ok,hits,count} on stdout
-  test run --task <id> [--paths path,...]
-                        Run relevant tests for a task; record kind=test outcomes; JSON on
-                        stdout. --paths seeds are changed source files; their validating
-                        tests are selected via the graph. Runner: trace/test-runner.json
-                        or test-runner.json at project root ({"command","args","cwd"});
-                        {path} in args is replaced with the selected test file so only
-                        relevant tests run. Falls back to go test when go.mod exists;
-                        fails closed without config or go.mod.
-  tests verifying --symbol <uuid> | --file <path>
-                        List tests that validate a symbol or file via validates edges; JSON on stdout
-  verify run --task <id> [--force-eval] [--scores '<json object>']
-                        Coordinate test → verification → evaluation cycle; JSON on stdout.
-                        --scores records a kind=evaluation outcome against the baseline for
-                        the task's latest change commit (created on demand from these scores
-                        when absent); without --scores the run stops at verification.
-  verify invariants --task <id>
-                        Advisory architectural invariant check on latest change paths; JSON on stdout
-  eval rules            Show project eval-rules.json (or defaults); JSON on stdout
-  eval results --task <id>
-                        List stored test/verification/evaluation outcomes; JSON on stdout
-  outcomes compare --task <id> --kind test|evaluation
-                        Compare last two stored outcomes of kind; JSON {previous,current,delta}
-  outcomes improvements --change <id> | --task <id>
-                        List recorded improvements; JSON on stdout
-  outcomes failed [--task <id>] [--limit N]
-                        List stored test failures/errors; JSON on stdout
-  outcomes worked [--task <id>] [--limit N]
-                        List improvements and passing tests (worked approaches); JSON on stdout
-  regressions list [--task <id>] [--change <id>] [--limit N]
-                        List regression history; JSON on stdout
-  serve [--addr host:port] [--allow-remote] [--token TOKEN] [--token-file PATH]
-                        [--root DIR] [--static-dir DIR] [--cors-origin URL]
-                        Opt-in local HTTP API (default 127.0.0.1:7432). Non-loopback
-                        bind requires --allow-remote and a bearer token (--token,
-                        --token-file, or auto-generated once). Default busy → next
-                        free loopback port (7432–7441); --addr pins (fail if busy).
-                        CORS deny (no *); optional --cors-origin exact Origin
-                        reflect only. Do not set --static-dir to the project root
-                        (refused). Serves embedded Explore SPA (or disk web/dist
-                        when present); JSON under /v1.
-  gui [--addr host:port] [--allow-remote] [--token TOKEN] [--token-file PATH]
-                        [--root DIR] [--static-dir DIR] [--cors-origin URL] [--no-open]
-                        Consumer: cd your-project && trace gui (GUI embedded in binary;
-                        project needs only .trace/). -C/--project before or after gui.
-                        Same bind/token policy as serve; opens browser to Explore (/).
-
 Handoff:
   Thin handoff SoT — predecessor task body (+ linked decisions via retrieval) is
   the source of truth (no first-class handoff entity). Successors must Trace-pull
