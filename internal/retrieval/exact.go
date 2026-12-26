@@ -171,20 +171,6 @@ func (e *Engine) lookupEntity(entityType, id, reason string, distance int, score
 			ex = excerpt(r.Body)
 		}
 		return Hit{EntityType: "review", EntityID: r.ID, Title: r.Title, Excerpt: ex, ReasonCode: reason, Score: score, Distance: distance}, nil
-	case "capability":
-		c, err := e.store.GetCapability(id)
-		if err != nil {
-			return Hit{}, err
-		}
-		title := c.Title
-		if title == "" {
-			title = c.Slug
-		}
-		ex := c.Status
-		if ex == "" {
-			ex = excerpt(c.Body)
-		}
-		return Hit{EntityType: "capability", EntityID: c.ID, Title: title, Excerpt: ex, ReasonCode: reason, Score: score, Distance: distance}, nil
 	case "scope":
 		sc, err := e.store.GetScope(id)
 		if err != nil {
@@ -216,87 +202,9 @@ func (e *Engine) lookupEntity(entityType, id, reason string, distance int, score
 			Score:      score,
 			Distance:   distance,
 		}, nil
-	case "uncertainty":
-		u, err := e.store.GetUncertainty(id)
-		if err != nil {
-			return Hit{}, err
-		}
-		ex := excerpt(u.Body)
-		if prefix := uncertaintyExcerptPrefix(u.Severity, u.Kind); prefix != "" {
-			if ex != "" {
-				ex = prefix + " " + ex
-			} else {
-				ex = prefix
-			}
-		}
-		return Hit{EntityType: "uncertainty", EntityID: u.ID, Title: u.Title, Excerpt: ex, ReasonCode: reason, Score: score, Distance: distance}, nil
-	case "hypothesis":
-		h, err := e.store.GetHypothesis(id)
-		if err != nil {
-			return Hit{}, err
-		}
-		ex := excerpt(h.Body)
-		if h.Status != "" {
-			if ex != "" {
-				ex = h.Status + " " + ex
-			} else {
-				ex = h.Status
-			}
-		}
-		return Hit{EntityType: "hypothesis", EntityID: h.ID, Title: h.Title, Excerpt: ex, ReasonCode: reason, Score: score, Distance: distance}, nil
-	case "change":
-		c, err := e.store.GetChange(id)
-		if err != nil {
-			return Hit{}, err
-		}
-		title := c.GitCommit
-		if title == "" && len(c.ID) >= 8 {
-			title = c.ID[:8]
-		}
-		ex := strings.TrimSpace(c.Reason)
-		if c.Status != "" {
-			if ex != "" {
-				ex = ex + " " + c.Status
-			} else {
-				ex = c.Status
-			}
-		}
-		return Hit{EntityType: "change", EntityID: c.ID, Title: title, Excerpt: excerpt(ex), ReasonCode: reason, Score: score, Distance: distance}, nil
-	case "effect":
-		ef, err := e.store.GetEffect(id)
-		if err != nil {
-			return Hit{}, err
-		}
-		ex := ef.Comparison
-		if ef.Expected != "" {
-			if ex != "" {
-				ex = ex + " expected=" + excerpt(ef.Expected)
-			} else {
-				ex = "expected=" + excerpt(ef.Expected)
-			}
-		}
-		if ef.Actual != "" {
-			if ex != "" {
-				ex = ex + " actual=" + excerpt(ef.Actual)
-			} else {
-				ex = "actual=" + excerpt(ef.Actual)
-			}
-		}
-		return Hit{EntityType: "effect", EntityID: ef.ID, Title: ef.Dimension, Excerpt: excerpt(ex), ReasonCode: reason, Score: score, Distance: distance}, nil
 	default:
 		return Hit{}, &domain.ErrValidation{Msg: fmt.Sprintf("retrieval: unknown entity type %q", entityType)}
 	}
-}
-
-func uncertaintyExcerptPrefix(severity, kind string) string {
-	var parts []string
-	if severity != "" {
-		parts = append(parts, severity)
-	}
-	if kind != "" {
-		parts = append(parts, kind)
-	}
-	return strings.Join(parts, " ")
 }
 
 func excerpt(body string) string {

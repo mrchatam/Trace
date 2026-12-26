@@ -196,12 +196,12 @@ func TestLoopApplyNoPartialWritesOnValidationFailure(t *testing.T) {
 			Discoveries: []loop.ApplyDiscovery{{
 				ID: uuid.NewString(), Title: "ok",
 			}},
-			Uncertainties: []loop.ApplyUncertainty{{
-				ID: uuid.NewString(), Title: "",
+			PlanChanges: []loop.ApplyPlanChange{{
+				ID: "not-a-uuid",
 			}},
 		},
 	}
-	if err := loop.ValidateApplyEnvelope(env); err == nil || !strings.Contains(err.Error(), "uncertainties[0].title is required") {
+	if err := loop.ValidateApplyEnvelope(env); err == nil || !strings.Contains(err.Error(), "plan_changes[0].id") {
 		t.Fatalf("want validation error, got %v", err)
 	}
 
@@ -211,13 +211,6 @@ func TestLoopApplyNoPartialWritesOnValidationFailure(t *testing.T) {
 	}
 	if len(discoveries) != 0 {
 		t.Fatalf("partial write occurred: %+v", discoveries)
-	}
-	uncCount, err := st.CountOpenBlockingUncertaintiesByTaskID(taskID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if uncCount != 0 {
-		t.Fatalf("partial uncertainty write: count=%d", uncCount)
 	}
 	_ = ctx
 	_ = psvc

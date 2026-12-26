@@ -45,10 +45,6 @@ func (s *Server) toolLoop(ctx context.Context, _ *sdkmcp.CallToolRequest, in Loo
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := assertMCPToolAllowed(ctx, st, "trace_loop"); err != nil {
-		_ = st.Close()
-		return nil, nil, err
-	}
 	if err := st.Close(); err != nil {
 		return nil, nil, err
 	}

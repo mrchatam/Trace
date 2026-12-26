@@ -47,8 +47,6 @@ func run(args []string) int {
 		return cmdReview(root, cmdArgs)
 	case "impact":
 		return cmdImpact(root, cmdArgs)
-	case "capability":
-		return cmdCapability(root, cmdArgs)
 	case "plan":
 		return cmdPlan(root, cmdArgs)
 	case "seed":

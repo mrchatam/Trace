@@ -50,9 +50,6 @@ func cmdAdd(root string, args []string) int {
 	defer st.Close()
 	svc := domain.New(st)
 	ctx := context.Background()
-	if code := failCLIDenied(svc, "add", "add"); code != exitOK {
-		return code
-	}
 
 	var outID, outType string
 	switch kind {

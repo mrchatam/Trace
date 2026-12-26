@@ -13,7 +13,7 @@ func ServerInstructions() string {
 
 ## Read tools (compose-first — not CG single explore)
 
-When task-scoped discovery needed, rank: trace_search → trace_why → trace_impact → trace_capability
+When task-scoped discovery needed, rank: trace_search → trace_why → trace_impact
 Use progressive caps; never request full graph dump; trace_tasks all=true is hard-capped at 500.
 
 ## Optional convenience (after moat + compose-first)
@@ -21,10 +21,10 @@ Use progressive caps; never request full graph dump; trace_tasks all=true is har
 trace_explore task_id=<uuid> [query=<optional>] — unified capped read compose (task packet + search + why + neighborhood).
 Optional shortcut only; does not replace trace_tasks → trace_context moat path or manual compose for fine control.
 
-## Stale server hygiene (9/16)
+## Stale server hygiene (9/15)
 
 After rebuilding trace-mcp: call trace_version; reload Cursor MCP / restart window.
-Partial tool list (e.g. 9/16) = stale stdio process — not intentional surface reduction.
+Partial tool list (e.g. 9/15) = stale stdio process — not intentional surface reduction.
 
 ## Codegraph complement (optional)
 

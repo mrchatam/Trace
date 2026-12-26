@@ -30,9 +30,6 @@ func (s *Server) toolRecord(ctx context.Context, _ *sdkmcp.CallToolRequest, in R
 		return nil, nil, err
 	}
 	defer st.Close()
-	if err := assertMCPToolAllowed(ctx, st, "trace_record"); err != nil {
-		return nil, nil, err
-	}
 
 	rec := domain.RecordInput{
 		Type:       in.Type,
@@ -76,9 +73,6 @@ func (s *Server) toolTimeline(ctx context.Context, _ *sdkmcp.CallToolRequest, in
 		return nil, nil, err
 	}
 	defer st.Close()
-	if err := assertMCPToolAllowed(ctx, st, "trace_timeline"); err != nil {
-		return nil, nil, err
-	}
 
 	events, err := domain.New(st).Timeline(ctx, domain.TimelineInput{
 		TaskID:     in.TaskID,

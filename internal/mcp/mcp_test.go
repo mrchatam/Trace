@@ -341,28 +341,6 @@ func TestTransitionAllowDoneEmitsWarning(t *testing.T) {
 	if warn == "" || !strings.Contains(warn, "allow_done") {
 		t.Fatalf("expected non-empty allow_done warning, got %#v", env)
 	}
-	if !strings.Contains(warn, "allow_missing_caps") && !strings.Contains(warn, "missing capabilities") {
-		t.Fatalf("warning must mention missing-caps independence, got %q", warn)
-	}
-}
-
-func TestCapabilityMissingRequiresTaskParam(t *testing.T) {
-	dir := t.TempDir()
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	st.Close()
-	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
-	ctx := context.Background()
-	_, _, err = callCapability(srv, ctx, tracemcp.CapabilityInput{Action: "missing"})
-	if err == nil {
-		t.Fatal("missing without task must fail")
-	}
-	msg := err.Error()
-	if !strings.Contains(msg, "task") || !strings.Contains(msg, "trace_tasks") {
-		t.Fatalf("error should name task/task_id and hint trace_tasks: %q", msg)
-	}
 }
 
 func TestImportBoundaryNoLibraryImportsMCP(t *testing.T) {
@@ -457,12 +435,6 @@ func TestMCPInitializedOtherRootIsolated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := domain.New(stA).DecideTool(ctx, domain.DecideToolInput{
-		Slug: "mcp:trace_add", Decision: "DENIED", Reason: "planted deny A",
-	}); err != nil {
-		stA.Close()
-		t.Fatalf("DecideTool A: %v", err)
-	}
 	stA.Close()
 
 	rootB := t.TempDir()
@@ -481,26 +453,6 @@ func TestMCPInitializedOtherRootIsolated(t *testing.T) {
 		t.Fatal("expected goal id from B")
 	}
 
-	_, _, err = callAdd(srv, ctx, tracemcp.AddInput{Kind: "goal", Title: "from A"})
-	if err == nil {
-		t.Fatal("unbound add on A must remain DENIED")
-	}
-	if !strings.Contains(err.Error(), "DENIED") {
-		t.Fatalf("error should mention DENIED, got %q", err.Error())
-	}
-
-	stB2, err := store.Open(rootB)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer stB2.Close()
-	row, err := stB2.GetCapabilityToolDecisionBySlug("mcp:trace_add")
-	if err != nil {
-		t.Fatalf("B should have own allowlist row, not inherit A DENIED: %v", err)
-	}
-	if row.Decision == store.ToolDecisionDenied {
-		t.Fatalf("B inherited A's DENIED: %+v", row)
-	}
 }
 
 func TestToolNamesRegistered(t *testing.T) {
@@ -512,12 +464,12 @@ func TestToolNamesRegistered(t *testing.T) {
 	want := []string{
 		"trace_why", "trace_context", "trace_add",
 		"trace_link", "trace_transition", "trace_review",
-		"trace_tasks", "trace_capability", "trace_impact", "trace_version",
+		"trace_tasks", "trace_impact", "trace_version",
 		"trace_search", "trace_loop",
 		"trace_plan", "trace_explore",
 	}
-	if len(names) != 16 {
-		t.Fatalf("want 16 tools, got %d: %v", len(names), names)
+	if len(names) != 15 {
+		t.Fatalf("want 15 tools, got %d: %v", len(names), names)
 	}
 	for i, n := range want {
 		if names[i] != n {
@@ -560,7 +512,7 @@ func TestServerInstructionsComposeRecipe(t *testing.T) {
 	if !strings.Contains(strings.ToLower(instr), "compose") {
 		t.Fatal("instructions should mention compose-first recipe")
 	}
-	compose := []string{"trace_search", "trace_why", "trace_impact", "trace_capability"}
+	compose := []string{"trace_search", "trace_why", "trace_impact"}
 	prev := -1
 	for _, tool := range compose {
 		idx := strings.Index(instr, tool)
@@ -591,7 +543,7 @@ func TestServerInstructionsExploreOptional(t *testing.T) {
 
 func TestServerInstructionsStaleHygiene(t *testing.T) {
 	instr := tracemcp.ServerInstructions()
-	for _, want := range []string{"trace_version", "9/16", "stale", "reload"} {
+	for _, want := range []string{"trace_version", "9/15", "stale", "reload"} {
 		if !strings.Contains(instr, want) {
 			t.Fatalf("instructions missing stale hygiene token %q", want)
 		}
@@ -985,160 +937,6 @@ func TestMCPLoopGate_MatchesCLI(t *testing.T) {
 	}
 }
 
-// TestMCPUnprefixedDecideGatesCallTool: unprefixed DecideTool DENIED gates CallTool Name (DF-78).
-func TestMCPUnprefixedDecideGatesCallTool(t *testing.T) {
-	dir := t.TempDir()
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	if _, err := domain.New(st).DecideTool(ctx, domain.DecideToolInput{
-		Slug: "trace_why", Decision: "DENIED", Reason: "unprefixed deny",
-	}); err != nil {
-		st.Close()
-		t.Fatalf("DecideTool: %v", err)
-	}
-	st.Close()
-
-	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
-	_, _, err = callWhy(srv, ctx, tracemcp.WhyInput{
-		EntityType: domain.EntityTask, ID: "00000000-0000-0000-0000-000000000001",
-	})
-	if err == nil {
-		t.Fatal("CallTool must fail when unprefixed trace_why was DENIED")
-	}
-	if !strings.Contains(err.Error(), "DENIED") {
-		t.Fatalf("error should mention DENIED, got %q", err.Error())
-	}
-
-	st2, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st2.Close()
-	row, err := st2.GetCapabilityToolDecisionBySlug("mcp:trace_why")
-	if err != nil {
-		t.Fatalf("canonical mcp:trace_why row: %v", err)
-	}
-	if row.Decision == store.ToolDecisionAutoAllowed {
-		t.Fatal("must not AUTO_ALLOW mcp:trace_why after unprefixed DENIED")
-	}
-	if row.Decision != store.ToolDecisionDenied {
-		t.Fatalf("mcp:trace_why decision: got %q want DENIED", row.Decision)
-	}
-}
-
-// TestCLIAddDeniedDoesNotBlockMCPAdd: cli:add DENIED must not gate CallTool trace_add.
-func TestCLIAddDeniedDoesNotBlockMCPAdd(t *testing.T) {
-	dir := t.TempDir()
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	if _, err := domain.New(st).DecideTool(ctx, domain.DecideToolInput{
-		Slug: "cli:add", Decision: "DENIED", Reason: "shell lockdown",
-	}); err != nil {
-		st.Close()
-		t.Fatalf("DecideTool cli:add: %v", err)
-	}
-	st.Close()
-
-	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
-	res, _, err := callAdd(srv, ctx, tracemcp.AddInput{Kind: "goal", Title: "from MCP"})
-	if err != nil {
-		t.Fatalf("CallTool trace_add must succeed when only cli:add is DENIED: %v", err)
-	}
-	var m map[string]any
-	if err := json.Unmarshal([]byte(mustText(t, res)), &m); err != nil {
-		t.Fatal(err)
-	}
-	if m["ok"] != true {
-		t.Fatalf("add payload: %v", m)
-	}
-
-	st2, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st2.Close()
-	cliRow, err := st2.GetCapabilityToolDecisionBySlug("cli:add")
-	if err != nil {
-		t.Fatalf("cli:add row: %v", err)
-	}
-	if cliRow.Decision != store.ToolDecisionDenied {
-		t.Fatalf("cli:add must stay DENIED, got %q", cliRow.Decision)
-	}
-	mcpRow, err := st2.GetCapabilityToolDecisionBySlug("mcp:trace_add")
-	if err != nil {
-		t.Fatalf("expected durable AUTO_ALLOWED mcp:trace_add: %v", err)
-	}
-	if mcpRow.Decision != store.ToolDecisionAutoAllowed {
-		t.Fatalf("mcp:trace_add want AUTO_ALLOWED got %q", mcpRow.Decision)
-	}
-}
-
-// TestMCPAssertDeniedBlocksCallTool: DecideTool DENIED on a builtin slug blocks CallTool.
-func TestMCPAssertDeniedBlocksCallTool(t *testing.T) {
-	dir := t.TempDir()
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	slug := "mcp:trace_why"
-	if _, err := domain.New(st).DecideTool(ctx, domain.DecideToolInput{
-		Slug: slug, Decision: "DENIED", Reason: "planted deny",
-	}); err != nil {
-		st.Close()
-		t.Fatalf("DecideTool: %v", err)
-	}
-	st.Close()
-
-	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
-	_, _, err = callWhy(srv, ctx, tracemcp.WhyInput{
-		EntityType: domain.EntityTask, ID: "00000000-0000-0000-0000-000000000001",
-	})
-	if err == nil {
-		t.Fatal("CallTool must fail when mcp:trace_why is DENIED")
-	}
-	if !strings.Contains(err.Error(), "DENIED") {
-		t.Fatalf("error should mention DENIED, got %q", err.Error())
-	}
-}
-
-// TestMCPAssertBuiltinAutoAllowedSucceeds: fresh project DB; builtin CallTool succeeds via AUTO_ALLOWED.
-func TestMCPAssertBuiltinAutoAllowedSucceeds(t *testing.T) {
-	dir := t.TempDir()
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	st.Close()
-
-	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
-	ctx := context.Background()
-	// trace_version deliberately does not run the capability gate (it is the
-	// stale-server probe), so the AUTO_ALLOW durability check uses a gated tool.
-	if _, _, err := callTasks(srv, ctx, tracemcp.TasksInput{}); err != nil {
-		t.Fatalf("builtin CallTool should AUTO_ALLOW: %v", err)
-	}
-
-	st2, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st2.Close()
-	row, err := st2.GetCapabilityToolDecisionBySlug("mcp:trace_tasks")
-	if err != nil {
-		t.Fatalf("expected durable AUTO_ALLOWED row: %v", err)
-	}
-	if row.Decision != store.ToolDecisionAutoAllowed {
-		t.Fatalf("want AUTO_ALLOWED got %q", row.Decision)
-	}
-}
-
 // TestVersionAnswersWithoutStore is the #152 proof: the stale-server probe must
 // work on an uninitialized project, report that fact honestly, and create
 // nothing on disk.
@@ -1262,98 +1060,6 @@ func TestTraceTasksParity(t *testing.T) {
 	}
 }
 
-func TestTraceCapabilityActions(t *testing.T) {
-	dir := t.TempDir()
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	svc := domain.New(st)
-	ctx := context.Background()
-	task, err := svc.CreateTask(ctx, domain.TaskInput{Title: "Cap task"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	st.Close()
-
-	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
-
-	decl, _, err := callCapability(srv, ctx, tracemcp.CapabilityInput{
-		Action: "declare", Kind: "MCP", Slug: "mcp:demo", Title: "Demo", Status: "UNAVAILABLE",
-	})
-	if err != nil {
-		t.Fatalf("declare: %v", err)
-	}
-	capID := mustOKID(t, mustText(t, decl))
-
-	listRes, _, err := callCapability(srv, ctx, tracemcp.CapabilityInput{Action: "list"})
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
-	var listEnv map[string]any
-	if err := json.Unmarshal([]byte(mustText(t, listRes)), &listEnv); err != nil {
-		t.Fatal(err)
-	}
-	caps, ok := listEnv["capabilities"].([]any)
-	if !ok || len(caps) != 1 {
-		t.Fatalf("list: %v", listEnv)
-	}
-	row := caps[0].(map[string]any)
-	for _, k := range []string{"id", "kind", "slug", "title", "status"} {
-		if _, ok := row[k]; !ok {
-			t.Fatalf("list row missing %q: %v", k, row)
-		}
-	}
-	if _, ok := row["ID"]; ok {
-		t.Fatalf("PascalCase leaked: %v", row)
-	}
-
-	_, _, err = callCapability(srv, ctx, tracemcp.CapabilityInput{
-		Action: "require", TaskID: task.ID, Capability: "mcp:demo",
-	})
-	if err != nil {
-		t.Fatalf("require: %v", err)
-	}
-
-	missRes, _, err := callCapability(srv, ctx, tracemcp.CapabilityInput{
-		Action: "missing", TaskID: task.ID,
-	})
-	if err != nil {
-		t.Fatalf("missing: %v", err)
-	}
-	var missEnv map[string]any
-	if err := json.Unmarshal([]byte(mustText(t, missRes)), &missEnv); err != nil {
-		t.Fatal(err)
-	}
-	missing, ok := missEnv["missing"].([]any)
-	if !ok || len(missing) != 1 {
-		t.Fatalf("missing: %v", missEnv)
-	}
-	mrow := missing[0].(map[string]any)
-	if mrow["id"] != capID || mrow["slug"] != "mcp:demo" {
-		t.Fatalf("missing row: %v", mrow)
-	}
-
-	_, _, err = callCapability(srv, ctx, tracemcp.CapabilityInput{
-		Action: "unrequire", TaskID: task.ID, Capability: capID,
-	})
-	if err != nil {
-		t.Fatalf("unrequire: %v", err)
-	}
-	missRes, _, err = callCapability(srv, ctx, tracemcp.CapabilityInput{
-		Action: "missing", TaskID: task.ID,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal([]byte(mustText(t, missRes)), &missEnv); err != nil {
-		t.Fatal(err)
-	}
-	if n, _ := missEnv["count"].(float64); n != 0 {
-		t.Fatalf("after unrequire count=%v", missEnv["count"])
-	}
-}
-
 func TestTraceVersion(t *testing.T) {
 	dir := t.TempDir()
 	st, err := store.Open(dir)
@@ -1388,8 +1094,8 @@ func TestTraceVersion(t *testing.T) {
 
 func TestRegisteredToolNames_IncludesTracePlan(t *testing.T) {
 	names := tracemcp.RegisteredToolNames()
-	if len(names) != 16 {
-		t.Fatalf("want 16 tools, got %d", len(names))
+	if len(names) != 15 {
+		t.Fatalf("want 15 tools, got %d", len(names))
 	}
 	if names[len(names)-3] != "trace_explore" {
 		t.Fatalf("third-last tool=%q want trace_explore", names[len(names)-3])
@@ -1572,65 +1278,6 @@ func TestMCPTraceImpactReport(t *testing.T) {
 		t.Fatalf("PascalCase ImpactClass: %s", text)
 	}
 
-	st2, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st2.Close()
-	row, err := st2.GetCapabilityToolDecisionBySlug("mcp:trace_impact")
-	if err != nil {
-		t.Fatalf("expected AUTO_ALLOWED row after CallTool: %v", err)
-	}
-	if row.Decision != store.ToolDecisionAutoAllowed {
-		t.Fatalf("want AUTO_ALLOWED got %q", row.Decision)
-	}
-}
-
-// TestMCPImpactDeniedBlocksCallTool locks DF-72: DENIED mcp:trace_impact fails closed.
-func TestMCPImpactDeniedBlocksCallTool(t *testing.T) {
-	dir := t.TempDir()
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	svc := domain.New(st)
-	dec, err := svc.CreateDecision(ctx, domain.DecisionInput{Title: "gated"})
-	if err != nil {
-		st.Close()
-		t.Fatal(err)
-	}
-	if _, err := svc.DecideTool(ctx, domain.DecideToolInput{
-		Slug: "mcp:trace_impact", Decision: "DENIED", Reason: "planted deny",
-	}); err != nil {
-		st.Close()
-		t.Fatalf("DecideTool: %v", err)
-	}
-	st.Close()
-
-	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
-	_, _, err = callImpact(srv, ctx, tracemcp.ImpactInput{
-		Action: "report", Decision: dec.ID,
-	})
-	if err == nil {
-		t.Fatal("CallTool must fail when mcp:trace_impact is DENIED")
-	}
-	if !strings.Contains(err.Error(), "DENIED") {
-		t.Fatalf("error should mention DENIED, got %q", err.Error())
-	}
-
-	st2, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st2.Close()
-	findings, err := domain.New(st2).ListImpactFindings(ctx, dec.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(findings) != 0 {
-		t.Fatalf("DENIED report must not write findings, got %+v", findings)
-	}
 }
 
 // --- helpers that invoke unexported tool methods via exported input types ---
@@ -1657,9 +1304,6 @@ func callReview(s *tracemcp.Server, ctx context.Context, in tracemcp.ReviewInput
 }
 func callTasks(s *tracemcp.Server, ctx context.Context, in tracemcp.TasksInput) (any, any, error) {
 	return tracemcp.CallTasks(s, ctx, in)
-}
-func callCapability(s *tracemcp.Server, ctx context.Context, in tracemcp.CapabilityInput) (any, any, error) {
-	return tracemcp.CallCapability(s, ctx, in)
 }
 func callVersion(s *tracemcp.Server, ctx context.Context, in tracemcp.VersionInput) (any, any, error) {
 	return tracemcp.CallVersion(s, ctx, in)

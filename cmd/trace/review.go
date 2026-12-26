@@ -88,9 +88,6 @@ func cmdReviewGet(root string, args []string) int {
 	}
 	defer st.Close()
 	svc := domain.New(st)
-	if code := failCLIDenied(svc, "review", "review"); code != exitOK {
-		return code
-	}
 	r, err := svc.GetReview(context.Background(), *id)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "review: %v\n", err)
@@ -131,9 +128,6 @@ func cmdReviewList(root string, args []string) int {
 	}
 	defer st.Close()
 	svc := domain.New(st)
-	if code := failCLIDenied(svc, "review", "review"); code != exitOK {
-		return code
-	}
 	ctx := context.Background()
 
 	filt := store.ReviewListFilter{TaskID: *taskID, Cursor: *cursor}
@@ -198,9 +192,6 @@ func cmdReviewCreate(root string, args []string) int {
 	}
 	defer st.Close()
 	svc := domain.New(st)
-	if code := failCLIDenied(svc, "review", "review"); code != exitOK {
-		return code
-	}
 	ctx := context.Background()
 
 	r, err := svc.CreateReview(ctx, domain.ReviewInput{
@@ -266,9 +257,6 @@ func cmdReviewSet(root string, args []string) int {
 	}
 	defer st.Close()
 	svc := domain.New(st)
-	if code := failCLIDenied(svc, "review", "review"); code != exitOK {
-		return code
-	}
 	err = svc.SetReviewResult(context.Background(), *id, strings.ToUpper(*result), domain.ReviewResultOptions{
 		Actor: *actor, Reason: *reason,
 	})
@@ -325,9 +313,6 @@ func cmdReviewResidualAdd(root string, args []string) int {
 	}
 	defer st.Close()
 	svc := domain.New(st)
-	if code := failCLIDenied(svc, "review", "review"); code != exitOK {
-		return code
-	}
 	res, err := svc.AddResidual(context.Background(), *reviewID, domain.ResidualInput{
 		Code: *code, Body: *body, Severity: *severity,
 	})
@@ -367,9 +352,6 @@ func cmdReviewResidualList(root string, args []string) int {
 	}
 	defer st.Close()
 	svc := domain.New(st)
-	if code := failCLIDenied(svc, "review", "review"); code != exitOK {
-		return code
-	}
 	ctx := context.Background()
 
 	var list []store.ReviewResidual

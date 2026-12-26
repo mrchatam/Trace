@@ -40,16 +40,15 @@ type LinkInput struct {
 
 // TransitionInput mirrors `trace transition --task --to --reason`.
 type TransitionInput struct {
-	Project          string   `json:"project,omitempty" jsonschema:"optional project root override"`
-	TaskID           string   `json:"task_id" jsonschema:"task UUID"`
-	ToState          string   `json:"to_state" jsonschema:"target work_state"`
-	Actor            string   `json:"actor,omitempty" jsonschema:"actor; default mcp (not authorization)"`
-	Reason           string   `json:"reason" jsonschema:"reason (required non-empty)"`
-	AllowDone        bool     `json:"allow_done,omitempty" jsonschema:"AllowDoneWithoutReview escape hatch (emits warning); does not bypass missing caps (use allow_missing_caps)"`
-	AsOperator       bool     `json:"as_operator,omitempty" jsonschema:"AllowOperatorDone; conscious claim flag≠identity / not verified operator identity; required with Review PASS; Actor ≠ auth"`
-	AllowMissingCaps bool     `json:"allow_missing_caps,omitempty" jsonschema:"AllowMissingCapabilities override"`
-	EvidenceIDs      []string `json:"evidence_ids,omitempty" jsonschema:"evidence ids (do not alone authorize DONE)"`
-	Enforce          bool     `json:"enforce,omitempty" jsonschema:"run GateForDone before DONE (also honored via .trace/config.json enforce warn|strict)"`
+	Project     string   `json:"project,omitempty" jsonschema:"optional project root override"`
+	TaskID      string   `json:"task_id" jsonschema:"task UUID"`
+	ToState     string   `json:"to_state" jsonschema:"target work_state"`
+	Actor       string   `json:"actor,omitempty" jsonschema:"actor; default mcp (not authorization)"`
+	Reason      string   `json:"reason" jsonschema:"reason (required non-empty)"`
+	AllowDone   bool     `json:"allow_done,omitempty" jsonschema:"AllowDoneWithoutReview escape hatch (emits warning); does not bypass missing caps (use allow_missing_caps)"`
+	AsOperator  bool     `json:"as_operator,omitempty" jsonschema:"AllowOperatorDone; conscious claim flag≠identity / not verified operator identity; required with Review PASS; Actor ≠ auth"`
+	EvidenceIDs []string `json:"evidence_ids,omitempty" jsonschema:"evidence ids (do not alone authorize DONE)"`
+	Enforce     bool     `json:"enforce,omitempty" jsonschema:"run GateForDone before DONE (also honored via .trace/config.json enforce warn|strict)"`
 }
 
 // ReviewInput mirrors `trace review create|set`.
@@ -85,9 +84,6 @@ func (s *Server) toolAdd(ctx context.Context, _ *sdkmcp.CallToolRequest, in AddI
 		return nil, nil, err
 	}
 	defer st.Close()
-	if err := assertMCPToolAllowed(ctx, st, "trace_add"); err != nil {
-		return nil, nil, err
-	}
 	svc := domain.New(st)
 
 	// Fail closed on an existing id: an explicit id is a claim about identity,
@@ -224,9 +220,6 @@ func (s *Server) toolLink(ctx context.Context, _ *sdkmcp.CallToolRequest, in Lin
 		return nil, nil, err
 	}
 	defer st.Close()
-	if err := assertMCPToolAllowed(ctx, st, "trace_link"); err != nil {
-		return nil, nil, err
-	}
 	svc := domain.New(st)
 	meta := domain.LinkMeta{SourceType: in.SourceType}
 
@@ -275,9 +268,6 @@ func (s *Server) toolTransition(ctx context.Context, _ *sdkmcp.CallToolRequest, 
 		return nil, nil, err
 	}
 	defer st.Close()
-	if err := assertMCPToolAllowed(ctx, st, "trace_transition"); err != nil {
-		return nil, nil, err
-	}
 	svc := domain.New(st)
 
 	load := config.LoadEnforceModeDetail(abs)
@@ -308,19 +298,18 @@ func (s *Server) toolTransition(ctx context.Context, _ *sdkmcp.CallToolRequest, 
 	}
 
 	err = svc.TransitionTask(ctx, in.TaskID, in.ToState, domain.TransitionOptions{
-		Actor:                    actor,
-		Reason:                   in.Reason,
-		EvidenceIDs:              in.EvidenceIDs,
-		AllowDoneWithoutReview:   in.AllowDone,
-		AllowOperatorDone:        in.AsOperator,
-		AllowMissingCapabilities: in.AllowMissingCaps,
+		Actor:                  actor,
+		Reason:                 in.Reason,
+		EvidenceIDs:            in.EvidenceIDs,
+		AllowDoneWithoutReview: in.AllowDone,
+		AllowOperatorDone:      in.AsOperator,
 	})
 	if err != nil {
 		return nil, nil, wrapToolErr("trace_transition", err)
 	}
 	out := map[string]any{"ok": true, "task": in.TaskID, "to": in.ToState}
 	if in.AllowDone {
-		out["warning"] = "allow_done escape hatch used; Review PASS and as_operator were bypassed; missing capabilities still need allow_missing_caps"
+		out["warning"] = "allow_done escape hatch used; Review PASS and as_operator were bypassed"
 	}
 	if len(warnings) > 0 {
 		out["warnings"] = warnings
@@ -335,10 +324,6 @@ func (s *Server) toolTransition(ctx context.Context, _ *sdkmcp.CallToolRequest, 
 func (s *Server) toolReview(ctx context.Context, _ *sdkmcp.CallToolRequest, in ReviewInput) (*sdkmcp.CallToolResult, any, error) {
 	_, st, err := s.openStore(in.Project)
 	if err != nil {
-		return nil, nil, err
-	}
-	if err := assertMCPToolAllowed(ctx, st, "trace_review"); err != nil {
-		_ = st.Close()
 		return nil, nil, err
 	}
 	if err := st.Close(); err != nil {

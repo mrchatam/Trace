@@ -253,12 +253,6 @@ func evaluateDone(
 		return false, []Violation{*pre}, nil
 	}
 
-	if gc.inputs.BlockingUncertaintyCount > 0 {
-		return false, []Violation{prematureViolationWithReason(gateFor, taskID, deliberation.PhaseInvestigate, gc.stopped,
-			string(deliberation.ReasonBlockingUncertainty),
-			fmt.Sprintf("done blocked: recommended phase INVESTIGATE (%s)", deliberation.ReasonBlockingUncertainty))}, nil
-	}
-
 	// Phase closure must not sign off on a graph smaller than the tree: work
 	// recorded into a truncated index is evidence about files the graph does
 	// not contain (D1: a consumer repo lost 20 of 145 files across 7 phases

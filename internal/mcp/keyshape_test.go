@@ -43,10 +43,9 @@ func walkJSON(t *testing.T, label, path string, v any) {
 
 // keyShapeFixture holds the ids the sweep needs after seeding.
 type keyShapeFixture struct {
-	taskIDs  []string
-	goalID   string
-	changeID string
-	scopeID  string
+	taskIDs []string
+	goalID  string
+	scopeID string
 }
 
 // TestNoToolResponseKeyContainsUppercase sweeps every tool reachable on a
@@ -68,14 +67,6 @@ func TestNoToolResponseKeyContainsUppercase(t *testing.T) {
 		}},
 		{"trace_tasks filtered", func() (any, any, error) {
 			return tracemcp.CallTasks(srv, ctx, tracemcp.TasksInput{WorkState: "PENDING"})
-		}},
-		{"trace_capability list", func() (any, any, error) {
-			return tracemcp.CallCapability(srv, ctx, tracemcp.CapabilityInput{Action: "list"})
-		}},
-		{"trace_capability missing", func() (any, any, error) {
-			return tracemcp.CallCapability(srv, ctx, tracemcp.CapabilityInput{
-				Action: "missing", TaskID: fx.taskIDs[0],
-			})
 		}},
 		{"trace_search", func() (any, any, error) {
 			return tracemcp.CallSearch(srv, ctx, tracemcp.SearchInput{Query: "keyshape"})
@@ -166,23 +157,6 @@ func seedKeyShapeFixture(t *testing.T, dir string) keyShapeFixture {
 		t.Fatal(err)
 	}
 
-	// A change with a path, for trace_changes show and search hits.
-	change, err := svc.CreateChange(ctx, domain.ChangeInput{
-		TaskID: taskID,
-		Reason: "keyshape change body",
-		Paths:  []domain.ChangePathInput{{Path: "pkg/keyshape.go", Status: "M"}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// A capability, so trace_capability has a row.
-	if _, err := st.UpsertCapability(store.Capability{
-		Kind: "MCP", Slug: "mcp:demo", Title: "Demo", Status: store.CapabilityStatusAvailable,
-	}); err != nil {
-		t.Fatal(err)
-	}
-
 	// An indexed file, so trace_impact walk resolves its seed.
 	if _, err := st.UpsertFile("pkg/keyshape.go", "hash-keyshape", nil); err != nil {
 		t.Fatal(err)
@@ -202,10 +176,9 @@ func seedKeyShapeFixture(t *testing.T, dir string) keyShapeFixture {
 	}
 
 	return keyShapeFixture{
-		taskIDs:  []string{taskID, second.ID},
-		goalID:   goalID,
-		changeID: change.ID,
-		scopeID:  scope.ID,
+		taskIDs: []string{taskID, second.ID},
+		goalID:  goalID,
+		scopeID: scope.ID,
 	}
 }
 

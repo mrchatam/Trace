@@ -82,15 +82,6 @@ type WhyTraceStep struct {
 	EdgeProvenance string `json:"edge_provenance,omitempty"`
 }
 
-// CapabilityRef is a compact capability pointer for packet attach (not full catalog).
-type CapabilityRef struct {
-	ID     string `json:"id"`
-	Kind   string `json:"kind"`
-	Slug   string `json:"slug"`
-	Title  string `json:"title,omitempty"`
-	Status string `json:"status"`
-}
-
 // IntentSummary is compact G9 metadata on a context packet (omitted when empty).
 type IntentSummary struct {
 	Keywords string `json:"keywords,omitempty"`
@@ -100,21 +91,19 @@ type IntentSummary struct {
 
 // Packet is the progressive context packet (JSON canonical).
 type Packet struct {
-	SchemaVersion        string                  `json:"schema_version"`
-	Layer                int                     `json:"layer"` // highest included layer (0..3)
-	TaskID               string                  `json:"task_id"`
-	GeneratedAt          time.Time               `json:"generated_at"`
-	Budget               Budget                  `json:"budget"`
-	Warnings             []string                `json:"warnings,omitempty"`
-	IntentSummary        *IntentSummary          `json:"intent_summary,omitempty"`
-	IndexHonesty         *IndexHonesty           `json:"index_honesty,omitempty"`
-	GraphSyncHonesty     *GraphSyncHonesty       `json:"graph_sync_honesty,omitempty"`
-	Items                []Item                  `json:"items"`
-	WhyTrace             []WhyTraceStep          `json:"why_trace,omitempty"`
-	RequiredCapabilities []CapabilityRef         `json:"required_capabilities,omitempty"`
-	MissingCapabilities  []CapabilityRef         `json:"missing_capabilities,omitempty"`
-	Impact               []domain.DecisionImpact `json:"impact,omitempty"`
-	markdown             string                  // cached render when requested
+	SchemaVersion    string                  `json:"schema_version"`
+	Layer            int                     `json:"layer"` // highest included layer (0..3)
+	TaskID           string                  `json:"task_id"`
+	GeneratedAt      time.Time               `json:"generated_at"`
+	Budget           Budget                  `json:"budget"`
+	Warnings         []string                `json:"warnings,omitempty"`
+	IntentSummary    *IntentSummary          `json:"intent_summary,omitempty"`
+	IndexHonesty     *IndexHonesty           `json:"index_honesty,omitempty"`
+	GraphSyncHonesty *GraphSyncHonesty       `json:"graph_sync_honesty,omitempty"`
+	Items            []Item                  `json:"items"`
+	WhyTrace         []WhyTraceStep          `json:"why_trace,omitempty"`
+	Impact           []domain.DecisionImpact `json:"impact,omitempty"`
+	markdown         string                  // cached render when requested
 }
 
 // FormatBothWarning is emitted when callers request format=both (prefer json).
@@ -261,22 +250,5 @@ func RenderMarkdown(p Packet) string {
 		b.WriteString("\n")
 	}
 
-	if len(p.RequiredCapabilities) > 0 || len(p.MissingCapabilities) > 0 {
-		fmt.Fprintf(&b, "## Capabilities\n\n")
-		if len(p.RequiredCapabilities) > 0 {
-			fmt.Fprintf(&b, "### Required\n\n")
-			for _, c := range p.RequiredCapabilities {
-				fmt.Fprintf(&b, "- `%s` (%s) status=%s %s\n", c.Slug, c.Kind, c.Status, c.Title)
-			}
-			b.WriteString("\n")
-		}
-		if len(p.MissingCapabilities) > 0 {
-			fmt.Fprintf(&b, "### Missing\n\n")
-			for _, c := range p.MissingCapabilities {
-				fmt.Fprintf(&b, "- `%s` (%s) status=%s %s\n", c.Slug, c.Kind, c.Status, c.Title)
-			}
-			b.WriteString("\n")
-		}
-	}
 	return b.String()
 }

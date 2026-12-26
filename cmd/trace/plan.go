@@ -8,7 +8,6 @@ import (
 	"os"
 	"strings"
 
-	"github.com/mrchatam/Trace/internal/domain"
 	"github.com/mrchatam/Trace/internal/planner"
 	"github.com/mrchatam/Trace/internal/store"
 )
@@ -514,10 +513,6 @@ func openPlanner(root string) (*planner.Service, *store.Store, int) {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "plan: %v\n", err)
 		return nil, nil, exitFail
-	}
-	if code := failCLIDenied(domain.New(st), "plan", "plan"); code != exitOK {
-		st.Close()
-		return nil, nil, code
 	}
 	return planner.New(st), st, exitOK
 }

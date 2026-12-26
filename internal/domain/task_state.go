@@ -96,22 +96,6 @@ func (s *Service) TransitionTask(ctx context.Context, taskID, toWorkState string
 		return &ErrInvalidTransition{From: from, To: toWorkState, Reason: "edge not in legal graph"}
 	}
 
-	// DF-24: fail-closed when any required capability is missing (unless override).
-	if !opts.AllowMissingCapabilities {
-		missing, err := s.MissingCapabilities(ctx, taskID)
-		if err != nil {
-			return err
-		}
-		if len(missing) > 0 {
-			return &ErrInvalidTransition{
-				From: from,
-				To:   toWorkState,
-				Reason: "missing required capabilities; declare AVAILABLE or pass AllowMissingCapabilities " +
-					"(--allow-missing-caps / allow_missing_caps)",
-			}
-		}
-	}
-
 	var passReviewID string
 	if toWorkState == store.WorkStateDone {
 		if !opts.AllowDoneWithoutReview {
@@ -172,9 +156,6 @@ func (s *Service) TransitionTask(ctx context.Context, taskID, toWorkState string
 	}
 	if opts.AllowOperatorDone {
 		payloadMap["allow_operator_done"] = true
-	}
-	if opts.AllowMissingCapabilities {
-		payloadMap["allow_missing_capabilities"] = true
 	}
 	payload, _ := json.Marshal(payloadMap)
 

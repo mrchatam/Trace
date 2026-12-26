@@ -166,7 +166,7 @@ func (e *Engine) Neighborhood(ctx context.Context, opts NeighborhoodOpts) (*Boun
 func (e *Engine) resolveCenter(id string) (entityType string, hit Hit, err error) {
 	types := []string{
 		"task", "goal", "decision", "assumption", "discovery", "plan_change",
-		"claim", "evidence", "review", "capability", "change", "regression",
+		"claim", "evidence", "review",
 	}
 	for _, typ := range types {
 		h, lerr := e.lookupEntity(typ, id, ReasonExactID, 0, 1.0)

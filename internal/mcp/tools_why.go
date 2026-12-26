@@ -28,9 +28,6 @@ func (s *Server) toolWhy(ctx context.Context, _ *sdkmcp.CallToolRequest, in WhyI
 		return nil, nil, err
 	}
 	defer st.Close()
-	if err := assertMCPToolAllowed(ctx, st, "trace_why"); err != nil {
-		return nil, nil, err
-	}
 
 	eng := retrieval.New(st)
 	if repo, rerr := tryOpenGit(abs, st); rerr == nil {

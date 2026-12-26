@@ -46,9 +46,6 @@ func cmdRecord(root string, args []string) int {
 	}
 	defer st.Close()
 	svc := domain.New(st)
-	if code := failCLIDenied(svc, "record", "record"); code != exitOK {
-		return code
-	}
 
 	in := domain.RecordInput{
 		Type:       *typ,
@@ -104,9 +101,6 @@ func cmdTimeline(root string, args []string) int {
 	}
 	defer st.Close()
 	svc := domain.New(st)
-	if code := failCLIDenied(svc, "timeline", "timeline"); code != exitOK {
-		return code
-	}
 
 	events, err := svc.Timeline(context.Background(), domain.TimelineInput{
 		TaskID:     *taskID,

@@ -43,9 +43,6 @@ func cmdLink(root string, args []string) int {
 	defer st.Close()
 	svc := domain.New(st)
 	ctx := context.Background()
-	if code := failCLIDenied(svc, "link", "link"); code != exitOK {
-		return code
-	}
 	meta := domain.LinkMeta{SourceType: *sourceType}
 
 	switch rel {

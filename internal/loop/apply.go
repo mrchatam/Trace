@@ -35,32 +35,10 @@ type ApplySeed struct {
 }
 
 type ApplyWrites struct {
-	Discoveries   []ApplyDiscovery   `json:"discoveries"`
-	PlanChanges   []ApplyPlanChange  `json:"plan_changes"`
-	SpawnedTasks  []ApplySpawnedTask `json:"spawned_tasks"`
-	Stop          *ApplyStop         `json:"stop,omitempty"`
-	Uncertainties []ApplyUncertainty `json:"uncertainties"`
-	Hypotheses    []ApplyHypothesis  `json:"hypotheses"`
-}
-
-type ApplyUncertainty struct {
-	ID       string      `json:"id"`
-	Title    string      `json:"title"`
-	Body     string      `json:"body,omitempty"`
-	Severity string      `json:"severity,omitempty"`
-	Status   string      `json:"status,omitempty"`
-	Kind     string      `json:"kind,omitempty"`
-	TaskID   string      `json:"task_id,omitempty"`
-	Links    []ApplyLink `json:"links,omitempty"`
-}
-
-type ApplyHypothesis struct {
-	ID            string      `json:"id"`
-	Title         string      `json:"title"`
-	Body          string      `json:"body,omitempty"`
-	EvidenceIDs   []string    `json:"evidence_ids,omitempty"`
-	UncertaintyID string      `json:"uncertainty_id,omitempty"`
-	Links         []ApplyLink `json:"links,omitempty"`
+	Discoveries  []ApplyDiscovery   `json:"discoveries"`
+	PlanChanges  []ApplyPlanChange  `json:"plan_changes"`
+	SpawnedTasks []ApplySpawnedTask `json:"spawned_tasks"`
+	Stop         *ApplyStop         `json:"stop,omitempty"`
 }
 
 type ApplyDiscovery struct {
@@ -245,22 +223,6 @@ func ValidateApplyEnvelope(env ApplyEnvelope) error {
 			}
 		}
 	}
-	for i, u := range env.Writes.Uncertainties {
-		if err := requireUUID(fmt.Sprintf("writes.uncertainties[%d].id", i), u.ID); err != nil {
-			problems = append(problems, err.Error())
-		}
-		if strings.TrimSpace(u.Title) == "" && strings.TrimSpace(u.Status) != store.UncertaintyStatusResolved {
-			problems = append(problems, fmt.Sprintf("writes.uncertainties[%d].title is required", i))
-		}
-	}
-	for i, h := range env.Writes.Hypotheses {
-		if err := requireUUID(fmt.Sprintf("writes.hypotheses[%d].id", i), h.ID); err != nil {
-			problems = append(problems, err.Error())
-		}
-		if strings.TrimSpace(h.Title) == "" {
-			problems = append(problems, fmt.Sprintf("writes.hypotheses[%d].title is required", i))
-		}
-	}
 	if len(problems) > 0 {
 		return fmt.Errorf("loop apply: %s", strings.Join(problems, "; "))
 	}
@@ -434,10 +396,6 @@ func Apply(ctx context.Context, st *store.Store, plan *planner.Service, env Appl
 			out.Saturated = false
 		}
 		out.Replay = false
-
-		if err := applyCognitiveWrites(ctx, txDom, txSt, env.Seed, env.Writes); err != nil {
-			return err
-		}
 
 		// Persist consecutive counter before transition so ApplyTransition preserves it.
 		dRow, err := ensureDeliberationRow(txSt, env.Seed.TaskID, env.Seed.GoalID)

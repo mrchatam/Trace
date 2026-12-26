@@ -213,67 +213,6 @@ func TestSanitizeFTSQueryPunctuationClass(t *testing.T) {
 	}
 }
 
-func TestSyncEntityFTSUncertainty(t *testing.T) {
-	s, _ := openTempStore(t)
-
-	u, err := s.UpsertUncertainty(Uncertainty{
-		Title: "zephyrftsuncertainty token",
-		Body:  "indexed on upsert",
-	})
-	if err != nil {
-		t.Fatalf("UpsertUncertainty: %v", err)
-	}
-
-	hits, err := s.SearchFTS("zephyrftsuncertainty", 10)
-	if err != nil {
-		t.Fatalf("SearchFTS: %v", err)
-	}
-	found := false
-	for _, h := range hits {
-		if h.EntityType == "uncertainty" && h.EntityID == u.ID {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("expected uncertainty in FTS after upsert, got %+v", hits)
-	}
-}
-
-func TestRebuildFTSIncludesP20Types(t *testing.T) {
-	s, _ := openTempStore(t)
-
-	u, err := s.UpsertUncertainty(Uncertainty{
-		Title: "zephyrrebuilduncertainty token",
-		Body:  "must survive rebuild",
-	})
-	if err != nil {
-		t.Fatalf("UpsertUncertainty: %v", err)
-	}
-
-	if _, err := s.db.Exec(`DELETE FROM fts_docs`); err != nil {
-		t.Fatalf("clear fts: %v", err)
-	}
-	if err := s.RebuildFTS(); err != nil {
-		t.Fatalf("RebuildFTS: %v", err)
-	}
-
-	hits, err := s.SearchFTS("zephyrrebuilduncertainty", 10)
-	if err != nil {
-		t.Fatalf("SearchFTS: %v", err)
-	}
-	found := false
-	for _, h := range hits {
-		if h.EntityType == "uncertainty" && h.EntityID == u.ID {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("expected uncertainty after RebuildFTS, got %+v", hits)
-	}
-}
-
 func TestSearchFTSSlashInQuery(t *testing.T) {
 	for _, title := range []string{"GET /notes", "GET /notes/search"} {
 		t.Run(title, func(t *testing.T) {

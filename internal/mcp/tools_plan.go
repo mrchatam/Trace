@@ -30,10 +30,6 @@ func (s *Server) toolPlan(ctx context.Context, _ *sdkmcp.CallToolRequest, in Pla
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := assertMCPToolAllowed(ctx, st, "trace_plan"); err != nil {
-		_ = st.Close()
-		return nil, nil, err
-	}
 	defer st.Close()
 
 	psvc := planner.New(st)

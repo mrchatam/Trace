@@ -21,20 +21,8 @@ func setupVerificationDebtFixture(t *testing.T, dir string) (goalID, taskID stri
 	goalID = addGoalForLoopTest(t, dir, "Goal")
 	taskID = addTaskForLoopTest(t, dir, goalID, "Debt task")
 	createCurrentDeepPlanForLoopTest(t, dir, goalID)
-	markPlanCritiquedForLoopTest(t, dir, taskID, goalID)
+	// Plan left uncritiqued: gate blocks done/export.
 
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	svc := domain.New(st)
-	if _, err := svc.CreateChange(context.Background(), domain.ChangeInput{
-		TaskID: taskID, GitCommit: "abc1234",
-		Paths: []domain.ChangePathInput{{Path: "main.go"}},
-	}); err != nil {
-		t.Fatal(err)
-	}
 	return goalID, taskID
 }
 
@@ -56,12 +44,6 @@ func setupCleanFullCycleFixture(t *testing.T, dir string) (goalID, taskID string
 	svc := domain.New(st)
 	ctx := context.Background()
 
-	if _, err := svc.CreateChange(ctx, domain.ChangeInput{
-		TaskID: taskID, GitCommit: "abc1234",
-		Paths: []domain.ChangePathInput{{Path: "main.go"}},
-	}); err != nil {
-		t.Fatal(err)
-	}
 	dec, err := svc.CreateDecision(ctx, domain.DecisionInput{Title: "Architecture choice"})
 	if err != nil {
 		t.Fatal(err)
@@ -233,7 +215,7 @@ func TestTransitionDoneEnforceStderrHint(t *testing.T) {
 	if strings.TrimSpace(stdout) != "" {
 		t.Fatalf("blocked enforce must not emit success JSON on stdout: %q", stdout)
 	}
-	if !strings.Contains(stderr, "verification") {
+	if !strings.Contains(stderr, "plan_uncritiqued") {
 		t.Fatalf("stderr should contain violation hint: %q", stderr)
 	}
 }
@@ -476,17 +458,9 @@ func TestSeedExportStrictTaskFilter(t *testing.T) {
 	debtGoal := addGoalForLoopTest(t, dir, "Debt goal")
 	debtID := addTaskForLoopTest(t, dir, debtGoal, "Debt")
 	createCurrentDeepPlanForLoopTest(t, dir, debtGoal)
-	markPlanCritiquedForLoopTest(t, dir, debtID, debtGoal)
 
 	st, err := store.Open(dir)
 	if err != nil {
-		t.Fatal(err)
-	}
-	svc := domain.New(st)
-	if _, err := svc.CreateChange(context.Background(), domain.ChangeInput{
-		TaskID: debtID, GitCommit: "abc1234",
-		Paths: []domain.ChangePathInput{{Path: "main.go"}},
-	}); err != nil {
 		t.Fatal(err)
 	}
 	_ = st.Close()

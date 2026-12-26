@@ -28,8 +28,6 @@ type SeedDocument struct {
 	ScopeDeepPlans           []SeedScopeDeepPlan           `json:"scope_deep_plans"`
 	GoalPlanState            []SeedGoalPlanState           `json:"goal_plan_state"`
 	DeliberationStates       []SeedDeliberationState       `json:"deliberation_states,omitempty"`
-	Uncertainties            []SeedUncertainty             `json:"uncertainties,omitempty"`
-	Hypotheses               []SeedHypothesis              `json:"hypotheses,omitempty"`
 	DecisionReconsiderations []SeedDecisionReconsideration `json:"decision_reconsiderations,omitempty"`
 	ExportedAtCommit         string                        `json:"exported_at_commit,omitempty"`
 	Transitions              []SeedTransition              `json:"transitions,omitempty"`
@@ -135,13 +133,12 @@ type SeedGoalPlanState struct {
 }
 
 type SeedTransition struct {
-	TaskID           string `json:"task_id"`
-	To               string `json:"to"`
-	Actor            string `json:"actor"`
-	Reason           string `json:"reason"`
-	AllowDone        bool   `json:"allow_done"`
-	AsOperator       bool   `json:"as_operator"`
-	AllowMissingCaps bool   `json:"allow_missing_caps"`
+	TaskID     string `json:"task_id"`
+	To         string `json:"to"`
+	Actor      string `json:"actor"`
+	Reason     string `json:"reason"`
+	AllowDone  bool   `json:"allow_done"`
+	AsOperator bool   `json:"as_operator"`
 }
 
 type SeedDeliberationState struct {
@@ -155,33 +152,6 @@ type SeedDeliberationState struct {
 	StopReason              string `json:"stop_reason"`
 	ConsecutiveEmptyApplies int    `json:"consecutive_empty_applies,omitempty"`
 	UpdatedAt               string `json:"updated_at"`
-}
-
-type SeedUncertainty struct {
-	ID             string  `json:"id"`
-	Title          string  `json:"title"`
-	Body           string  `json:"body"`
-	Severity       string  `json:"severity"`
-	Status         string  `json:"status"`
-	Kind           string  `json:"kind"`
-	Confidence     float64 `json:"confidence"`
-	SourceType     string  `json:"source_type"`
-	Resolution     string  `json:"resolution"`
-	CreatedAt      string  `json:"created_at"`
-	UpdatedAt      string  `json:"updated_at"`
-	LastVerifiedAt *string `json:"last_verified_at,omitempty"`
-}
-
-type SeedHypothesis struct {
-	ID             string  `json:"id"`
-	Title          string  `json:"title"`
-	Body           string  `json:"body"`
-	Status         string  `json:"status"`
-	Confidence     float64 `json:"confidence"`
-	SourceType     string  `json:"source_type"`
-	CreatedAt      string  `json:"created_at"`
-	UpdatedAt      string  `json:"updated_at"`
-	LastVerifiedAt *string `json:"last_verified_at,omitempty"`
 }
 
 type SeedDecisionReconsideration struct {
@@ -438,30 +408,6 @@ func BuildSeedDocument(ctx context.Context, st *store.Store, opts ExportOpts) (S
 	for _, st := range planStates {
 		doc.GoalPlanState = append(doc.GoalPlanState, SeedGoalPlanState{
 			GoalID: st.GoalID, CurrentScopeID: st.CurrentScopeID,
-		})
-	}
-
-	uncertainties, err := st.ListAllUncertainties()
-	if err != nil {
-		return SeedDocument{}, err
-	}
-	for _, u := range uncertainties {
-		doc.Uncertainties = append(doc.Uncertainties, SeedUncertainty{
-			ID: u.ID, Title: u.Title, Body: u.Body, Severity: u.Severity, Status: u.Status,
-			Kind: u.Kind, Confidence: u.Confidence, SourceType: u.SourceType, Resolution: u.Resolution,
-			CreatedAt: u.CreatedAt, UpdatedAt: u.UpdatedAt, LastVerifiedAt: u.LastVerifiedAt,
-		})
-	}
-
-	hypotheses, err := st.ListAllHypotheses()
-	if err != nil {
-		return SeedDocument{}, err
-	}
-	for _, h := range hypotheses {
-		doc.Hypotheses = append(doc.Hypotheses, SeedHypothesis{
-			ID: h.ID, Title: h.Title, Body: h.Body, Status: h.Status, Confidence: h.Confidence,
-			SourceType: h.SourceType, CreatedAt: h.CreatedAt, UpdatedAt: h.UpdatedAt,
-			LastVerifiedAt: h.LastVerifiedAt,
 		})
 	}
 

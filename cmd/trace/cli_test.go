@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -12,8 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrchatam/Trace/internal/domain"
-	"github.com/mrchatam/Trace/internal/retrieval"
 	"github.com/mrchatam/Trace/internal/store"
 )
 
@@ -1219,35 +1216,6 @@ func TestAllowDoneWarnsOnStderr(t *testing.T) {
 	if !strings.Contains(stderr, "WARNING") || !strings.Contains(stderr, "allow-done") {
 		t.Fatalf("expected loud allow-done WARNING, got %q", stderr)
 	}
-	if !strings.Contains(stderr, "allow-missing-caps") && !strings.Contains(stderr, "missing capabilities") {
-		t.Fatalf("WARNING must mention missing-caps independence, got %q", stderr)
-	}
-}
-
-func TestCapabilityMissingRequiresTaskHint(t *testing.T) {
-	dir := t.TempDir()
-	if code := run([]string{"-C", dir, "init"}); code != exitOK {
-		t.Fatalf("init: %d", code)
-	}
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	old := os.Stderr
-	os.Stderr = w
-	code := run([]string{"-C", dir, "capability", "missing"})
-	_ = w.Close()
-	os.Stderr = old
-	if code != exitUsage {
-		t.Fatalf("want exitUsage, got %d", code)
-	}
-	buf := make([]byte, 1<<16)
-	n, _ := r.Read(buf)
-	_ = r.Close()
-	stderr := string(buf[:n])
-	if !strings.Contains(stderr, "usage:") || !strings.Contains(stderr, "trace tasks") {
-		t.Fatalf("expected usage + tasks hint, got %q", stderr)
-	}
 }
 
 // captureStdout runs fn while redirecting os.Stdout to a pipe.
@@ -1653,9 +1621,6 @@ func TestImpactWalkCLI(t *testing.T) {
 	if !strings.Contains(help, "walk") {
 		t.Fatalf("help missing walk: %q", help)
 	}
-	if !strings.Contains(help, "predict") || !strings.Contains(help, "compare") {
-		t.Fatalf("help missing predict/compare: %q", help)
-	}
 }
 
 // captureStderrAllowFail captures stderr without enforcing the exit code
@@ -1782,83 +1747,6 @@ func TestImpactWalkCLIPathSeed(t *testing.T) {
 		if resShape["ok"] != true {
 			t.Fatalf("shape %s must resolve: %#v", shape, resShape)
 		}
-	}
-}
-
-// TestImpactPredictCompareCLI covers C08 thin adapters.
-func TestImpactPredictCompareCLI(t *testing.T) {
-	dir := t.TempDir()
-	if code := run([]string{"-C", dir, "init"}); code != exitOK {
-		t.Fatalf("init: %d", code)
-	}
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	svc := domain.New(st)
-	lib, err := st.UpsertFile("lib.go", "hlib", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	imp, err := st.UpsertFile("imp.go", "himp", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.ReplaceFileImports("imp.go", []store.Import{{ImportedPath: "lib.go"}}); err != nil {
-		t.Fatal(err)
-	}
-	task, err := svc.CreateTask(context.Background(), domain.TaskInput{Title: "impact-cli"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	retrieval.WireDomainImpactWalker(svc, retrieval.New(st))
-	change, err := svc.CreateChange(context.Background(), domain.ChangeInput{
-		TaskID: task.ID,
-		Reason: "touch lib",
-		Paths:  []domain.ChangePathInput{{Path: "lib.go"}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = st.Close()
-
-	predictOut := captureStdout(t, func() int {
-		return run([]string{"-C", dir, "impact", "predict", "--change", change.ID, "--depth", "1"})
-	})
-	var predict map[string]any
-	if err := json.Unmarshal([]byte(strings.TrimSpace(predictOut)), &predict); err != nil {
-		t.Fatalf("predict json: %v (%s)", err, predictOut)
-	}
-	if predict["ok"] != true {
-		t.Fatalf("predict ok: %#v", predict)
-	}
-	blastKeys, _ := predict["blast_keys"].([]any)
-	if len(blastKeys) != 1 {
-		t.Fatalf("predict blast_keys: %#v", blastKeys)
-	}
-	if blastKeys[0].(string) != "file:"+imp.ID {
-		t.Fatalf("predict blast key: %#v", blastKeys[0])
-	}
-	_ = lib
-
-	compareOut := captureStdout(t, func() int {
-		return run([]string{"-C", dir, "impact", "compare", "--change", change.ID})
-	})
-	var compare map[string]any
-	if err := json.Unmarshal([]byte(strings.TrimSpace(compareOut)), &compare); err != nil {
-		t.Fatalf("compare json: %v (%s)", err, compareOut)
-	}
-	if compare["ok"] != true || compare["compared_at"] == "" {
-		t.Fatalf("compare: %#v", compare)
-	}
-	matched, _ := compare["matched"].([]any)
-	if len(matched) != 1 || matched[0].(string) != "file:"+imp.ID {
-		t.Fatalf("compare matched: %#v", matched)
-	}
-
-	failCode := run([]string{"-C", dir, "impact", "compare", "--change", "00000000-0000-0000-0000-000000000099"})
-	if failCode == exitOK {
-		t.Fatal("compare without prediction must fail")
 	}
 }
 
@@ -2310,9 +2198,6 @@ func TestSeedExportOmitsDeniedSurfaces(t *testing.T) {
 		t.Fatalf("auth set: %d", code)
 	}
 	t.Setenv(store.AccessTokenEnv, "secret-token")
-	if code := run([]string{"-C", dir, "capability", "decide", "--slug", "cli:add", "--decision", "DENIED"}); code != exitOK {
-		t.Fatalf("capability decide: %d", code)
-	}
 	if code := run([]string{"-C", dir, "review", "create", "--title", "R", "--task", taskID}); code != exitOK {
 		t.Fatalf("review create: %d", code)
 	}
@@ -2905,52 +2790,29 @@ func TestPortableGraphTwoCloneWhyContextPlan(t *testing.T) {
 	}
 }
 
-func TestCLIWhyUncertainty(t *testing.T) {
-	dir := t.TempDir()
-	if code := run([]string{"-C", dir, "init"}); code != exitOK {
-		t.Fatalf("init: %d", code)
-	}
-	st, err := store.Open(dir)
+func runCapture(t *testing.T, args []string) (code int, stdout, stderr string) {
+	t.Helper()
+	rOut, wOut, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := domain.New(st)
-	ctx := context.Background()
-	task, err := svc.CreateTask(ctx, domain.TaskInput{Title: "blocked work"})
+	rErr, wErr, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	u, err := svc.CreateUncertainty(ctx, domain.UncertaintyInput{
-		Title:    "API shape unknown",
-		Severity: store.UncertaintySeverityBlocking,
-		TaskID:   task.ID,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	whyOut := captureStdout(t, func() int {
-		return run([]string{"-C", dir, "why", "uncertainty", u.ID})
-	})
-	var why map[string]any
-	if err := json.Unmarshal([]byte(whyOut), &why); err != nil {
-		t.Fatalf("why json: %v\n%s", err, whyOut)
-	}
-	steps, ok := why["steps"].([]any)
-	if !ok || len(steps) == 0 {
-		t.Fatalf("why missing steps: %v", why)
-	}
-	step0, ok := steps[0].(map[string]any)
-	if !ok {
-		t.Fatalf("steps[0] shape: %#v", steps[0])
-	}
-	if step0["reason_code"] != retrieval.ReasonExactID {
-		t.Fatalf("steps[0] reason_code: %#v", step0)
-	}
-	if step0["entity_type"] != domain.EntityUncertainty || step0["entity_id"] != u.ID {
-		t.Fatalf("steps[0] seed: %#v", step0)
-	}
+	oldOut, oldErr := os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = wOut, wErr
+	code = run(args)
+	_ = wOut.Close()
+	_ = wErr.Close()
+	os.Stdout, os.Stderr = oldOut, oldErr
+	buf := make([]byte, 1<<20)
+	n, _ := rOut.Read(buf)
+	_ = rOut.Close()
+	stdout = string(buf[:n])
+	buf2 := make([]byte, 1<<20)
+	n2, _ := rErr.Read(buf2)
+	_ = rErr.Close()
+	stderr = string(buf2[:n2])
+	return
 }

@@ -29,9 +29,6 @@ func cmdWhy(root string, args []string) int {
 		return exitFail
 	}
 	defer st.Close()
-	if code := failCLIDenied(domain.New(st), "why", "why"); code != exitOK {
-		return code
-	}
 
 	eng := retrieval.New(st)
 	if repo, rerr := tryOpenGit(abs, st); rerr == nil {

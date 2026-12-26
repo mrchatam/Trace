@@ -39,8 +39,7 @@ var seedImportAllowedKeys = map[string]bool{
 	"goal_plan_state": true, "exported_at_commit": true,
 	"scopes": true,
 	// P20 cognition (S01 portable seed)
-	"deliberation_states": true, "uncertainties": true, "hypotheses": true,
-	"decision_reconsiderations": true,
+	"deliberation_states": true, "decision_reconsiderations": true,
 	// Keys BuildSeedDocument can emit must be importable (round-trip).
 	// Flight-recorder history (opt-in export).
 	"events": true,
@@ -179,9 +178,6 @@ func cmdSeedExport(root string, args []string) int {
 	defer st.Close()
 	svc := domain.New(st)
 	ctx := context.Background()
-	if code := failCLIDenied(svc, "seed", "seed"); code != exitOK {
-		return code
-	}
 
 	doc, err := domain.BuildSeedDocument(ctx, st, domain.ExportOpts{ProjectRoot: abs, IncludeEvents: *includeEvents})
 	if err != nil {
@@ -302,9 +298,6 @@ func cmdSeedImport(root string, args []string) int {
 	defer st.Close()
 	svc := domain.New(st)
 	ctx := context.Background()
-	if code := failCLIDenied(svc, "seed", "seed"); code != exitOK {
-		return code
-	}
 
 	for i := range doc.Links {
 		from, errFrom := resolveSeedEndpoint(doc.Links[i].From, doc.Links[i].FromID, "from")

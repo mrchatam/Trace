@@ -239,11 +239,7 @@ func (s *Service) collectPathCandidates(bag map[entityKey][]inferCand, scopes []
 		return err
 	}
 	for _, t := range tasks {
-		paths, err := s.taskChangePaths(t.ID)
-		if err != nil {
-			return err
-		}
-		paths = append(paths, pathHintsFromBody(t.Body)...)
+		paths := pathHintsFromBody(t.Body)
 		for _, p := range paths {
 			sid, reason := resolvePathToScope(p, scopes)
 			if sid == "" {

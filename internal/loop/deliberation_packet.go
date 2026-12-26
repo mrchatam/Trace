@@ -12,7 +12,6 @@ import (
 )
 
 const (
-	maxOpenUncertaintiesCap       = 16
 	maxHistoricalRelationshipsCap = 8
 	investigateLookaheadMax       = 256
 )
@@ -23,7 +22,6 @@ type PhaseProfile struct {
 	ContextIncludeWhy   bool
 	ContextIncludeMD    bool
 	RelatedDepth        int
-	OpenUncertaintyCap  int
 	TrimLookahead       bool
 	EmphasizeVerifyDebt bool
 }
@@ -33,61 +31,41 @@ func PhaseContextProfile(phase deliberation.Phase) PhaseProfile {
 	switch phase {
 	case deliberation.PhaseInvestigate:
 		return PhaseProfile{
-			ContextMaxItems:    24,
-			ContextIncludeWhy:  false, // why section built separately in next.go
-			RelatedDepth:       1,
-			OpenUncertaintyCap: 16,
-			TrimLookahead:      true,
+			ContextMaxItems:   24,
+			ContextIncludeWhy: false, // why section built separately in next.go
+			RelatedDepth:      1,
+			TrimLookahead:     true,
 		}
 	case deliberation.PhaseExplore:
 		return PhaseProfile{
-			ContextMaxItems:    24,
-			RelatedDepth:       2,
-			OpenUncertaintyCap: 12,
+			ContextMaxItems: 24,
+			RelatedDepth:    2,
 		}
 	case deliberation.PhaseExecute:
 		return PhaseProfile{
-			ContextMaxItems:    32,
-			ContextIncludeMD:   true,
-			RelatedDepth:       2,
-			OpenUncertaintyCap: 4,
+			ContextMaxItems:  32,
+			ContextIncludeMD: true,
+			RelatedDepth:     2,
 		}
 	case deliberation.PhaseVerify:
 		return PhaseProfile{
 			ContextMaxItems:     20,
 			ContextIncludeWhy:   true,
 			EmphasizeVerifyDebt: true,
-			OpenUncertaintyCap:  8,
 		}
 	case deliberation.PhaseTest, deliberation.PhaseEvaluate:
 		return PhaseProfile{
-			OpenUncertaintyCap: 8,
-			RelatedDepth:       2,
+			RelatedDepth: 2,
 		}
 	case deliberation.PhaseReflect, deliberation.PhaseReplan:
 		return PhaseProfile{
-			OpenUncertaintyCap: 8,
-			RelatedDepth:       2,
+			RelatedDepth: 2,
 		}
 	default:
 		return PhaseProfile{
-			OpenUncertaintyCap: 8,
-			RelatedDepth:       2,
+			RelatedDepth: 2,
 		}
 	}
-}
-
-type OpenUncertaintyItem struct {
-	ID       string `json:"id"`
-	Title    string `json:"title"`
-	Severity string `json:"severity"`
-	Status   string `json:"status"`
-	Kind     string `json:"kind"`
-}
-
-type OpenUncertaintiesSection struct {
-	Freshness string                `json:"freshness"`
-	Items     []OpenUncertaintyItem `json:"items"`
 }
 
 type HistoricalRelationshipsSection struct {
@@ -162,24 +140,6 @@ func buildDeliberationSection(
 	return sec
 }
 
-func buildOpenUncertaintiesSection(st *store.Store, taskID string, cap int, freshness string) (OpenUncertaintiesSection, error) {
-	if cap <= 0 {
-		cap = maxOpenUncertaintiesCap
-	}
-	rows, err := st.ListOpenUncertaintiesByTaskID(taskID, cap)
-	if err != nil {
-		return OpenUncertaintiesSection{}, err
-	}
-	items := make([]OpenUncertaintyItem, 0, len(rows))
-	for _, row := range rows {
-		items = append(items, OpenUncertaintyItem{
-			ID: row.ID, Title: row.Title, Severity: row.Severity,
-			Status: row.Status, Kind: row.Kind,
-		})
-	}
-	return OpenUncertaintiesSection{Freshness: freshness, Items: items}, nil
-}
-
 func buildHistoricalRelationshipsSection(st *store.Store, freshness string) (HistoricalRelationshipsSection, error) {
 	empty := HistoricalRelationshipsSection{Freshness: freshness, Items: []HistoricalRelationshipItem{}}
 	if st == nil {
@@ -249,5 +209,5 @@ func statusNeedsPhase(recommended deliberation.Phase, blocked, stopped, p19Sat b
 }
 
 func statusBlocked(inputs deliberation.PolicyInputs) bool {
-	return inputs.BlockingUncertaintyCount > 0
+	return false
 }

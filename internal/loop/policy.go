@@ -29,10 +29,6 @@ func BuildPolicyInputs(
 		return deliberation.PolicyInputs{}, fmt.Errorf("loop policy: planner is required")
 	}
 
-	blocking, err := dom.CountBlockingUncertainties(ctx, taskID)
-	if err != nil {
-		return deliberation.PolicyInputs{}, fmt.Errorf("loop policy: blocking uncertainties: %w", err)
-	}
 	planExists := false
 	planView, err := plan.GetPlan(ctx, goalID)
 	if err == nil {
@@ -53,11 +49,10 @@ func BuildPolicyInputs(
 	}
 
 	return deliberation.PolicyInputs{
-		BlockingUncertaintyCount: blocking,
-		PlanExists:               planExists,
-		PlanCritiqued:            planCritiqued,
-		P19Saturated:             p19Saturated,
-		ExecutePending:           planExists && planCritiqued && blocking == 0,
+		PlanExists:     planExists,
+		PlanCritiqued:  planCritiqued,
+		P19Saturated:   p19Saturated,
+		ExecutePending: planExists && planCritiqued,
 	}, nil
 }
 

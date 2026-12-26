@@ -19,9 +19,6 @@ func SelectNext(state State, inputs PolicyInputs) (Phase, ReasonCode, bool) {
 	if inputs.P19Saturated {
 		return PhaseStop, ReasonP19Saturated, true
 	}
-	if inputs.BlockingUncertaintyCount > 0 {
-		return PhaseInvestigate, ReasonBlockingUncertainty, false
-	}
 	if !inputs.PlanExists {
 		return PhasePlan, ReasonPlanMissing, false
 	}
@@ -31,7 +28,7 @@ func SelectNext(state State, inputs PolicyInputs) (Phase, ReasonCode, bool) {
 	if inputs.PlanExists && !inputs.PlanCritiqued {
 		return PhaseCritique, ReasonPlanUncritiqued, false
 	}
-	if inputs.ExecutePending && inputs.BlockingUncertaintyCount == 0 {
+	if inputs.ExecutePending {
 		return PhaseExecute, ReasonExecutePending, false
 	}
 	if inputs.ReplanNeeded {

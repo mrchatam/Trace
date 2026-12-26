@@ -349,7 +349,6 @@ func (c *Compiler) compileAtDepth(ctx context.Context, taskID string, depth int,
 		}
 	}
 
-	attachTaskCapabilities(&pkt, c.store, taskID)
 	attachTaskImpact(ctx, &pkt, c.store, taskID)
 
 	if opts.IncludeMarkdown {
@@ -365,33 +364,6 @@ func attachTaskImpact(ctx context.Context, pkt *Packet, st *store.Store, taskID 
 		return
 	}
 	pkt.Impact = summaries
-}
-
-// attachTaskCapabilities sets required_capabilities + missing_capabilities only
-// (never dumps the full catalog). Missing = required with status != AVAILABLE
-// or absent capability row.
-func attachTaskCapabilities(pkt *Packet, st *store.Store, taskID string) {
-	required, err := st.ListCapabilitiesRequiredByTaskID(taskID)
-	if err != nil || len(required) == 0 {
-		return
-	}
-	pkt.RequiredCapabilities = make([]CapabilityRef, 0, len(required))
-	for _, cap := range required {
-		pkt.RequiredCapabilities = append(pkt.RequiredCapabilities, capabilityRefFromStore(cap))
-		if cap.Status != store.CapabilityStatusAvailable {
-			pkt.MissingCapabilities = append(pkt.MissingCapabilities, capabilityRefFromStore(cap))
-		}
-	}
-}
-
-func capabilityRefFromStore(c store.Capability) CapabilityRef {
-	return CapabilityRef{
-		ID:     c.ID,
-		Kind:   c.Kind,
-		Slug:   c.Slug,
-		Title:  c.Title,
-		Status: c.Status,
-	}
 }
 
 func excerptBody(body string) string {

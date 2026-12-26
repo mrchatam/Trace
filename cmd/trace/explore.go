@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/mrchatam/Trace/internal/compiler"
-	"github.com/mrchatam/Trace/internal/domain"
 	"github.com/mrchatam/Trace/internal/retrieval"
 	"github.com/mrchatam/Trace/internal/store"
 )
@@ -48,9 +47,6 @@ func cmdExplore(root string, args []string) int {
 		return exitFail
 	}
 	defer st.Close()
-	if code := failCLIDenied(domain.New(st), "explore", "explore"); code != exitOK {
-		return code
-	}
 
 	eng := retrieval.New(st)
 	if repo, rerr := tryOpenGit(abs, st); rerr == nil {

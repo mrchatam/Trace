@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/mrchatam/Trace/internal/analyzers"
-	"github.com/mrchatam/Trace/internal/domain"
 	"github.com/mrchatam/Trace/internal/indexwalk"
 	"github.com/mrchatam/Trace/internal/store"
 	"github.com/mrchatam/Trace/internal/vcs"
@@ -45,9 +44,6 @@ func cmdIndex(root string, args []string, command string) int {
 		return exitFail
 	}
 	defer st.Close()
-	if code := failCLIDenied(domain.New(st), command, "index"); code != exitOK {
-		return code
-	}
 
 	ctx := context.Background()
 	var repo vcs.Repository

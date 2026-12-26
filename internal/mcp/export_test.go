@@ -38,10 +38,6 @@ func CallTasks(s *Server, ctx context.Context, in TasksInput) (*sdkmcp.CallToolR
 	return s.toolTasks(ctx, nil, in)
 }
 
-func CallCapability(s *Server, ctx context.Context, in CapabilityInput) (*sdkmcp.CallToolResult, any, error) {
-	return s.toolCapability(ctx, nil, in)
-}
-
 func CallVersion(s *Server, ctx context.Context, in VersionInput) (*sdkmcp.CallToolResult, any, error) {
 	return s.toolVersion(ctx, nil, in)
 }
@@ -98,7 +94,6 @@ func ToolDescriptions() map[string]string {
 		"trace_transition": descTransition,
 		"trace_review":     descReview,
 		"trace_tasks":      descTasks,
-		"trace_capability": descCapability,
 		"trace_impact":     descImpact,
 		"trace_version":    descVersion,
 		"trace_search":     descSearch,

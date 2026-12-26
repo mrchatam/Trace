@@ -97,7 +97,7 @@ func TestApplyDeliberationTransitionAtomicOnMidpathFailure(t *testing.T) {
 	svc.afterDeliberationUpsertHook = func() error { return injected }
 
 	_, _, err = svc.ApplyDeliberationTransition(ctx, task.ID, goal.ID, deliberation.PolicyInputs{
-		BlockingUncertaintyCount: 1, PlanExists: true, PlanCritiqued: true,
+		PlanExists: true, PlanCritiqued: true,
 	})
 	if !errors.Is(err, injected) {
 		t.Fatalf("want injected, got %v", err)

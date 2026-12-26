@@ -46,9 +46,8 @@ Commands:
                         (DONE needs Review PASS + --as-operator, or --allow-done hatch;
                         linked FAIL blocks DONE even with sibling PASS; --evidence alone
                         ≠ DONE; --as-operator is a conscious claim, flag≠identity / not
-                        verified operator identity; Actor string ≠ auth; missing caps
-                        fail-closed unless --allow-missing-caps; --allow-done does not
-                        bypass missing caps; --allow-done prints a loud WARNING on success).
+                        verified operator identity; Actor string ≠ auth;
+                        --allow-done prints a loud WARNING on success).
                         Optional --enforce runs deliberation gate (GateForDone) before
                         DONE; exit 1 when blocked. Without --enforce, behavior unchanged.
                         --enforce does not bypass review PASS/--as-operator domain checks
@@ -57,15 +56,11 @@ Commands:
                         Create review (+optional --task/--scope), set result,
                         get|show by --id, list [--task], or residual add|list
   impact …              Decision impact (finding add|list; alternative add|list|recommend;
-                        report; walk --seed file:<id>|symbol:<id> [--depth 1|2];
-                        predict --change <id> [--depth 1|2]; compare --change <id>)
-  capability …          Capability catalog (declare|list|require|unrequire|missing|
-                        decide|decisions)
+                        report; walk --seed file:<id>|symbol:<id> [--depth 1|2])
   plan …                Progressive coarse planner (create-coarse|set-current|deep|show|bootstrap|apply-discovery|ack-replan)
   seed import <file>    Import seed JSON v1 through domain APIs. Relative <file> resolves
-                        under -C project root; absolute paths unchanged. Stdout JSON may
-                        include promotion_candidates (orphan BLOCKING discoveries) plus
-                        promotion_hint; import does not auto-spawn tasks.
+                        under -C project root; absolute paths unchanged. Import does
+                        not auto-spawn tasks.
   seed export [-o <file>] [--strict] [--enforce] [--task <id>]
                         Export seed JSON v1 (causal entities, links, plan tree,
                         findings/alternatives when present) to stdout or -o.
@@ -143,7 +138,7 @@ Build note:
   Install CLI on PATH (from a Trace checkout — module not published to proxy yet):
     CGO_ENABLED=1 go build -o bin/trace ./cmd/trace
     cp -f bin/trace ~/.local/bin/trace   # or any dir on PATH
-  Then from a Trace project: trace gui
+  Then from a Trace project: trace init
   (CGO_ENABLED=1 required for full analyzer-linked binary.)
   MCP stdio server:
     CGO_ENABLED=1 go build -o bin/trace-mcp ./cmd/trace-mcp

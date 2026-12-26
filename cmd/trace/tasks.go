@@ -63,9 +63,6 @@ func cmdTasksList(root string, args []string) int {
 		return exitFail
 	}
 	defer st.Close()
-	if code := failCLIDenied(domain.New(st), "tasks", "tasks"); code != exitOK {
-		return code
-	}
 
 	filt := store.TaskListFilter{
 		GoalID:     *goalID,
@@ -137,9 +134,6 @@ func cmdTasksConflicts(root string, args []string) int {
 	}
 	defer st.Close()
 	svc := domain.New(st)
-	if code := failCLIDenied(svc, "tasks", "tasks conflicts"); code != exitOK {
-		return code
-	}
 
 	report, err := svc.DetectWorkConflicts(context.Background(), domain.DetectWorkConflictsOpts{
 		TaskID: *taskID,

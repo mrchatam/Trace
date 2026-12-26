@@ -14,9 +14,6 @@ const (
 	seedGoalID = "11111111-1111-1111-1111-111111111111"
 	seedTaskID = "22222222-2222-2222-2222-222222222222"
 	seedDecID  = "33333333-3333-3333-3333-333333333333"
-	seedChange = "66666666-6666-6666-6666-666666666666"
-	seedUncert = "88888888-8888-8888-8888-888888888888"
-	seedHypo   = "99999999-9999-9999-9999-999999999999"
 	seedRecon  = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa01"
 )
 
@@ -37,21 +34,6 @@ func seedP20Cognition(t *testing.T, st *store.Store) {
 		t.Fatalf("decision: %v", err)
 	}
 
-	if _, err := st.UpsertChange(store.Change{
-		ID: seedChange, TaskID: seedTaskID, GitCommit: "abc1234", Status: store.ChangeStatusRecorded,
-	}); err != nil {
-		t.Fatalf("change: %v", err)
-	}
-	if _, err := st.UpsertUncertainty(store.Uncertainty{
-		ID: seedUncert, Title: "Will it scale?", Severity: store.UncertaintySeverityINFO,
-	}); err != nil {
-		t.Fatalf("uncertainty: %v", err)
-	}
-	if _, err := st.UpsertHypothesis(store.Hypothesis{
-		ID: seedHypo, Title: "SQLite is enough",
-	}); err != nil {
-		t.Fatalf("hypothesis: %v", err)
-	}
 	if _, err := st.UpsertDecisionReconsideration(store.DecisionReconsideration{
 		ID: seedRecon, DecisionID: seedDecID, Trigger: store.ReconsiderTriggerNewEvidence,
 		Status: store.ReconsiderStatusOpen, Reason: "new data",
@@ -87,7 +69,7 @@ func TestSeedExportIncludesP20Cognition(t *testing.T) {
 	}
 
 	wantKeys := []string{
-		"deliberation_states", "uncertainties", "hypotheses", "decision_reconsiderations",
+		"deliberation_states", "decision_reconsiderations",
 	}
 	for _, key := range wantKeys {
 		v, ok := parsed[key]

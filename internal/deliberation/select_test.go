@@ -21,14 +21,6 @@ func TestSelectNext(t *testing.T) {
 		wantStop   bool
 	}{
 		{
-			name:       "blocking_uncertainty_count=1 → INVESTIGATE / blocking_uncertainty (never EXECUTE)",
-			state:      deliberation.State{HopCount: 3},
-			inputs:     deliberation.PolicyInputs{BlockingUncertaintyCount: 1, PlanExists: true, PlanCritiqued: true},
-			wantPhase:  deliberation.PhaseInvestigate,
-			wantReason: deliberation.ReasonBlockingUncertainty,
-			wantStop:   false,
-		},
-		{
 			name:       "plan_exists=false, uncertainties clear → PLAN / plan_missing",
 			state:      deliberation.State{HopCount: 1},
 			inputs:     deliberation.PolicyInputs{},
@@ -100,14 +92,6 @@ func TestSelectNext(t *testing.T) {
 			wantReason: deliberation.ReasonHopBudgetExceeded,
 			wantStop:   true,
 		},
-		{
-			name:       "blocking_uncertainty beats missing plan",
-			state:      deliberation.State{HopCount: 1},
-			inputs:     deliberation.PolicyInputs{BlockingUncertaintyCount: 2, PlanExists: false},
-			wantPhase:  deliberation.PhaseInvestigate,
-			wantReason: deliberation.ReasonBlockingUncertainty,
-			wantStop:   false,
-		},
 	}
 
 	for _, tc := range tests {
@@ -117,30 +101,7 @@ func TestSelectNext(t *testing.T) {
 				t.Fatalf("SelectNext = (%s, %s, %v) want (%s, %s, %v)",
 					phase, reason, stop, tc.wantPhase, tc.wantReason, tc.wantStop)
 			}
-			if tc.inputs.BlockingUncertaintyCount > 0 && phase == deliberation.PhaseExecute {
-				t.Fatalf("SelectNext returned EXECUTE with blocking_uncertainty_count=%d", tc.inputs.BlockingUncertaintyCount)
-			}
 		})
-	}
-}
-
-func TestSelectNextNeverExecuteOnBlockingUncertainty(t *testing.T) {
-	// EXECUTE-path simulation: plan ready, no verify debt, no regression — still not EXECUTE.
-	phase, reason, stop := deliberation.SelectNext(
-		deliberation.State{HopCount: 8, CurrentPhase: deliberation.PhaseExecute},
-		deliberation.PolicyInputs{
-			BlockingUncertaintyCount: 1,
-			PlanExists:               true,
-			PlanCritiqued:            true,
-			ExecutePending:           true,
-			P19Saturated:             false,
-		},
-	)
-	if phase == deliberation.PhaseExecute {
-		t.Fatal("SelectNext returned EXECUTE when blocking_uncertainty_count > 0")
-	}
-	if phase != deliberation.PhaseInvestigate || reason != deliberation.ReasonBlockingUncertainty || stop {
-		t.Fatalf("got (%s, %s, %v) want INVESTIGATE / blocking_uncertainty / false", phase, reason, stop)
 	}
 }
 
@@ -210,19 +171,19 @@ func TestTransitionPayloadIncludesOptionalScores(t *testing.T) {
 	}
 }
 
-func TestApplyTransitionStickyInvestigateConsumesHopBudget(t *testing.T) {
+func TestApplyTransitionStickyPlanConsumesHopBudget(t *testing.T) {
 	state := deliberation.InitialState("t", "g")
-	inputs := deliberation.PolicyInputs{BlockingUncertaintyCount: 1, PlanExists: true, PlanCritiqued: true}
+	inputs := deliberation.PolicyInputs{PlanExists: false}
 	for i := 0; i < deliberation.HopBudget; i++ {
 		var payload deliberation.TransitionPayload
 		state, payload = deliberation.ApplyTransition(state, inputs)
-		if state.CurrentPhase != deliberation.PhaseInvestigate || state.Stopped {
-			t.Fatalf("i=%d state=%+v want INVESTIGATE until hop budget", i, state)
+		if state.CurrentPhase != deliberation.PhasePlan || state.Stopped {
+			t.Fatalf("i=%d state=%+v want PLAN until hop budget", i, state)
 		}
 		if state.HopCount != i+1 {
 			t.Fatalf("hop_count=%d want %d", state.HopCount, i+1)
 		}
-		if payload.ToPhase != deliberation.PhaseInvestigate || payload.ReasonCode != deliberation.ReasonBlockingUncertainty {
+		if payload.ToPhase != deliberation.PhasePlan || payload.ReasonCode != deliberation.ReasonPlanMissing {
 			t.Fatalf("payload=%+v", payload)
 		}
 	}
@@ -277,7 +238,7 @@ func TestTransitionPayloadJSONRequiredFields(t *testing.T) {
 	}
 	pi := m["policy_inputs"].(map[string]any)
 	for _, key := range []string{
-		"blocking_uncertainty_count", "plan_exists", "plan_critiqued",
+		"plan_exists", "plan_critiqued",
 		"p19_saturated", "execute_pending", "replan_needed",
 		"open_decision_alternatives",
 	} {

@@ -233,21 +233,6 @@ func TestLoopGateBlockedExitOne(t *testing.T) {
 	goalID := addGoalForLoopTest(t, dir, "Goal")
 	taskID := addTaskForLoopTest(t, dir, goalID, "Seed")
 	createCurrentDeepPlanForLoopTest(t, dir, goalID)
-	markPlanCritiquedForLoopTest(t, dir, taskID, goalID)
-
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	svc := domain.New(st)
-	ctx := context.Background()
-	if _, err := svc.CreateUncertainty(ctx, domain.UncertaintyInput{
-		Title: "blocker", Severity: store.UncertaintySeverityBlocking, TaskID: taskID,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	_ = st.Close()
 
 	code, stdout, _ := runCapture(t, []string{"-C", dir, "loop", "gate", "--task", taskID, "--for", "edit"})
 	if code != exitGateBlocked {
@@ -506,21 +491,6 @@ func writeTraceConfig(t *testing.T, root, content string) {
 	}
 }
 
-func addBlockingUncertaintyForLoopTest(t *testing.T, dir, taskID string) {
-	t.Helper()
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	svc := domain.New(st)
-	if _, err := svc.CreateUncertainty(context.Background(), domain.UncertaintyInput{
-		Title: "blocker", Severity: store.UncertaintySeverityBlocking, TaskID: taskID,
-	}); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func setupBlockedLoopStatusFixture(t *testing.T) (dir, taskID string) {
 	t.Helper()
 	dir = t.TempDir()
@@ -530,7 +500,7 @@ func setupBlockedLoopStatusFixture(t *testing.T) (dir, taskID string) {
 	goalID := addGoalForLoopTest(t, dir, "Goal")
 	taskID = addTaskForLoopTest(t, dir, goalID, "Seed")
 	createCurrentDeepPlanForLoopTest(t, dir, goalID)
-	addBlockingUncertaintyForLoopTest(t, dir, taskID)
+	// Plan uncritiqued: status gate blocked.
 	return dir, taskID
 }
 
@@ -1352,7 +1322,7 @@ func TestLoopNextDeliberationSectionPresent(t *testing.T) {
 	if !ok {
 		t.Fatalf("policy_inputs missing: %#v", delib)
 	}
-	if _, ok := inputs["blocking_uncertainty_count"]; !ok {
+	if _, ok := inputs["plan_exists"]; !ok {
 		t.Fatalf("policy_inputs incomplete: %#v", inputs)
 	}
 }
@@ -1366,20 +1336,6 @@ func TestLoopNextPolicyInputsLiveQueries(t *testing.T) {
 	taskID := addTaskForLoopTest(t, dir, goalID, "Seed")
 	createCurrentDeepPlanForLoopTest(t, dir, goalID)
 
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	svc := domain.New(st)
-	ctx := context.Background()
-	if _, err := svc.CreateUncertainty(ctx, domain.UncertaintyInput{
-		Title: "blocking?", Severity: store.UncertaintySeverityBlocking, TaskID: taskID,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	_ = st.Close()
-
 	out := captureStdout(t, func() int {
 		return run([]string{"-C", dir, "loop", "next", "--task", taskID})
 	})
@@ -1389,88 +1345,11 @@ func TestLoopNextPolicyInputsLiveQueries(t *testing.T) {
 	}
 	delib := pkt["deliberation"].(map[string]any)
 	inputs := delib["policy_inputs"].(map[string]any)
-	if inputs["blocking_uncertainty_count"].(float64) != 1 {
-		t.Fatalf("blocking count: %#v", inputs["blocking_uncertainty_count"])
+	if inputs["plan_exists"] != true {
+		t.Fatalf("plan_exists: %#v", inputs["plan_exists"])
 	}
-	if delib["phase"] != "INVESTIGATE" {
+	if delib["phase"] != "CRITIQUE" {
 		t.Fatalf("phase: %#v", delib["phase"])
-	}
-}
-
-func TestLoopNextInvestigateNoRetrievalStderr(t *testing.T) {
-	dir := t.TempDir()
-	if code := run([]string{"-C", dir, "init"}); code != exitOK {
-		t.Fatalf("init: %d", code)
-	}
-	goalID := addGoalForLoopTest(t, dir, "Goal")
-	taskID := addTaskForLoopTest(t, dir, goalID, "Seed")
-	createCurrentDeepPlanForLoopTest(t, dir, goalID)
-
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	svc := domain.New(st)
-	ctx := context.Background()
-	if _, err := svc.CreateUncertainty(ctx, domain.UncertaintyInput{
-		Title: "blocking?", Severity: store.UncertaintySeverityBlocking, TaskID: taskID,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	_ = st.Close()
-
-	stdout, stderr := captureStdoutStderr(t, func() int {
-		return run([]string{"-C", dir, "loop", "next", "--task", taskID})
-	})
-	if strings.Contains(stderr, "retrieval: unknown entity type") {
-		t.Fatalf("stderr must not contain unknown entity type: %q", stderr)
-	}
-	var pkt map[string]any
-	if err := json.Unmarshal([]byte(stdout), &pkt); err != nil {
-		t.Fatalf("json: %v\nstdout=%s", err, stdout)
-	}
-	if pkt["deliberation"].(map[string]any)["phase"] != "INVESTIGATE" {
-		t.Fatalf("want INVESTIGATE: %#v", pkt["deliberation"])
-	}
-}
-
-func TestLoopNextInvestigateEmphasizesUncertainties(t *testing.T) {
-	dir := t.TempDir()
-	if code := run([]string{"-C", dir, "init"}); code != exitOK {
-		t.Fatalf("init: %d", code)
-	}
-	goalID := addGoalForLoopTest(t, dir, "Goal")
-	taskID := addTaskForLoopTest(t, dir, goalID, "Seed")
-	createCurrentDeepPlanForLoopTest(t, dir, goalID)
-
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	svc := domain.New(st)
-	ctx := context.Background()
-	if _, err := svc.CreateUncertainty(ctx, domain.UncertaintyInput{
-		Title: "gap?", Severity: store.UncertaintySeverityBlocking, TaskID: taskID,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	_ = st.Close()
-
-	out := captureStdout(t, func() int {
-		return run([]string{"-C", dir, "loop", "next", "--task", taskID})
-	})
-	var pkt map[string]any
-	if err := json.Unmarshal([]byte(out), &pkt); err != nil {
-		t.Fatal(err)
-	}
-	if pkt["deliberation"].(map[string]any)["phase"] != "INVESTIGATE" {
-		t.Fatalf("want INVESTIGATE: %#v", pkt["deliberation"])
-	}
-	items := pkt["open_uncertainties"].(map[string]any)["items"].([]any)
-	if len(items) == 0 {
-		t.Fatal("open_uncertainties empty")
 	}
 }
 
@@ -1516,51 +1395,6 @@ func TestLoopNextExecuteEmphasizesContextAndRelated(t *testing.T) {
 	}
 }
 
-func TestLoopApplyUncertaintyWriteAffectsNextSelectNext(t *testing.T) {
-	dir := t.TempDir()
-	if code := run([]string{"-C", dir, "init"}); code != exitOK {
-		t.Fatalf("init: %d", code)
-	}
-	goalID := addGoalForLoopTest(t, dir, "Goal")
-	taskID := addTaskForLoopTest(t, dir, goalID, "Seed")
-	createCurrentDeepPlanForLoopTest(t, dir, goalID)
-
-	uncID := "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
-	env := map[string]any{
-		"schema_version": "trace.loop.apply.v1",
-		"apply_id":       "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
-		"seed":           map[string]any{"task_id": taskID, "goal_id": goalID},
-		"writes": map[string]any{
-			"discoveries": []any{}, "plan_changes": []any{},
-			"spawned_tasks": []map[string]any{{
-				"id": "99999999-9999-4999-8999-999999999998", "title": "follow-on",
-			}},
-			"uncertainties": []map[string]any{{
-				"id": uncID, "title": "Need API shape", "severity": "BLOCKING", "task_id": taskID,
-			}},
-		},
-	}
-	writeJSON(t, filepath.Join(dir, "unc.json"), env)
-	if code := run([]string{"-C", dir, "loop", "apply", "--in", filepath.Join(dir, "unc.json")}); code != exitOK {
-		t.Fatalf("apply: %d", code)
-	}
-
-	out := captureStdout(t, func() int {
-		return run([]string{"-C", dir, "loop", "next", "--task", taskID})
-	})
-	var pkt map[string]any
-	if err := json.Unmarshal([]byte(out), &pkt); err != nil {
-		t.Fatal(err)
-	}
-	delib := pkt["deliberation"].(map[string]any)
-	if delib["phase"] != "INVESTIGATE" {
-		t.Fatalf("phase: %#v", delib["phase"])
-	}
-	if delib["policy_inputs"].(map[string]any)["blocking_uncertainty_count"].(float64) < 1 {
-		t.Fatalf("blocking count not increased: %#v", delib["policy_inputs"])
-	}
-}
-
 func TestLoopStatusDeliberationFields(t *testing.T) {
 	dir := t.TempDir()
 	if code := run([]string{"-C", dir, "init"}); code != exitOK {
@@ -1585,95 +1419,6 @@ func TestLoopStatusDeliberationFields(t *testing.T) {
 		if delib[key] == nil {
 			t.Fatalf("missing deliberation.%s: %#v", key, delib)
 		}
-	}
-}
-
-func TestLoopStatusBlockedWhenBlockingUncertainty(t *testing.T) {
-	dir := t.TempDir()
-	if code := run([]string{"-C", dir, "init"}); code != exitOK {
-		t.Fatalf("init: %d", code)
-	}
-	goalID := addGoalForLoopTest(t, dir, "Goal")
-	taskID := addTaskForLoopTest(t, dir, goalID, "Seed")
-	createCurrentDeepPlanForLoopTest(t, dir, goalID)
-
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	svc := domain.New(st)
-	ctx := context.Background()
-	if _, err := svc.CreateUncertainty(ctx, domain.UncertaintyInput{
-		Title: "blocker", Severity: store.UncertaintySeverityBlocking, TaskID: taskID,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	_ = st.Close()
-
-	out := captureStdout(t, func() int {
-		return run([]string{"-C", dir, "loop", "status", "--task", taskID})
-	})
-	var status map[string]any
-	if err := json.Unmarshal([]byte(out), &status); err != nil {
-		t.Fatal(err)
-	}
-	if status["deliberation"].(map[string]any)["blocked"] != true {
-		t.Fatalf("blocked want true: %#v", status["deliberation"])
-	}
-}
-
-func TestLoopRecentChangesNoFileBytes(t *testing.T) {
-	dir := t.TempDir()
-	if code := run([]string{"-C", dir, "init"}); code != exitOK {
-		t.Fatalf("init: %d", code)
-	}
-	goalID := addGoalForLoopTest(t, dir, "Goal")
-	taskID := addTaskForLoopTest(t, dir, goalID, "Seed")
-	createCurrentDeepPlanForLoopTest(t, dir, goalID)
-
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	svc := domain.New(st)
-	ctx := context.Background()
-	chg, err := svc.CreateChange(ctx, domain.ChangeInput{
-		TaskID: taskID, GitCommit: "abc1234",
-		Paths:    []domain.ChangePathInput{{Path: "pkg/main.go"}},
-		Expected: []domain.ExpectedEffectInput{{Dimension: "latency", Expected: "lower"}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := svc.RecordActualEffect(ctx, chg.ID, domain.RecordActualEffectInput{
-		Dimension: "latency", Actual: "same", Comparison: store.EffectComparisonPartiallySupported,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	_ = st.Close()
-
-	out := captureStdout(t, func() int {
-		return run([]string{"-C", dir, "loop", "next", "--task", taskID})
-	})
-	raw := []byte(out)
-	for _, forbidden := range []string{"content", "patch", "blob"} {
-		if strings.Contains(string(raw), `"`+forbidden+`"`) {
-			t.Fatalf("packet contains forbidden key %q", forbidden)
-		}
-	}
-	var pkt map[string]any
-	if err := json.Unmarshal(raw, &pkt); err != nil {
-		t.Fatal(err)
-	}
-	items := pkt["recent_changes"].(map[string]any)["items"].([]any)
-	if len(items) == 0 {
-		t.Fatal("recent_changes empty")
-	}
-	item := items[0].(map[string]any)
-	if item["git_commit"] == nil || len(item["paths"].([]any)) == 0 {
-		t.Fatalf("recent change shape: %#v", item)
 	}
 }
 
@@ -1766,15 +1511,12 @@ func TestLoopNextHistoricalRelationshipsSection(t *testing.T) {
 	}
 	svc := domain.New(st)
 	ctx := context.Background()
-	chg, err := svc.CreateChange(ctx, domain.ChangeInput{
-		TaskID: taskID, GitCommit: "abc1234",
-		Paths: []domain.ChangePathInput{{Path: "pkg/main.go"}},
-	})
+	disc, err := svc.CreateDiscovery(ctx, domain.DiscoveryInput{Title: "observed source"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.RecordObservedRelationship(ctx, domain.RelInput{
-		FromType: domain.EntityChange, FromID: chg.ID,
+		FromType: domain.EntityDiscovery, FromID: disc.ID,
 		ToType: domain.EntityTask, ToID: taskID,
 		Confidence: 0.8,
 	}); err != nil {
@@ -1820,31 +1562,25 @@ func TestHistoricalRelationshipsObservedVsCaused(t *testing.T) {
 	}
 	svc := domain.New(st)
 	ctx := context.Background()
-	chg, err := svc.CreateChange(ctx, domain.ChangeInput{
-		TaskID: taskID, GitCommit: "abc1234",
-		Paths: []domain.ChangePathInput{{Path: "pkg/main.go"}},
-	})
+	disc, err := svc.CreateDiscovery(ctx, domain.DiscoveryInput{Title: "observed source"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ev := mustEvidenceForLoop(t, svc, "git blame")
 	if _, err := svc.RecordCausalRelationship(ctx, domain.RelInput{
-		FromType: domain.EntityChange, FromID: chg.ID,
+		FromType: domain.EntityDiscovery, FromID: disc.ID,
 		ToType: domain.EntityTask, ToID: taskID,
 		Confidence: 0.9,
 	}, []string{ev.ID}); err != nil {
 		t.Fatal(err)
 	}
-	chgBare, err := svc.CreateChange(ctx, domain.ChangeInput{
-		TaskID: taskID, GitCommit: "def5678",
-		Paths: []domain.ChangePathInput{{Path: "pkg/other.go"}},
-	})
+	discBare, err := svc.CreateDiscovery(ctx, domain.DiscoveryInput{Title: "bare source"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	// caused_by without evidence — must not appear in packet
 	if _, err := st.InsertLink(store.EntityLink{
-		FromType: domain.EntityChange, FromID: chgBare.ID,
+		FromType: domain.EntityDiscovery, FromID: discBare.ID,
 		Rel:    domain.RelCausedBy,
 		ToType: domain.EntityTask, ToID: taskID,
 		Confidence: 0.5,
@@ -1867,10 +1603,10 @@ func TestHistoricalRelationshipsObservedVsCaused(t *testing.T) {
 	var evidencedCaused bool
 	for _, it := range items {
 		item := it.(map[string]any)
-		if item["rel"] == domain.RelCausedBy && item["to_type"] == domain.EntityTask {
+		if item["rel"] == domain.RelCausedBy && item["to_type"] == domain.EntityTask && item["from_id"] != disc.ID {
 			bareTaskCaused = true
 		}
-		if item["rel"] == domain.RelCausedBy && item["to_type"] == domain.EntityTask && item["to_id"] == taskID && item["from_id"] == chg.ID {
+		if item["rel"] == domain.RelCausedBy && item["to_type"] == domain.EntityTask && item["to_id"] == taskID && item["from_id"] == disc.ID {
 			evidencedCaused = true
 		}
 	}

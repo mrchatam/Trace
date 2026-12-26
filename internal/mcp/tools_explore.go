@@ -89,9 +89,6 @@ func (s *Server) toolExplore(ctx context.Context, _ *sdkmcp.CallToolRequest, in 
 		return nil, nil, err
 	}
 	defer st.Close()
-	if err := assertMCPToolAllowed(ctx, st, "trace_explore"); err != nil {
-		return nil, nil, err
-	}
 
 	eng := retrieval.New(st)
 	if repo, rerr := tryOpenGit(abs, st); rerr == nil {

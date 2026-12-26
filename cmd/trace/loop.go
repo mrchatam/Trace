@@ -149,9 +149,6 @@ func cmdLoopGate(root string, args []string) int {
 		return exitFail
 	}
 	defer st.Close()
-	if code := failCLIDenied(domain.New(st), "loop", "loop"); code != exitOK {
-		return code
-	}
 
 	allowed, violations, err := loop.EvaluateGate(
 		context.Background(),
@@ -203,9 +200,6 @@ func cmdLoopNext(root string, args []string) int {
 		return exitFail
 	}
 	defer st.Close()
-	if code := failCLIDenied(domain.New(st), "loop", "loop"); code != exitOK {
-		return code
-	}
 
 	eng := retrieval.New(st)
 	if repo, rerr := tryOpenGit(abs, st); rerr == nil {
@@ -266,9 +260,6 @@ func cmdLoopApply(root string, args []string) int {
 		return exitFail
 	}
 	defer st.Close()
-	if code := failCLIDenied(domain.New(st), "loop", "loop"); code != exitOK {
-		return code
-	}
 
 	res, err := loop.Apply(context.Background(), st, planner.New(st), env)
 	if err != nil {
@@ -306,9 +297,6 @@ func cmdLoopStatus(root string, args []string) int {
 		return exitFail
 	}
 	defer st.Close()
-	if code := failCLIDenied(domain.New(st), "loop", "loop"); code != exitOK {
-		return code
-	}
 
 	res, err := loop.Status(context.Background(), st, planner.New(st), loop.ApplySeed{TaskID: *taskID, GoalID: *goalID})
 	if err != nil {
@@ -353,9 +341,6 @@ func cmdLoopReset(root string, args []string) int {
 		return exitFail
 	}
 	defer st.Close()
-	if code := failCLIDenied(domain.New(st), "loop", "loop"); code != exitOK {
-		return code
-	}
 
 	next, err := domain.New(st).ResetDeliberationState(context.Background(), *taskID)
 	if err != nil {

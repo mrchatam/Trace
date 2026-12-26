@@ -77,18 +77,15 @@ func schemaFor[In any](constraints map[string]propConstraint) *jsonschema.Schema
 // description and its schema enum cannot drift apart (#159).
 
 var (
-	capabilityActions = []string{"declare", "list", "require", "unrequire", "missing"}
-	capabilityKinds   = []string{"SKILL", "RULE", "MCP", "TOOL", "HOOK", "AGENT"}
-	capabilityStatus  = []string{"AVAILABLE", "UNAVAILABLE", "UNKNOWN"}
-	reviewActions     = []string{"create", "set"}
-	reviewResults     = []string{"PASS", "FAIL", "UNCERTAIN"}
-	regressionAction  = []string{"list"}
-	planActions       = []string{"create-coarse", "set-current", "deep", "show", "bootstrap"}
-	impactActions     = []string{"finding", "alternative", "report", "walk"}
-	impactOps         = []string{"add", "list", "recommend"}
-	loopActions       = []string{"next", "apply", "status", "gate"}
-	loopGateFors      = []string{"orient", "edit", "execute", "done", "export"}
-	linkRels          = []string{
+	reviewActions    = []string{"create", "set"}
+	reviewResults    = []string{"PASS", "FAIL", "UNCERTAIN"}
+	regressionAction = []string{"list"}
+	planActions      = []string{"create-coarse", "set-current", "deep", "show", "bootstrap"}
+	impactActions    = []string{"finding", "alternative", "report", "walk"}
+	impactOps        = []string{"add", "list", "recommend"}
+	loopActions      = []string{"next", "apply", "status", "gate"}
+	loopGateFors     = []string{"orient", "edit", "execute", "done", "export"}
+	linkRels         = []string{
 		"goal-task", "decision-task", "discovery-plan-change", "discovery-mentions-task",
 		"claim-evidence", "scope-member", "api-contract", "implements", "blocks",
 	}

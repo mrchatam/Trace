@@ -148,8 +148,7 @@ func NormalizeSeverity(severity string) (string, error) {
 
 // Service is the work/causal API bound to a store.
 type Service struct {
-	store        *store.Store
-	impactWalker ImpactWalker
+	store *store.Store
 	// afterPassInvalidateHook runs inside TransitionTask's reopen transaction after
 	// PASS→UNCERTAIN invalidation and before UpsertTask. Tests only; nil in production.
 	afterPassInvalidateHook func() error
@@ -181,7 +180,6 @@ func New(st *store.Store) *Service {
 func (s *Service) withStore(st *store.Store) *Service {
 	return &Service{
 		store:                       st,
-		impactWalker:                s.impactWalker,
 		afterPassInvalidateHook:     s.afterPassInvalidateHook,
 		afterPromoteTaskHook:        s.afterPromoteTaskHook,
 		afterReviewMutateHook:       s.afterReviewMutateHook,
@@ -210,12 +208,11 @@ func (m LinkMeta) withDefaults() LinkMeta {
 
 // TransitionOptions controls TransitionTask.
 type TransitionOptions struct {
-	Actor                    string
-	Reason                   string
-	EvidenceIDs              []string
-	AllowDoneWithoutReview   bool // hatch: bypass PASS + operator (Gate G)
-	AllowOperatorDone        bool // DF-17: required with linked PASS (Actor string ≠ auth)
-	AllowMissingCapabilities bool // DF-24: override fail-closed missing-cap gate
+	Actor                  string
+	Reason                 string
+	EvidenceIDs            []string
+	AllowDoneWithoutReview bool // hatch: bypass PASS + operator (Gate G)
+	AllowOperatorDone      bool // DF-17: required with linked PASS (Actor string ≠ auth)
 }
 
 // ErrInvalidTransition is returned for illegal work_state edges or DONE policy.

@@ -56,9 +56,7 @@ type NextPacket struct {
 	Related                 RelatedSection                 `json:"related"`
 	LoopHints               LoopHintsSection               `json:"loop_hints"`
 	Deliberation            DeliberationSection            `json:"deliberation"`
-	OpenUncertainties       OpenUncertaintiesSection       `json:"open_uncertainties"`
 	HistoricalRelationships HistoricalRelationshipsSection `json:"historical_relationships"`
-	RiskHints               RiskHintsSection               `json:"risk_hints"`
 	WorkConflicts           WorkConflictsSection           `json:"work_conflicts"`
 }
 
@@ -202,27 +200,14 @@ func BuildNextPacket(ctx context.Context, in BuildNextInput) (NextPacket, error)
 	}
 	contextPacket, err := in.Compiler.TaskContext(ctx, task.ID, ctxOpts)
 	if err != nil {
-		if inputs.BlockingUncertaintyCount > 0 {
-			contextPacket, err = minimalTaskContextPacket(in.Store, task, ctxOpts.MaxItems)
-		}
-	}
-	if err != nil {
 		return NextPacket{}, fmt.Errorf("loop next: context for task %q: %w", task.ID, err)
 	}
 
 	whyResult, err := in.Retrieval.Why(ctx, "task", task.ID)
-	if err != nil && (inputs.BlockingUncertaintyCount > 0) {
-		whyResult = retrieval.WhyResult{SeedType: "task", SeedID: task.ID}
-		err = nil
-	}
 	if err != nil {
 		return NextPacket{}, fmt.Errorf("loop next: why for task %q: %w", task.ID, err)
 	}
 	impact, err := dom.ImpactSummariesForWhySeed(ctx, "task", task.ID)
-	if err != nil && (inputs.BlockingUncertaintyCount > 0) {
-		impact = nil
-		err = nil
-	}
 	if err != nil {
 		return NextPacket{}, fmt.Errorf("loop next: why impact for task %q: %w", task.ID, err)
 	}
@@ -235,19 +220,9 @@ func BuildNextPacket(ctx context.Context, in BuildNextInput) (NextPacket, error)
 
 	delibSec := buildDeliberationSection(dState, inputs, profile, seedFreshness)
 
-	openUnc, err := buildOpenUncertaintiesSection(in.Store, task.ID, profile.OpenUncertaintyCap, seedFreshness)
-	if err != nil {
-		return NextPacket{}, fmt.Errorf("loop next: open uncertainties: %w", err)
-	}
-
 	historical, err := buildHistoricalRelationshipsSection(in.Store, seedFreshness)
 	if err != nil {
 		return NextPacket{}, fmt.Errorf("loop next: historical relationships: %w", err)
-	}
-
-	riskHints, err := buildRiskHintsSection(ctx, dom, in.Store, task.ID, seedFreshness)
-	if err != nil {
-		return NextPacket{}, fmt.Errorf("loop next: risk hints: %w", err)
 	}
 
 	workConflicts, err := buildWorkConflictsSection(ctx, dom, task.ID, seedFreshness)
@@ -287,9 +262,7 @@ func BuildNextPacket(ctx context.Context, in BuildNextInput) (NextPacket, error)
 		},
 		Related:                 related,
 		Deliberation:            delibSec,
-		OpenUncertainties:       openUnc,
 		HistoricalRelationships: historical,
-		RiskHints:               riskHints,
 		WorkConflicts:           workConflicts,
 		LoopHints: LoopHintsSection{
 			Freshness:         FreshnessUnknown,

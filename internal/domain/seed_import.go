@@ -175,16 +175,6 @@ func (s *Service) importSeedDocumentBody(ctx context.Context, doc SeedDocument, 
 		}
 	}
 
-	for _, u := range doc.Uncertainties {
-		if _, err := s.ImportSeedUncertainty(ctx, u); err != nil {
-			return err
-		}
-	}
-	for _, h := range doc.Hypotheses {
-		if _, err := s.ImportSeedHypothesis(ctx, h); err != nil {
-			return err
-		}
-	}
 	for _, r := range doc.DecisionReconsiderations {
 		if _, err := s.ImportSeedDecisionReconsideration(ctx, r); err != nil {
 			return err
@@ -789,31 +779,10 @@ func (s *Service) ImportSeedTransition(ctx context.Context, tr SeedTransition) e
 		actor = "seed"
 	}
 	return s.TransitionTask(ctx, tr.TaskID, tr.To, TransitionOptions{
-		Actor:                    actor,
-		Reason:                   tr.Reason,
-		AllowDoneWithoutReview:   tr.AllowDone,
-		AllowOperatorDone:        tr.AsOperator,
-		AllowMissingCapabilities: tr.AllowMissingCaps,
-	})
-}
-
-// ImportSeedUncertainty upserts an uncertainty by id.
-func (s *Service) ImportSeedUncertainty(ctx context.Context, in SeedUncertainty) (store.Uncertainty, error) {
-	_ = ctx
-	return s.store.UpsertUncertainty(store.Uncertainty{
-		ID: in.ID, Title: in.Title, Body: in.Body, Severity: in.Severity, Status: in.Status,
-		Kind: in.Kind, Confidence: in.Confidence, SourceType: in.SourceType, Resolution: in.Resolution,
-		CreatedAt: in.CreatedAt, UpdatedAt: in.UpdatedAt, LastVerifiedAt: in.LastVerifiedAt,
-	})
-}
-
-// ImportSeedHypothesis upserts a hypothesis by id.
-func (s *Service) ImportSeedHypothesis(ctx context.Context, in SeedHypothesis) (store.Hypothesis, error) {
-	_ = ctx
-	return s.store.UpsertHypothesis(store.Hypothesis{
-		ID: in.ID, Title: in.Title, Body: in.Body, Status: in.Status, Confidence: in.Confidence,
-		SourceType: in.SourceType, CreatedAt: in.CreatedAt, UpdatedAt: in.UpdatedAt,
-		LastVerifiedAt: in.LastVerifiedAt,
+		Actor:                  actor,
+		Reason:                 tr.Reason,
+		AllowDoneWithoutReview: tr.AllowDone,
+		AllowOperatorDone:      tr.AsOperator,
 	})
 }
 

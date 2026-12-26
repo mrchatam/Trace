@@ -92,18 +92,6 @@ func TestToolErrorsNeverLeakDriverText(t *testing.T) {
 			_, _, err := tracemcp.CallContext(srv, ctx, tracemcp.ContextInput{TaskID: missing})
 			return err
 		}},
-		{"trace_capability missing", func() error {
-			_, _, err := tracemcp.CallCapability(srv, ctx, tracemcp.CapabilityInput{
-				Action: "missing", TaskID: missing,
-			})
-			return err
-		}},
-		{"trace_capability require", func() error {
-			_, _, err := tracemcp.CallCapability(srv, ctx, tracemcp.CapabilityInput{
-				Action: "require", TaskID: missing, Capability: "some-slug",
-			})
-			return err
-		}},
 		{"trace_plan deep", func() error {
 			_, _, err := tracemcp.CallPlan(srv, ctx, tracemcp.PlanInput{
 				Action: "deep", GoalID: missing,

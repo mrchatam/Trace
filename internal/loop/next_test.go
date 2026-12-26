@@ -17,10 +17,10 @@ import (
 func TestLoopNextIncludesWorkConflicts(t *testing.T) {
 	st, psvc, dsvc := openLoopTestStore(t)
 	ctx := context.Background()
-	goalID, taskID, _ := seedGoalTaskPlan(t, psvc, dsvc)
+	goalID, taskID, _ := seedGoalTaskPlanWithTitle(t, psvc, dsvc, "implement shared package wiring")
 
 	gid := goalID
-	other, err := dsvc.CreateTask(ctx, domain.TaskInput{Title: "parallel work", GoalID: &gid})
+	other, err := dsvc.CreateTask(ctx, domain.TaskInput{Title: "implement shared package wiring now", GoalID: &gid})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,18 +31,6 @@ func TestLoopNextIncludesWorkConflicts(t *testing.T) {
 	}
 	if err := dsvc.TransitionTask(ctx, other.ID, store.WorkStateInProgress, domain.TransitionOptions{
 		Actor: "test", Reason: "start",
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := dsvc.CreateChange(ctx, domain.ChangeInput{
-		TaskID: taskID,
-		Paths:  []domain.ChangePathInput{{Path: "internal/loop/work"}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := dsvc.CreateChange(ctx, domain.ChangeInput{
-		TaskID: other.ID,
-		Paths:  []domain.ChangePathInput{{Path: "internal/loop/work/helper.go"}},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -119,15 +107,7 @@ func seedGoalTaskPlanWithTitle(t *testing.T, psvc *planner.Service, dsvc *domain
 
 func seedVerifyPhase(t *testing.T, st *store.Store, dsvc *domain.Service, goalID, taskID string) {
 	t.Helper()
-	ctx := context.Background()
 	markPlanCritiqued(t, st, taskID, goalID)
-	if _, err := dsvc.CreateChange(ctx, domain.ChangeInput{
-		TaskID:    taskID,
-		GitCommit: "abc1234",
-		Paths:     []domain.ChangePathInput{{Path: "bench.go"}},
-	}); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func buildLoopNextPacket(t *testing.T, st *store.Store, psvc *planner.Service, taskID string) loop.NextPacket {

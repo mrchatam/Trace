@@ -275,8 +275,8 @@ func (s *Service) RecordCausalRelationship(ctx context.Context, in RelInput, evi
 	}
 	for _, eid := range evidenceIDs {
 		if _, _, err := s.store.InsertLinkOrIgnore(store.EntityLink{
-			FromType: EntityEvidence, FromID: eid, Rel: RelCausedBy,
-			ToType: in.ToType, ToID: in.ToID, SourceType: DefaultSourceType,
+			FromType: in.FromType, FromID: in.FromID, Rel: RelRelationshipSupportedBy,
+			ToType: EntityEvidence, ToID: eid, SourceType: DefaultSourceType,
 			Confidence: in.Confidence,
 		}); err != nil {
 			return store.EntityLink{}, err

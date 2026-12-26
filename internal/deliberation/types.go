@@ -39,7 +39,6 @@ type ReasonCode string
 const (
 	ReasonHopBudgetExceeded   ReasonCode = "hop_budget_exceeded"
 	ReasonP19Saturated        ReasonCode = "p19_saturated"
-	ReasonBlockingUncertainty ReasonCode = "blocking_uncertainty"
 	ReasonPlanMissing         ReasonCode = "plan_missing"
 	ReasonPlanUncritiqued     ReasonCode = "plan_uncritiqued"
 	ReasonExploreAlternatives ReasonCode = "explore_alternatives"
@@ -50,7 +49,6 @@ const (
 
 // PolicyInputs are caller-populated signals (S06 wires queries). Zero/false is a valid stub.
 type PolicyInputs struct {
-	BlockingUncertaintyCount int     `json:"blocking_uncertainty_count"`
 	PlanExists               bool    `json:"plan_exists"`
 	PlanCritiqued            bool    `json:"plan_critiqued"`
 	P19Saturated             bool    `json:"p19_saturated"`

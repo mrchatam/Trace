@@ -70,8 +70,6 @@ func assertP20IDs(t *testing.T, st *store.Store) {
 		name string
 		fn   func() error
 	}{
-		{"uncertainty", func() error { _, err := st.GetUncertainty(seedUncert); return err }},
-		{"hypothesis", func() error { _, err := st.GetHypothesis(seedHypo); return err }},
 		{"reconsideration", func() error { _, err := st.GetDecisionReconsideration(seedRecon); return err }},
 		{"deliberation", func() error { _, err := st.GetDeliberationState(seedTaskID); return err }},
 	}
@@ -84,21 +82,11 @@ func assertP20IDs(t *testing.T, st *store.Store) {
 }
 
 type p20RowCounts struct {
-	uncertainties, hypotheses, reconsiderations, deliberation int
+	reconsiderations, deliberation int
 }
 
 func countP20Rows(st *store.Store) (p20RowCounts, error) {
 	var c p20RowCounts
-	u, err := st.ListAllUncertainties()
-	if err != nil {
-		return c, err
-	}
-	c.uncertainties = len(u)
-	h, err := st.ListAllHypotheses()
-	if err != nil {
-		return c, err
-	}
-	c.hypotheses = len(h)
 	r, err := st.ListAllDecisionReconsiderations()
 	if err != nil {
 		return c, err

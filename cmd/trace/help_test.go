@@ -5,14 +5,10 @@ import (
 	"testing"
 )
 
-func TestHelpIncludesSearchTestVerify(t *testing.T) {
+func TestHelpIncludesCoreCommands(t *testing.T) {
 	out := captureStdout(t, func() int { return run([]string{"help"}) })
 	checks := []string{
 		"search <query>",
-		"test run",
-		"verify run",
-		"changes capture",
-		"knowledge list",
 		"install git-hook",
 		"loop next --task <id>",
 		"loop apply [--in <path>]",
@@ -20,8 +16,6 @@ func TestHelpIncludesSearchTestVerify(t *testing.T) {
 		"writes.spawned_tasks[].discovery_id",
 		"loop status --task <id>",
 		"loop gate --task",
-		"agents list",
-		"agents recommend",
 		"graph infer",
 		"Does not run on trace index",
 	}

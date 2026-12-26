@@ -70,17 +70,9 @@ func seedGoalTaskNoPlan(t *testing.T, psvc *planner.Service, dsvc *domain.Servic
 
 func seedFullCycleClear(t *testing.T, psvc *planner.Service, dsvc *domain.Service, st *store.Store) (goalID, taskID string) {
 	t.Helper()
-	ctx := context.Background()
 	goalID, taskID, _ = seedGoalTaskPlan(t, psvc, dsvc)
 	markPlanCritiqued(t, st, taskID, goalID)
 
-	if _, err := dsvc.CreateChange(ctx, domain.ChangeInput{
-		TaskID:    taskID,
-		GitCommit: "abc1234",
-		Paths:     []domain.ChangePathInput{{Path: "main.go"}},
-	}); err != nil {
-		t.Fatalf("CreateChange: %v", err)
-	}
 	return goalID, taskID
 }
 
@@ -113,25 +105,6 @@ func TestEvaluateGate_Orient_OK(t *testing.T) {
 	_, taskID, _ := seedGoalTaskPlan(t, psvc, dsvc)
 	allowed, violations := evalGate(t, st, psvc, dsvc, taskID, loop.GateForOrient)
 	assertAllowed(t, allowed, violations)
-}
-
-func TestEvaluateGate_Edit_BlockingUncertainty(t *testing.T) {
-	st, psvc, dsvc := openLoopTestStore(t)
-	ctx := context.Background()
-	goalID, taskID, _ := seedGoalTaskPlan(t, psvc, dsvc)
-	markPlanCritiqued(t, st, taskID, goalID)
-
-	if _, err := dsvc.CreateUncertainty(ctx, domain.UncertaintyInput{
-		Title: "blocker", Severity: store.UncertaintySeverityBlocking, TaskID: taskID,
-	}); err != nil {
-		t.Fatalf("CreateUncertainty: %v", err)
-	}
-
-	allowed, violations := evalGate(t, st, psvc, dsvc, taskID, loop.GateForEdit)
-	assertBlocked(t, allowed, violations, "premature_implementation", "blocking_uncertainty")
-	if violations[0].RecommendedPhase != string(deliberation.PhaseInvestigate) {
-		t.Fatalf("recommended_phase=%q want INVESTIGATE", violations[0].RecommendedPhase)
-	}
 }
 
 func TestEvaluateGate_Edit_PlanMissing(t *testing.T) {
@@ -330,17 +303,11 @@ func TestEvaluateGate_Done_IndexDriftBlocks(t *testing.T) {
 func TestEvaluateGate_Export_SameAsDone(t *testing.T) {
 	st, psvc, dsvc := openLoopTestStore(t)
 	ctx := context.Background()
-	goalID, taskID, _ := seedGoalTaskPlan(t, psvc, dsvc)
-	markPlanCritiqued(t, st, taskID, goalID)
-
-	if _, err := dsvc.CreateUncertainty(ctx, domain.UncertaintyInput{
-		Title: "blocker", Severity: store.UncertaintySeverityBlocking, TaskID: taskID,
-	}); err != nil {
-		t.Fatalf("CreateUncertainty: %v", err)
-	}
-
+	_, taskID, _ := seedGoalTaskPlan(t, psvc, dsvc)
+	// Plan uncritiqued: export gate blocks like done.
+	_ = ctx
 	allowed, violations := evalGate(t, st, psvc, dsvc, taskID, loop.GateForExport)
-	assertBlocked(t, allowed, violations, "premature_implementation", "blocking_uncertainty")
+	assertBlocked(t, allowed, violations, "premature_implementation", "plan_uncritiqued")
 
 	st2, psvc2, dsvc2 := openLoopTestStore(t)
 	_, cleanTaskID := seedFullCycleClear(t, psvc2, dsvc2, st2)

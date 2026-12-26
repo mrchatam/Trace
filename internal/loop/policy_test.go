@@ -33,9 +33,6 @@ func TestBuildPolicyInputsSetsExecutePending(t *testing.T) {
 	if !inputs.PlanExists || !inputs.PlanCritiqued {
 		t.Fatalf("plan flags: exists=%v critiqued=%v", inputs.PlanExists, inputs.PlanCritiqued)
 	}
-	if inputs.BlockingUncertaintyCount != 0 {
-		t.Fatalf("gates: blocking=%d", inputs.BlockingUncertaintyCount)
-	}
 	if !inputs.ExecutePending {
 		t.Fatalf("execute_pending want true, got %#v", inputs)
 	}

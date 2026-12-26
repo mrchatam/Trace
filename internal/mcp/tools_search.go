@@ -61,9 +61,6 @@ func (s *Server) toolSearch(ctx context.Context, _ *sdkmcp.CallToolRequest, in S
 		return nil, nil, err
 	}
 	defer st.Close()
-	if err := assertMCPToolAllowed(ctx, st, "trace_search"); err != nil {
-		return nil, nil, err
-	}
 
 	limit := searchEffectiveLimit(in.Limit)
 	resp := searchResponse{

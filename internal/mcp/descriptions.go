@@ -44,18 +44,13 @@ var (
 			"stable paging. Mirrors `trace tasks`.",
 		join(workStates))
 
-	descCapability = fmt.Sprintf(
-		"Capability catalog: action=%s. kind=%s; status=%s. missing requires task or task_id (list via trace_tasks). "+
-			"Mirrors `trace capability`.",
-		join(capabilityActions), join(capabilityKinds), join(capabilityStatus))
-
 	descImpact = fmt.Sprintf(
 		"Decision impact: action=%s; finding/alternative op=%s. walk reports graph_sync_honesty. Mirrors `trace impact`.",
 		join(impactActions), join(impactOps))
 
 	descVersion = "Return live MCP process identity {ok,name,version,project_initialized,project_root} so agents can detect a stale " +
 		"stdio server after rebuild/install. Answers without an initialized store so it still works on an uninitialized " +
-		"or locked project. Does not run the capability gate."
+		"or locked project. "
 
 	descSearch = fmt.Sprintf(
 		"Full-text search over indexed entities. Args: query (required), limit (optional, default 32, cap 64), "+

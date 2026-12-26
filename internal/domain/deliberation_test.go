@@ -23,12 +23,12 @@ func TestApplyDeliberationTransitionPersistsEvent(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	inputs := deliberation.PolicyInputs{BlockingUncertaintyCount: 1, PlanExists: true, PlanCritiqued: true}
+	inputs := deliberation.PolicyInputs{}
 	next, ev, err := svc.ApplyDeliberationTransition(ctx, task.ID, g.ID, inputs)
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
-	if next.CurrentPhase != deliberation.PhaseInvestigate || next.StopReason != "" {
+	if next.CurrentPhase != deliberation.PhasePlan || next.StopReason != "" {
 		t.Fatalf("state: %+v", next)
 	}
 	if next.HopCount != 1 || next.LastPhase != deliberation.PhaseOrient {
@@ -60,29 +60,23 @@ func TestApplyDeliberationTransitionPersistsEvent(t *testing.T) {
 		if payload["task_id"] != task.ID || payload["goal_id"] != g.ID {
 			t.Errorf("ids: %v", payload)
 		}
-		if payload["from_phase"] != "ORIENT" || payload["to_phase"] != "INVESTIGATE" {
+		if payload["from_phase"] != "ORIENT" || payload["to_phase"] != "PLAN" {
 			t.Errorf("phases: %v", payload)
 		}
-		if payload["reason_code"] != "blocking_uncertainty" {
+		if payload["reason_code"] != "plan_missing" {
 			t.Errorf("reason: %v", payload["reason_code"])
-		}
-		if payload["to_phase"] == "EXECUTE" {
-			t.Error("EXECUTE persisted with blocking uncertainty")
 		}
 		pi, ok := payload["policy_inputs"].(map[string]any)
 		if !ok {
 			t.Fatalf("policy_inputs: %T", payload["policy_inputs"])
 		}
 		for _, key := range []string{
-			"blocking_uncertainty_count", "plan_exists", "plan_critiqued",
+			"plan_exists", "plan_critiqued",
 			"p19_saturated",
 		} {
 			if _, ok := pi[key]; !ok {
 				t.Errorf("missing policy_inputs.%s", key)
 			}
-		}
-		if pi["blocking_uncertainty_count"] != float64(1) {
-			t.Errorf("blocking_uncertainty_count: %v", pi["blocking_uncertainty_count"])
 		}
 	}
 	if !found {
@@ -90,7 +84,7 @@ func TestApplyDeliberationTransitionPersistsEvent(t *testing.T) {
 	}
 
 	loaded, err := svc.GetDeliberationState(ctx, task.ID)
-	if err != nil || loaded.CurrentPhase != deliberation.PhaseInvestigate {
+	if err != nil || loaded.CurrentPhase != deliberation.PhasePlan {
 		t.Fatalf("Get: %+v err=%v", loaded, err)
 	}
 }

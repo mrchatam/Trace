@@ -21,7 +21,7 @@ type ProjectGraphOpts struct {
 
 var projectGraphKindOrder = map[string]int{
 	"goal": 0, "task": 1, "decision": 2, "assumption": 3, "discovery": 4,
-	"plan_change": 5, "claim": 6, "evidence": 7, "review": 8, "capability": 9,
+	"plan_change": 5, "claim": 6, "evidence": 7, "review": 8,
 	"scope": 12,
 }
 
@@ -279,7 +279,7 @@ func (e *Engine) collectProjectNodes(maxNodes int) ([]GraphNode, int, error) {
 	total := 0
 	for _, table := range []string{
 		"goals", "tasks", "decisions", "assumptions", "discoveries", "plan_changes",
-		"claims", "evidence", "reviews", "capabilities", "scopes",
+		"claims", "evidence", "reviews", "scopes",
 	} {
 		n, err := e.store.CountInTable(table)
 		if err != nil {
@@ -444,20 +444,6 @@ func (e *Engine) collectProjectNodesUnsorted(maxNodes int) ([]GraphNode, error) 
 	}
 
 	if rem := remaining(); rem > 0 {
-		caps, err := e.store.ListCapabilities(store.CapabilityListFilter{Limit: rem})
-		if err != nil {
-			return nil, err
-		}
-		for _, c := range caps {
-			if !appendNode(GraphNode{ID: c.ID, Kind: "capability", Title: c.Title}) {
-				return nodes, nil
-			}
-		}
-	} else {
-		return nodes, nil
-	}
-
-	if rem := remaining(); rem > 0 {
 		allScopes, err := e.store.ListScopes()
 		if err != nil {
 			return nil, err
@@ -569,10 +555,6 @@ func domainEntityType(kind string) string {
 		return "evidence"
 	case "review":
 		return "review"
-	case "capability":
-		return "capability"
-	case "change":
-		return "change"
 	case "regression":
 		return "regression"
 	case "scope":
