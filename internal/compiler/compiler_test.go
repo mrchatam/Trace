@@ -1318,9 +1318,8 @@ func validReasonCode(code string) bool {
 		retrieval.ReasonFTSMatch, retrieval.ReasonDirectTaskScope, retrieval.ReasonGoalHasTask,
 		retrieval.ReasonDecisionAffectsTask, retrieval.ReasonDiscoveryCausesPlanChg,
 		retrieval.ReasonClaimHasEvidence, retrieval.ReasonReviewJudgesTask,
-		retrieval.ReasonReviewJudgesScope, retrieval.ReasonGraphNeighbor,
-		retrieval.ReasonRecentEvent, retrieval.ReasonDeliberationTransition,
-		retrieval.ReasonHistoricalVCS:
+		retrieval.ReasonGraphNeighbor,
+		retrieval.ReasonRecentEvent, retrieval.ReasonHistoricalVCS:
 		return true
 	default:
 		return false

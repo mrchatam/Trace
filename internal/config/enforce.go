@@ -31,7 +31,7 @@ type EnforceLoad struct {
 
 // LoadEnforceMode reads <root>/.trace/config.json.
 // Missing file → EnforceOff. Malformed JSON or unknown enforce value with config present → EnforceWarn
-// (not silent Off) so agents cannot skip deliberation via a broken config.
+// (not silent Off) so agents cannot skip the gate via a broken config.
 func LoadEnforceMode(projectRoot string) EnforceMode {
 	return LoadEnforceModeDetail(projectRoot).Mode
 }

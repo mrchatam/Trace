@@ -250,8 +250,6 @@ func (e *Engine) hitFromLinkNeighbor(entityType, entityID, rel string, score flo
 		reason = ReasonClaimHasEvidence
 	case ReasonReviewJudgesTask:
 		reason = ReasonReviewJudgesTask
-	case ReasonReviewJudgesScope:
-		reason = ReasonReviewJudgesScope
 	}
 	return e.lookupEntity(entityType, entityID, reason, 0, score)
 }

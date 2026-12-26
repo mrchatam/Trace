@@ -6,7 +6,6 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/mrchatam/Trace/internal/deliberation"
 	"github.com/mrchatam/Trace/internal/store"
 )
 
@@ -76,47 +75,6 @@ func TestPromoteBlockingDiscoverySucceedsAtomically(t *testing.T) {
 }
 
 // Regression for #90: deliberation upsert + event must share one tx.
-func TestApplyDeliberationTransitionAtomicOnMidpathFailure(t *testing.T) {
-	st, err := store.Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
-	svc := New(st)
-	ctx := context.Background()
-	goal, err := svc.CreateGoal(ctx, GoalInput{Title: "g"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	task, err := svc.CreateTask(ctx, TaskInput{Title: "t", GoalID: &goal.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	injected := errors.New("injected fail after deliberation upsert")
-	svc.afterDeliberationUpsertHook = func() error { return injected }
-
-	_, _, err = svc.ApplyDeliberationTransition(ctx, task.ID, goal.ID, deliberation.PolicyInputs{
-		PlanExists: true, PlanCritiqued: true,
-	})
-	if !errors.Is(err, injected) {
-		t.Fatalf("want injected, got %v", err)
-	}
-	if _, err := st.GetDeliberationState(task.ID); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("deliberation state must roll back, err=%v", err)
-	}
-	evs, err := st.ListEventsByEntity(EntityTask, task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range evs {
-		if e.Type == EventDeliberationTransition {
-			t.Fatalf("unexpected deliberation.transition event: %+v", e)
-		}
-	}
-}
-
-// Regression for #92: SetReviewResult / CreateReview / MarkStale entity+event atomic.
 func TestSetReviewResultAtomicOnMidpathFailure(t *testing.T) {
 	st, err := store.Open(t.TempDir())
 	if err != nil {

@@ -159,11 +159,6 @@ func (s *Service) importSeedDocumentBody(ctx context.Context, doc SeedDocument, 
 			return err
 		}
 	}
-	for _, ds := range doc.DeliberationStates {
-		if _, err := s.ImportSeedDeliberationState(ctx, ds); err != nil {
-			return err
-		}
-	}
 
 	// Flight-recorder history: verbatim, idempotent by event id.
 	// Re-importing the same export must not duplicate history.
@@ -738,16 +733,5 @@ func (s *Service) ImportSeedDecisionReconsideration(ctx context.Context, in Seed
 		ID: in.ID, DecisionID: in.DecisionID, Trigger: in.Trigger, Status: in.Status,
 		Reason: in.Reason, RelatedType: in.RelatedType, RelatedID: in.RelatedID,
 		ReconsiderAt: in.ReconsiderAt, CreatedAt: in.CreatedAt,
-	})
-}
-
-// ImportSeedDeliberationState upserts deliberation state keyed by task_id.
-func (s *Service) ImportSeedDeliberationState(ctx context.Context, in SeedDeliberationState) (store.DeliberationState, error) {
-	_ = ctx
-	return s.store.UpsertDeliberationState(store.DeliberationState{
-		TaskID: in.TaskID, GoalID: in.GoalID, CurrentPhase: in.CurrentPhase,
-		HopCount: in.HopCount, LastPhase: in.LastPhase, PlanCritiqued: in.PlanCritiqued,
-		Stopped: in.Stopped, StopReason: in.StopReason,
-		ConsecutiveEmptyApplies: in.ConsecutiveEmptyApplies, UpdatedAt: in.UpdatedAt,
 	})
 }

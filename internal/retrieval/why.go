@@ -2,12 +2,8 @@ package retrieval
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"time"
-
-	"github.com/mrchatam/Trace/internal/deliberation"
-	"github.com/mrchatam/Trace/internal/domain"
 )
 
 // Why walks the causal neighborhood (links + goal_id) and recent events into
@@ -71,19 +67,6 @@ func (e *Engine) Why(ctx context.Context, entityType, entityID string) (WhyResul
 	}
 	for _, ev := range events[start:] {
 		var step WhyStep
-		if ev.Type == domain.EventDeliberationTransition {
-			var payload deliberation.TransitionPayload
-			if err := json.Unmarshal([]byte(ev.PayloadJSON), &payload); err == nil {
-				step = WhyStep{
-					EntityType: ev.EntityType,
-					EntityID:   ev.EntityID,
-					Title:      string(payload.ToPhase),
-					ReasonCode: ReasonDeliberationTransition,
-					Detail:     string(payload.ReasonCode),
-					Distance:   0,
-				}
-			}
-		}
 		if step.ReasonCode == "" {
 			step = WhyStep{
 				EntityType: ev.EntityType,

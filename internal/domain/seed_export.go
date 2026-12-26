@@ -23,7 +23,6 @@ type SeedDocument struct {
 	Findings                 []SeedFinding                 `json:"findings"`
 	Alternatives             []SeedAlternative             `json:"alternatives"`
 	Scopes                   []SeedScope                   `json:"scopes,omitempty"`
-	DeliberationStates       []SeedDeliberationState       `json:"deliberation_states,omitempty"`
 	DecisionReconsiderations []SeedDecisionReconsideration `json:"decision_reconsiderations,omitempty"`
 	ExportedAtCommit         string                        `json:"exported_at_commit,omitempty"`
 	Transitions              []SeedTransition              `json:"transitions,omitempty"`
@@ -104,19 +103,6 @@ type SeedTransition struct {
 	Reason     string `json:"reason"`
 	AllowDone  bool   `json:"allow_done"`
 	AsOperator bool   `json:"as_operator"`
-}
-
-type SeedDeliberationState struct {
-	TaskID                  string `json:"task_id"`
-	GoalID                  string `json:"goal_id"`
-	CurrentPhase            string `json:"current_phase"`
-	HopCount                int    `json:"hop_count"`
-	LastPhase               string `json:"last_phase"`
-	PlanCritiqued           bool   `json:"plan_critiqued"`
-	Stopped                 bool   `json:"stopped"`
-	StopReason              string `json:"stop_reason"`
-	ConsecutiveEmptyApplies int    `json:"consecutive_empty_applies,omitempty"`
-	UpdatedAt               string `json:"updated_at"`
 }
 
 type SeedDecisionReconsideration struct {
@@ -340,19 +326,6 @@ func BuildSeedDocument(ctx context.Context, st *store.Store, opts ExportOpts) (S
 			ID: r.ID, DecisionID: r.DecisionID, Trigger: r.Trigger, Status: r.Status,
 			Reason: r.Reason, RelatedType: r.RelatedType, RelatedID: r.RelatedID,
 			ReconsiderAt: r.ReconsiderAt, CreatedAt: r.CreatedAt,
-		})
-	}
-
-	delibStates, err := st.ListAllDeliberationStates()
-	if err != nil {
-		return SeedDocument{}, err
-	}
-	for _, ds := range delibStates {
-		doc.DeliberationStates = append(doc.DeliberationStates, SeedDeliberationState{
-			TaskID: ds.TaskID, GoalID: ds.GoalID, CurrentPhase: ds.CurrentPhase,
-			HopCount: ds.HopCount, LastPhase: ds.LastPhase, PlanCritiqued: ds.PlanCritiqued,
-			Stopped: ds.Stopped, StopReason: ds.StopReason,
-			ConsecutiveEmptyApplies: ds.ConsecutiveEmptyApplies, UpdatedAt: ds.UpdatedAt,
 		})
 	}
 

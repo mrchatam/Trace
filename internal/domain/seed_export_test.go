@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/mrchatam/Trace/internal/deliberation"
 	"github.com/mrchatam/Trace/internal/domain"
 	"github.com/mrchatam/Trace/internal/store"
 )
@@ -17,7 +16,7 @@ const (
 	seedRecon  = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa01"
 )
 
-func seedP20Cognition(t *testing.T, st *store.Store) {
+func seedReconsideration(t *testing.T, st *store.Store) {
 	t.Helper()
 	ctx := context.Background()
 	svc := domain.New(st)
@@ -40,19 +39,13 @@ func seedP20Cognition(t *testing.T, st *store.Store) {
 	}); err != nil {
 		t.Fatalf("reconsideration: %v", err)
 	}
-	if _, err := st.UpsertDeliberationState(store.DeliberationState{
-		TaskID: seedTaskID, GoalID: seedGoalID, CurrentPhase: string(deliberation.PhaseInvestigate),
-		HopCount: 2, LastPhase: string(deliberation.PhaseOrient), PlanCritiqued: true,
-	}); err != nil {
-		t.Fatalf("deliberation state: %v", err)
-	}
 }
 
 func strPtr(s string) *string { return &s }
 
-func TestSeedExportIncludesP20Cognition(t *testing.T) {
+func TestSeedExportIncludesReconsiderations(t *testing.T) {
 	svc, st := openDomain(t)
-	seedP20Cognition(t, st)
+	seedReconsideration(t, st)
 
 	doc, err := domain.BuildSeedDocument(context.Background(), st, domain.ExportOpts{})
 	if err != nil {
@@ -69,7 +62,7 @@ func TestSeedExportIncludesP20Cognition(t *testing.T) {
 	}
 
 	wantKeys := []string{
-		"deliberation_states", "decision_reconsiderations",
+		"decision_reconsiderations",
 	}
 	for _, key := range wantKeys {
 		v, ok := parsed[key]

@@ -20,10 +20,8 @@ const (
 	ReasonDiscoveryCausesPlanChg = "discovery_causes_plan_change"
 	ReasonClaimHasEvidence       = "claim_has_evidence"
 	ReasonReviewJudgesTask       = "review_judges_task"
-	ReasonReviewJudgesScope      = "review_judges_scope"
 	ReasonGraphNeighbor          = "graph_neighbor"
 	ReasonRecentEvent            = "recent_event"
-	ReasonDeliberationTransition = "deliberation_transition"
 	ReasonHistoricalVCS          = "historical_vcs"
 	ReasonBudgetDropped          = "budget_dropped" // debug/drops only — never on included items
 )

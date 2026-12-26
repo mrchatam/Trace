@@ -129,52 +129,6 @@ func (s *Store) ListReviewResidualsByReviewID(reviewID string) ([]ReviewResidual
 
 // ListReviewResidualsByScopeID returns residuals on reviews linked via
 // review_judges_scope to the given plan_scope id.
-func (s *Store) ListReviewResidualsByScopeID(scopeID string) ([]ReviewResidual, error) {
-	if scopeID == "" {
-		return nil, fmt.Errorf("store: list review residuals by scope: scope_id required")
-	}
-	rows, err := s.db.Query(`
-		SELECT rr.id, rr.review_id, rr.code, rr.body, rr.severity, rr.status, rr.created_at, rr.updated_at
-		FROM review_residuals rr
-		INNER JOIN entity_links el
-			ON el.from_type = 'review'
-			AND el.from_id = rr.review_id
-			AND el.rel = 'review_judges_scope'
-			AND el.to_type = 'plan_scope'
-			AND el.to_id = ?
-		ORDER BY rr.created_at ASC, rr.id ASC
-	`, scopeID)
-	if err != nil {
-		return nil, fmt.Errorf("store: list review residuals by scope: %w", err)
-	}
-	defer rows.Close()
-	return scanReviewResiduals(rows)
-}
-
-// CountOpenReviewResidualsByScopeID counts residuals with status=OPEN on reviews
-// linked via review_judges_scope to the given plan_scope.
-func (s *Store) CountOpenReviewResidualsByScopeID(scopeID string) (int, error) {
-	if scopeID == "" {
-		return 0, fmt.Errorf("store: count open residuals by scope: scope_id required")
-	}
-	var n int
-	err := s.db.QueryRow(`
-		SELECT COUNT(1)
-		FROM review_residuals rr
-		INNER JOIN entity_links el
-			ON el.from_type = 'review'
-			AND el.from_id = rr.review_id
-			AND el.rel = 'review_judges_scope'
-			AND el.to_type = 'plan_scope'
-			AND el.to_id = ?
-		WHERE rr.status = ?
-	`, scopeID, ResidualStatusOpen).Scan(&n)
-	if err != nil {
-		return 0, fmt.Errorf("store: count open residuals by scope: %w", err)
-	}
-	return n, nil
-}
-
 func scanReviewResiduals(rows *sql.Rows) ([]ReviewResidual, error) {
 	var out []ReviewResidual
 	for rows.Next() {

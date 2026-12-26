@@ -93,31 +93,12 @@ const (
 
 // Event type names (locked).
 const (
-	EventEntityCreated                = "entity.created"
-	EventEntityLinked                 = "entity.linked"
-	EventTaskTransition               = "task.transition"
-	EventReviewResult                 = "review.result"
-	EventDeliberationTransition       = "deliberation.transition"
-	EventUncertaintyResolved          = "uncertainty.resolved"
-	EventUncertaintySuperseded        = "uncertainty.superseded"
-	EventHypothesisConfirmed          = "hypothesis.confirmed"
-	EventHypothesisRejected           = "hypothesis.rejected"
-	EventHypothesisSuperseded         = "hypothesis.superseded"
-	EventAssumptionInvalidated        = "assumption.invalidated"
-	EventDecisionReconsider           = "decision.reconsider"
-	EventChangeRecorded               = "change.recorded"
-	EventEffectCompared               = "effect.compared"
-	EventEffectContradicted           = "effect.contradicted"
-	EventOutcomeRecorded              = "outcome.recorded"
-	EventBaselineCreated              = "baseline.created"
-	EventBaselinePromoted             = "baseline.promoted"
-	EventEvaluationCompared           = "evaluation.compared"
-	EventRegressionRecorded           = "regression.recorded"
-	EventRegressionAttributionChanged = "regression.attribution_changed"
-	EventRegressionResolved           = "regression.resolved"
-	EventReflectionRecorded           = "reflection.recorded"
-	EventRelationshipObserved         = "relationship.observed"
-	EventRelationshipCaused           = "relationship.caused"
+	EventEntityCreated         = "entity.created"
+	EventEntityLinked          = "entity.linked"
+	EventTaskTransition        = "task.transition"
+	EventReviewResult          = "review.result"
+	EventAssumptionInvalidated = "assumption.invalidated"
+	EventDecisionReconsider    = "decision.reconsider"
 )
 
 // Discovery severity vocabulary (canonical; matches store.Severity*).
@@ -151,11 +132,10 @@ type Service struct {
 	// PASS→UNCERTAIN invalidation and before UpsertTask. Tests only; nil in production.
 	afterPassInvalidateHook func() error
 	// Test-only mid-path hooks for multi-txn atomicity regressions (#89–#92).
-	afterPromoteTaskHook        func() error
-	afterReviewMutateHook       func() error
-	afterDeliberationUpsertHook func() error
-	afterHarnessDeleteHook      func() error
-	afterMarkStaleUpsertHook    func() error
+	afterPromoteTaskHook     func() error
+	afterReviewMutateHook    func() error
+	afterHarnessDeleteHook   func() error
+	afterMarkStaleUpsertHook func() error
 	// Round 5 (#117): Create*/Link*/SetResidualStatus mid-path crash hooks.
 	// suppressCreatedEvents: seed import with recorder history replays the
 	// original entity.created events; generating fresh ones would duplicate
@@ -177,17 +157,16 @@ func New(st *store.Store) *Service {
 // withStore returns a shallow Service that uses st (e.g. a tx-scoped store).
 func (s *Service) withStore(st *store.Store) *Service {
 	return &Service{
-		store:                       st,
-		afterPassInvalidateHook:     s.afterPassInvalidateHook,
-		afterPromoteTaskHook:        s.afterPromoteTaskHook,
-		afterReviewMutateHook:       s.afterReviewMutateHook,
-		afterDeliberationUpsertHook: s.afterDeliberationUpsertHook,
-		afterHarnessDeleteHook:      s.afterHarnessDeleteHook,
-		afterMarkStaleUpsertHook:    s.afterMarkStaleUpsertHook,
-		suppressCreatedEvents:       s.suppressCreatedEvents,
-		afterCreateMutateHook:       s.afterCreateMutateHook,
-		afterLinkMutateHook:         s.afterLinkMutateHook,
-		afterResidualMutateHook:     s.afterResidualMutateHook,
+		store:                    st,
+		afterPassInvalidateHook:  s.afterPassInvalidateHook,
+		afterPromoteTaskHook:     s.afterPromoteTaskHook,
+		afterReviewMutateHook:    s.afterReviewMutateHook,
+		afterHarnessDeleteHook:   s.afterHarnessDeleteHook,
+		afterMarkStaleUpsertHook: s.afterMarkStaleUpsertHook,
+		suppressCreatedEvents:    s.suppressCreatedEvents,
+		afterCreateMutateHook:    s.afterCreateMutateHook,
+		afterLinkMutateHook:      s.afterLinkMutateHook,
+		afterResidualMutateHook:  s.afterResidualMutateHook,
 	}
 }
 

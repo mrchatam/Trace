@@ -140,8 +140,6 @@ func (s *Service) LinkReviewTask(ctx context.Context, reviewID, taskID string, m
 	return s.appendLinked(EntityReview, reviewID, RelReviewJudgesTask, EntityTask, taskID, meta)
 }
 
-// LinkReviewScope inserts entity_links rel=review_judges_scope (from=review, to=plan_scope).
-// Recording only — does not mutate plan_scopes.status or task DONE gates.
 func (s *Service) GetReview(ctx context.Context, id string) (store.Review, error) {
 	_ = ctx
 	return s.store.GetReview(id)

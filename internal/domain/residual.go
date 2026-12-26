@@ -137,5 +137,3 @@ func (s *Service) ListResidualsByReview(ctx context.Context, reviewID string) ([
 	}
 	return s.store.ListReviewResidualsByReviewID(reviewID)
 }
-
-// ListResidualsByScope returns residuals on reviews linked via review_judges_scope.

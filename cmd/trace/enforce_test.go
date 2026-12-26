@@ -281,7 +281,7 @@ func TestHelpIncludesTransitionEnforce(t *testing.T) {
 		t.Fatalf("help missing --enforce: %q", out)
 	}
 	if !strings.Contains(out, "gate") || !strings.Contains(out, "transition") {
-		if !strings.Contains(out, "deliberation gate") {
+		if !strings.Contains(out, "gate") {
 			t.Fatalf("help missing transition enforce docs: %q", out)
 		}
 	}

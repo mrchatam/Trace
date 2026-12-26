@@ -5,14 +5,13 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/mrchatam/Trace/internal/deliberation"
 	"github.com/mrchatam/Trace/internal/domain"
 	"github.com/mrchatam/Trace/internal/store"
 )
 
-func TestSeedImportP20RoundTrip(t *testing.T) {
+func TestSeedImportReconsiderationRoundTrip(t *testing.T) {
 	_, st := openDomain(t)
-	seedP20Cognition(t, st)
+	seedReconsideration(t, st)
 
 	doc1, err := domain.BuildSeedDocument(context.Background(), st, domain.ExportOpts{})
 	if err != nil {
@@ -34,28 +33,17 @@ func TestSeedImportP20RoundTrip(t *testing.T) {
 		t.Fatalf("import2: %v", err)
 	}
 
-	assertP20IDs(t, st3)
-
-	ds, err := st3.GetDeliberationState(seedTaskID)
-	if err != nil {
-		t.Fatalf("GetDeliberationState: %v", err)
-	}
-	if ds.CurrentPhase != string(deliberation.PhaseInvestigate) {
-		t.Fatalf("current_phase: got %q want %q", ds.CurrentPhase, deliberation.PhaseInvestigate)
-	}
-	if ds.HopCount != 2 || !ds.PlanCritiqued {
-		t.Fatalf("deliberation fields: %+v", ds)
-	}
+	assertReconsiderationIDs(t, st3)
 
 	// Idempotent re-import must not duplicate rows.
-	before, err := countP20Rows(st3)
+	before, err := countReconsiderationRows(st3)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc3.ImportSeedDocument(context.Background(), doc2); err != nil {
 		t.Fatalf("re-import: %v", err)
 	}
-	after, err := countP20Rows(st3)
+	after, err := countReconsiderationRows(st3)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,14 +52,13 @@ func TestSeedImportP20RoundTrip(t *testing.T) {
 	}
 }
 
-func assertP20IDs(t *testing.T, st *store.Store) {
+func assertReconsiderationIDs(t *testing.T, st *store.Store) {
 	t.Helper()
 	checks := []struct {
 		name string
 		fn   func() error
 	}{
 		{"reconsideration", func() error { _, err := st.GetDecisionReconsideration(seedRecon); return err }},
-		{"deliberation", func() error { _, err := st.GetDeliberationState(seedTaskID); return err }},
 	}
 	for _, c := range checks {
 		if err := c.fn(); err != nil {
@@ -81,29 +68,24 @@ func assertP20IDs(t *testing.T, st *store.Store) {
 
 }
 
-type p20RowCounts struct {
-	reconsiderations, deliberation int
+type reconsiderationRowCounts struct {
+	reconsiderations int
 }
 
-func countP20Rows(st *store.Store) (p20RowCounts, error) {
-	var c p20RowCounts
+func countReconsiderationRows(st *store.Store) (reconsiderationRowCounts, error) {
+	var c reconsiderationRowCounts
 	r, err := st.ListAllDecisionReconsiderations()
 	if err != nil {
 		return c, err
 	}
 	c.reconsiderations = len(r)
-	d, err := st.ListAllDeliberationStates()
-	if err != nil {
-		return c, err
-	}
-	c.deliberation = len(d)
 	return c, nil
 }
 
-func TestSeedImportP20RoundTripJSON(t *testing.T) {
-	// Ensure JSON marshal/unmarshal round-trip preserves P20 fields.
+func TestSeedImportReconsiderationRoundTripJSON(t *testing.T) {
+	// Ensure JSON marshal/unmarshal round-trip preserves reconsiderations.
 	_, st := openDomain(t)
-	seedP20Cognition(t, st)
+	seedReconsideration(t, st)
 	doc, err := domain.BuildSeedDocument(context.Background(), st, domain.ExportOpts{})
 	if err != nil {
 		t.Fatal(err)
@@ -116,7 +98,7 @@ func TestSeedImportP20RoundTripJSON(t *testing.T) {
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		t.Fatal(err)
 	}
-	if len(decoded.DeliberationStates) != 1 {
-		t.Fatalf("decoded P20 slices: ds=%d", len(decoded.DeliberationStates))
+	if len(decoded.DecisionReconsiderations) != 1 {
+		t.Fatalf("decoded reconsiderations: %d", len(decoded.DecisionReconsiderations))
 	}
 }
