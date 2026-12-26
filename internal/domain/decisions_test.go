@@ -236,3 +236,54 @@ func TestDecisionAuthorityMatrix(t *testing.T) {
 		t.Fatal("empty tree")
 	}
 }
+
+func TestDecisionSeedRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	svc := newGovernanceService(t)
+	auth, err := svc.Decide(ctx, DecideInput{
+		Title: "Unified auth", Rule: "one signup/login", Why: "one identity",
+		Authority: "user", Actor: "user:ali", AppliesTo: []string{"auth/**"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Decide(ctx, DecideInput{
+		Title: "Admin route group", ParentID: auth.ID, Actor: "agent:x",
+		Relations: []DecisionRelationInput{{Kind: store.RelKindConstrains, ToID: auth.ID}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := BuildSeedDocument(ctx, svc.store, ExportOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.DecisionRelations) == 0 {
+		t.Fatal("export missing decision_relations")
+	}
+	// Import into a fresh store; governance must survive.
+	svc2 := newGovernanceService(t)
+	if _, err := svc2.ImportSeedDocument(ctx, doc); err != nil {
+		t.Fatal(err)
+	}
+	res, err := svc2.RulesFor(ctx, "auth/session.go", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// auth governs directly; the admin decision constrains it, so it is
+	// compiled in too, after its ancestor.
+	if len(res.Rules) != 2 || res.Rules[0].ID != auth.ID || res.Rules[0].ChangeAuthority != "user" {
+		t.Fatalf("round-tripped rules=%+v", res.Rules)
+	}
+	// Old seed without governance fields imports with defaults.
+	old := SeedDocument{Version: 1, Decisions: []SeedEntity{{ID: "old-1", Title: "Legacy", Body: "why"}}}
+	if _, err := svc2.ImportSeedDocument(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+	d, err := svc2.store.GetDecision("old-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Lifecycle != store.LifecycleAccepted || d.ChangeAuthority != store.AuthorityAgent {
+		t.Fatalf("old seed defaults: %+v", d)
+	}
+}

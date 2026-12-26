@@ -37,6 +37,7 @@ var seedImportAllowedKeys = map[string]bool{
 	"exported_at_commit":        true,
 	"scopes":                    true,
 	"decision_reconsiderations": true,
+	"decision_relations":        true,
 	// Keys BuildSeedDocument can emit must be importable (round-trip).
 	// Flight-recorder history (opt-in export).
 	"events": true,

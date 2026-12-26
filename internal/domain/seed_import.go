@@ -154,6 +154,17 @@ func (s *Service) importSeedDocumentBody(ctx context.Context, doc SeedDocument, 
 		summary.Alternatives++
 	}
 
+	for _, r := range doc.DecisionRelations {
+		if !validRelationKind(r.Kind) {
+			return &ErrValidation{Msg: "seed decision relation kind " + r.Kind + " must be refines|constrains|depends_on|conflicts_with|supersedes"}
+		}
+		if err := s.store.InsertDecisionRelation(store.DecisionRelation{
+			FromID: r.FromID, ToID: r.ToID, Kind: r.Kind,
+		}); err != nil {
+			return err
+		}
+	}
+
 	for _, r := range doc.DecisionReconsiderations {
 		if _, err := s.ImportSeedDecisionReconsideration(ctx, r); err != nil {
 			return err
@@ -312,10 +323,33 @@ func (s *Service) ImportSeedDecision(ctx context.Context, in SeedEntity) (store.
 	if err != nil {
 		return store.Decision{}, false, err
 	}
+	authority := in.ChangeAuthority
+	if authority == "" {
+		authority = store.AuthorityAgent
+	}
+	if _, err := normalizeAuthority(authority, in.Layer); err != nil {
+		return store.Decision{}, false, err
+	}
+	lifecycle := in.Lifecycle
+	if lifecycle == "" {
+		lifecycle = store.LifecycleAccepted
+	}
+	switch lifecycle {
+	case store.LifecycleProposed, store.LifecycleAccepted, store.LifecycleSuperseded, store.LifecycleRejected:
+	default:
+		return store.Decision{}, false, &ErrValidation{Msg: "seed decision lifecycle " + lifecycle + " must be proposed|accepted|superseded|rejected"}
+	}
 	d, err := s.store.UpsertDecision(store.Decision{
 		ID: id, Title: strings.TrimSpace(in.Title), Body: in.Body,
 		SourceType: src, Status: status,
+		ParentID: in.ParentID, Layer: in.Layer, Rule: in.Rule,
+		DecidedBy: in.DecidedBy, ChangeAuthority: authority,
+		Lifecycle: lifecycle, SupersededByID: in.SupersededByID,
+		NeedsReview: in.NeedsReview,
 	})
+	if err == nil && in.AppliesTo != nil {
+		err = s.store.SetDecisionScopes(d.ID, in.AppliesTo)
+	}
 	if err != nil {
 		return store.Decision{}, false, err
 	}

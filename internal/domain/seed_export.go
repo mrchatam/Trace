@@ -24,6 +24,7 @@ type SeedDocument struct {
 	Alternatives             []SeedAlternative             `json:"alternatives"`
 	Scopes                   []SeedScope                   `json:"scopes,omitempty"`
 	DecisionReconsiderations []SeedDecisionReconsideration `json:"decision_reconsiderations,omitempty"`
+	DecisionRelations        []SeedDecisionRelation        `json:"decision_relations,omitempty"`
 	ExportedAtCommit         string                        `json:"exported_at_commit,omitempty"`
 	Transitions              []SeedTransition              `json:"transitions,omitempty"`
 	// Events is the flight-recorder history. Opt-in only
@@ -48,6 +49,24 @@ type SeedEntity struct {
 	ID    string `json:"id"`
 	Title string `json:"title"`
 	Body  string `json:"body"`
+	// Decision governance (decisions only; absent in old seeds, which
+	// import with lifecycle=accepted, authority=agent defaults).
+	ParentID        string   `json:"parent_id,omitempty"`
+	Layer           int      `json:"layer,omitempty"`
+	Rule            string   `json:"rule,omitempty"`
+	DecidedBy       string   `json:"decided_by,omitempty"`
+	ChangeAuthority string   `json:"change_authority,omitempty"`
+	Lifecycle       string   `json:"lifecycle,omitempty"`
+	SupersededByID  string   `json:"superseded_by_id,omitempty"`
+	NeedsReview     bool     `json:"needs_review,omitempty"`
+	AppliesTo       []string `json:"applies_to,omitempty"`
+}
+
+// SeedDecisionRelation is one typed decision->decision edge.
+type SeedDecisionRelation struct {
+	FromID string `json:"from_id"`
+	ToID   string `json:"to_id"`
+	Kind   string `json:"kind"`
 }
 
 // SeedTask is portable identity (id, title, body, goal_id). Default export
@@ -189,8 +208,31 @@ func BuildSeedDocument(ctx context.Context, st *store.Store, opts ExportOpts) (S
 	if err != nil {
 		return SeedDocument{}, err
 	}
+	decisionScopes, err := st.ListDecisionScopes()
+	if err != nil {
+		return SeedDocument{}, err
+	}
+	scopesByDecision := map[string][]string{}
+	for _, sc := range decisionScopes {
+		scopesByDecision[sc.DecisionID] = append(scopesByDecision[sc.DecisionID], sc.Pattern)
+	}
 	for _, d := range decisions {
-		doc.Decisions = append(doc.Decisions, SeedEntity{ID: d.ID, Title: d.Title, Body: d.Body})
+		doc.Decisions = append(doc.Decisions, SeedEntity{
+			ID: d.ID, Title: d.Title, Body: d.Body,
+			ParentID: d.ParentID, Layer: d.Layer, Rule: d.Rule,
+			DecidedBy: d.DecidedBy, ChangeAuthority: d.ChangeAuthority,
+			Lifecycle: d.Lifecycle, SupersededByID: d.SupersededByID,
+			NeedsReview: d.NeedsReview, AppliesTo: scopesByDecision[d.ID],
+		})
+	}
+	decisionRelations, err := st.ListDecisionRelations()
+	if err != nil {
+		return SeedDocument{}, err
+	}
+	for _, r := range decisionRelations {
+		doc.DecisionRelations = append(doc.DecisionRelations, SeedDecisionRelation{
+			FromID: r.FromID, ToID: r.ToID, Kind: r.Kind,
+		})
 	}
 
 	assumptions, err := st.ListAssumptions()
