@@ -1,6 +1,6 @@
 // Package gate is Trace's single enforcement seam.
 //
-// It replaces the deliberation-loop gate: no phases, no planner, no
+// It replaces the deliberation-gate: no phases, no planner, no
 // policy inputs. Today it checks only task/review-adjacent state that
 // can be decided from the store alone:
 //

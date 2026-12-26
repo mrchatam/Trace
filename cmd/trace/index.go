@@ -317,7 +317,7 @@ func normalizeProjectPath(root, p string) (rel, absPath string, err error) {
 }
 
 // Walk/T0/gitignore rules live in internal/indexwalk so `index status` drift
-// and the loop gate evaluate the identical definition of "what trace index
+// and the gate evaluate the identical definition of "what trace index
 // would index" (D1: one smaller-world definition hid a 20-file truncation).
 func isT0SkipDir(name string) bool { return indexwalk.IsT0SkipDir(name) }
 

@@ -96,14 +96,9 @@ func TestNoToolResponseKeyContainsUppercase(t *testing.T) {
 				Rel: "scope-member", From: fx.taskIDs[0], To: fx.scopeID,
 			})
 		}},
-		{"trace_loop gate", func() (any, any, error) {
-			return tracemcp.CallLoop(srv, ctx, tracemcp.LoopInput{
-				Action: "gate", TaskID: fx.taskIDs[0], For: "edit",
-			})
-		}},
-		{"trace_loop next", func() (any, any, error) {
-			return tracemcp.CallLoop(srv, ctx, tracemcp.LoopInput{
-				Action: "next", TaskID: fx.taskIDs[0],
+		{"trace_gate", func() (any, any, error) {
+			return tracemcp.CallGate(srv, ctx, tracemcp.GateInput{
+				TaskID: fx.taskIDs[0], For: "edit",
 			})
 		}},
 		{"trace_plan show", func() (any, any, error) {
@@ -146,7 +141,7 @@ func seedKeyShapeFixture(t *testing.T, dir string) keyShapeFixture {
 	svc := domain.New(st)
 	ctx := context.Background()
 
-	// A goal with a plan tree, so trace_loop next and trace_plan show build.
+	// A goal with a plan tree, so trace_plan show builds.
 	goalID, taskID := seedMCPGoalTaskPlan(t, st)
 
 	// A second task, so api-contract (task -> task) has two real endpoints.

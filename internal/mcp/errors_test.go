@@ -110,15 +110,9 @@ func TestToolErrorsNeverLeakDriverText(t *testing.T) {
 			})
 			return err
 		}},
-		{"trace_loop status", func() error {
-			_, _, err := tracemcp.CallLoop(srv, ctx, tracemcp.LoopInput{
-				Action: "status", TaskID: missing,
-			})
-			return err
-		}},
-		// trace_loop gate on a missing task intentionally returns an
-		// allowed:false gate envelope (orientReasonTaskNotFound), not an error —
-		// the envelope IS the honest answer. Covered by the loop tests.
+		// trace_gate on a missing task intentionally returns an
+		// allowed:false verdict, not an error — the verdict IS the
+		// honest answer. Covered by TestMCPGate.
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -131,77 +125,6 @@ func TestToolErrorsNeverLeakDriverText(t *testing.T) {
 				t.Fatalf("error must name the tool, got %v", err)
 			}
 		})
-	}
-}
-
-// TestLoopNextReturnsGateEnvelopeOnPrecondition is the #156 proof: a blocked
-// action=next answers with the same structured envelope as action=gate.
-func TestLoopNextReturnsGateEnvelopeOnPrecondition(t *testing.T) {
-	dir, ctx := writeFixture(t)
-	srv := addServer(t, dir)
-
-	// A task with no goal cannot produce a packet.
-	taskRes, _, err := tracemcp.CallAdd(srv, ctx, tracemcp.AddInput{Kind: "task", Title: "unlinked"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var task struct {
-		ID string `json:"id"`
-	}
-	mustDecodeID(t, tracemcp.ResultText(t, taskRes), &task)
-
-	res, _, err := tracemcp.CallLoop(srv, ctx, tracemcp.LoopInput{Action: "next", TaskID: task.ID})
-	if err != nil {
-		t.Fatalf("a precondition must not be a protocol error: %v", err)
-	}
-	var env struct {
-		SchemaVersion string `json:"schema_version"`
-		For           string `json:"for"`
-		Allowed       bool   `json:"allowed"`
-		ReasonCode    string `json:"reason_code"`
-		Remedy        string `json:"remedy"`
-		Violations    []struct {
-			Code    string `json:"code"`
-			Message string `json:"message"`
-			Remedy  string `json:"remedy"`
-		} `json:"violations"`
-	}
-	if err := json.Unmarshal([]byte(tracemcp.ResultText(t, res)), &env); err != nil {
-		t.Fatalf("next must return the gate envelope as JSON: %v", err)
-	}
-	if env.SchemaVersion != "trace.loop.gate.v1" {
-		t.Fatalf("schema_version = %q, want the gate envelope version", env.SchemaVersion)
-	}
-	if env.For != "next" || env.Allowed {
-		t.Fatalf("want a blocked next envelope, got %+v", env)
-	}
-	if env.ReasonCode != "goal_link_missing" {
-		t.Fatalf("reason_code = %q", env.ReasonCode)
-	}
-	if env.Remedy == "" || env.Violations[0].Remedy == "" {
-		t.Fatalf("a blocked envelope must carry a remedy: %+v", env)
-	}
-}
-
-// TestLoopNextUnknownTaskReturnsGateEnvelope covers the not-found precondition.
-func TestLoopNextUnknownTaskReturnsGateEnvelope(t *testing.T) {
-	dir, ctx := writeFixture(t)
-	srv := addServer(t, dir)
-	res, _, err := tracemcp.CallLoop(srv, ctx, tracemcp.LoopInput{
-		Action: "next", TaskID: "00000000-0000-0000-0000-0000000000ff",
-	})
-	if err != nil {
-		t.Fatalf("a missing seed must not be a protocol error: %v", err)
-	}
-	var env struct {
-		ReasonCode string `json:"reason_code"`
-		Remedy     string `json:"remedy"`
-	}
-	if err := json.Unmarshal([]byte(tracemcp.ResultText(t, res)), &env); err != nil {
-		t.Fatalf("next must return the gate envelope as JSON: %v", err)
-	}
-	if env.ReasonCode != "seed_task_not_found" || env.Remedy == "" {
-		t.Fatalf("want a seed_task_not_found envelope with a remedy, got %+v", env)
 	}
 }
 

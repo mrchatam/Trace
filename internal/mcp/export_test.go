@@ -50,8 +50,8 @@ func CallSearch(s *Server, ctx context.Context, in SearchInput) (*sdkmcp.CallToo
 	return s.toolSearch(ctx, nil, in)
 }
 
-func CallLoop(s *Server, ctx context.Context, in LoopInput) (*sdkmcp.CallToolResult, any, error) {
-	return s.toolLoop(ctx, nil, in)
+func CallGate(s *Server, ctx context.Context, in GateInput) (*sdkmcp.CallToolResult, any, error) {
+	return s.toolGate(ctx, nil, in)
 }
 
 func CallPlan(s *Server, ctx context.Context, in PlanInput) (*sdkmcp.CallToolResult, any, error) {
@@ -97,7 +97,7 @@ func ToolDescriptions() map[string]string {
 		"trace_impact":     descImpact,
 		"trace_version":    descVersion,
 		"trace_search":     descSearch,
-		"trace_loop":       descLoop,
+		"trace_gate":       descGate,
 		"trace_plan":       descPlan,
 		"trace_explore":    descExplore,
 		"trace_record":     descRecord,

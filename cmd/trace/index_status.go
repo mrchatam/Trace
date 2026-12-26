@@ -27,7 +27,7 @@ type indexStatusJSON struct {
 
 // indexDriftJSON is the wire shape of indexwalk.Drift (same fields, JSON
 // tags). The walk-vs-store comparison itself lives in internal/indexwalk so
-// the loop gate evaluates the identical definition.
+// the gate evaluates the identical definition.
 type indexDriftJSON = indexwalk.Drift
 
 func computeIndexDrift(abs string, useGitIgnore bool, st *store.Store) (*indexDriftJSON, error) {

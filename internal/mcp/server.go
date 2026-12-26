@@ -195,19 +195,17 @@ func (s *Server) registerTools() {
 	}, s.toolSearch)
 
 	sdkmcp.AddTool(s.mcp, &sdkmcp.Tool{
-		Name:        "trace_loop",
-		Description: descLoop,
-		InputSchema: schemaFor[LoopInput](map[string]propConstraint{
-			"action": enumOf(loopActions...),
-			"for":    enumOf(loopGateFors...),
+		Name:        "trace_gate",
+		Description: descGate,
+		InputSchema: schemaFor[GateInput](map[string]propConstraint{
+			"for": enumOf(gateFors...),
 		}),
 		Annotations: &sdkmcp.ToolAnnotations{
-			Title:           "Loop",
-			ReadOnlyHint:    false,
-			DestructiveHint: destructiveTrue,
-			OpenWorldHint:   openWorldFalse,
+			Title:         "Gate",
+			ReadOnlyHint:  true,
+			OpenWorldHint: openWorldFalse,
 		},
-	}, s.toolLoop)
+	}, s.toolGate)
 
 	sdkmcp.AddTool(s.mcp, &sdkmcp.Tool{
 		Name:        "trace_plan",
@@ -270,7 +268,7 @@ func RegisteredToolNames() []string {
 		"trace_why", "trace_context", "trace_add",
 		"trace_link", "trace_transition", "trace_review",
 		"trace_tasks", "trace_impact", "trace_version",
-		"trace_search", "trace_loop",
+		"trace_search", "trace_gate",
 		"trace_plan", "trace_explore",
 		"trace_record", "trace_timeline",
 	}

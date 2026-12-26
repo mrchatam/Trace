@@ -59,8 +59,6 @@ func run(args []string) int {
 		return cmdContext(root, cmdArgs)
 	case "explore":
 		return cmdExplore(root, cmdArgs)
-	case "loop":
-		return cmdLoop(root, cmdArgs)
 	case "gate":
 		return cmdGate(root, cmdArgs)
 	case "migrate":

@@ -13,7 +13,7 @@ import (
 
 	"github.com/mrchatam/Trace/internal/compiler"
 	"github.com/mrchatam/Trace/internal/domain"
-	"github.com/mrchatam/Trace/internal/loop"
+	"github.com/mrchatam/Trace/internal/gate"
 	tracemcp "github.com/mrchatam/Trace/internal/mcp"
 	"github.com/mrchatam/Trace/internal/planner"
 	"github.com/mrchatam/Trace/internal/retrieval"
@@ -465,7 +465,7 @@ func TestToolNamesRegistered(t *testing.T) {
 		"trace_why", "trace_context", "trace_add",
 		"trace_link", "trace_transition", "trace_review",
 		"trace_tasks", "trace_impact", "trace_version",
-		"trace_search", "trace_loop",
+		"trace_search", "trace_gate",
 		"trace_plan", "trace_explore",
 	}
 	if len(names) != 15 {
@@ -490,7 +490,7 @@ func TestServerInstructionsNonEmpty(t *testing.T) {
 
 func TestServerInstructionsMoatLead(t *testing.T) {
 	instr := tracemcp.ServerInstructions()
-	moat := []string{"trace_tasks", "trace_context", "trace_loop", "trace_review", "trace_plan"}
+	moat := []string{"trace_tasks", "trace_context", "trace_gate", "trace_review", "trace_plan"}
 	prev := -1
 	for _, tool := range moat {
 		idx := strings.Index(instr, tool)
@@ -615,8 +615,6 @@ func TestTraceAddDescriptionMentionsPromotionPath(t *testing.T) {
 	for _, want := range []string{
 		"BLOCKING discovery",
 		"trace_add kind=task",
-		"spawned_tasks",
-		"discovery_id",
 		"Prefer the task/promotion path",
 		"discovery-only",
 		"before product edits",
@@ -732,144 +730,7 @@ func seedMCPGoalTaskPlan(t *testing.T, st *store.Store) (goalID, taskID string) 
 	return g.ID, task.ID
 }
 
-func TestMCPLoopNext(t *testing.T) {
-	dir := t.TempDir()
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, taskID := seedMCPGoalTaskPlan(t, st)
-	st.Close()
-
-	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
-	ctx := context.Background()
-	res, _, err := callLoop(srv, ctx, tracemcp.LoopInput{Action: "next", TaskID: taskID})
-	if err != nil {
-		t.Fatalf("trace_loop next: %v", err)
-	}
-	text := mustText(t, res)
-	var pkt map[string]any
-	if err := json.Unmarshal([]byte(text), &pkt); err != nil {
-		t.Fatalf("json: %v\n%s", err, text)
-	}
-	if pkt["schema_version"] != loop.NextSchemaVersion {
-		t.Fatalf("schema_version: got %v want %s", pkt["schema_version"], loop.NextSchemaVersion)
-	}
-	seed, _ := pkt["seed"].(map[string]any)
-	if seed == nil || seed["task_id"] != taskID {
-		t.Fatalf("seed: %#v", pkt["seed"])
-	}
-}
-
-func TestMCPLoopApply(t *testing.T) {
-	dir := t.TempDir()
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	goalID, taskID := seedMCPGoalTaskPlan(t, st)
-	st.Close()
-
-	env := loop.ApplyEnvelope{
-		SchemaVersion: loop.ApplySchemaVersion,
-		ApplyID:       "11111111-1111-4111-8111-111111111112",
-		Seed:          loop.ApplySeed{TaskID: taskID, GoalID: goalID},
-		Writes:        loop.ApplyWrites{},
-	}
-	envRaw, err := json.Marshal(env)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
-	ctx := context.Background()
-	res, _, err := callLoop(srv, ctx, tracemcp.LoopInput{Action: "apply", Envelope: envRaw})
-	if err != nil {
-		t.Fatalf("trace_loop apply: %v", err)
-	}
-	text := mustText(t, res)
-	var out loop.ApplyResult
-	if err := json.Unmarshal([]byte(text), &out); err != nil {
-		t.Fatalf("json: %v\n%s", err, text)
-	}
-	if out.Saturated {
-		t.Fatalf("first empty apply must not saturate: %+v", out)
-	}
-
-	env2 := loop.ApplyEnvelope{
-		SchemaVersion: loop.ApplySchemaVersion,
-		ApplyID:       "11111111-1111-4111-8111-111111111113",
-		Seed:          loop.ApplySeed{TaskID: taskID, GoalID: goalID},
-		Writes:        loop.ApplyWrites{},
-	}
-	envRaw2, err := json.Marshal(env2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	res2, _, err := callLoop(srv, ctx, tracemcp.LoopInput{Action: "apply", Envelope: envRaw2})
-	if err != nil {
-		t.Fatalf("trace_loop apply 2: %v", err)
-	}
-	text2 := mustText(t, res2)
-	var out2 loop.ApplyResult
-	if err := json.Unmarshal([]byte(text2), &out2); err != nil {
-		t.Fatalf("json: %v\n%s", err, text2)
-	}
-	if !out2.Saturated {
-		t.Fatalf("second empty apply should saturate: %+v", out2)
-	}
-
-	st2, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st2.Close()
-	evs, err := st2.ListEventsByEntity(domain.EntityTask, taskID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	found := false
-	for _, e := range evs {
-		if e.Type == domain.EventDeliberationTransition {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Fatal("apply must persist loop-step (deliberation.transition event)")
-	}
-}
-
-func TestMCPLoopStatus(t *testing.T) {
-	dir := t.TempDir()
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	goalID, taskID := seedMCPGoalTaskPlan(t, st)
-	st.Close()
-
-	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
-	ctx := context.Background()
-	res, _, err := callLoop(srv, ctx, tracemcp.LoopInput{Action: "status", TaskID: taskID})
-	if err != nil {
-		t.Fatalf("trace_loop status: %v", err)
-	}
-	text := mustText(t, res)
-	var status map[string]any
-	if err := json.Unmarshal([]byte(text), &status); err != nil {
-		t.Fatalf("json: %v\n%s", err, text)
-	}
-	if status["schema_version"] != loop.StatusSchemaVersion {
-		t.Fatalf("schema_version: got %v want %s", status["schema_version"], loop.StatusSchemaVersion)
-	}
-	seed, _ := status["seed"].(map[string]any)
-	if seed == nil || seed["task_id"] != taskID || seed["goal_id"] != goalID {
-		t.Fatalf("seed: %#v", status["seed"])
-	}
-}
-
-func TestMCPLoopGate_MatchesCLI(t *testing.T) {
+func TestMCPGate(t *testing.T) {
 	dir := t.TempDir()
 	st, err := store.Open(dir)
 	if err != nil {
@@ -877,7 +738,6 @@ func TestMCPLoopGate_MatchesCLI(t *testing.T) {
 	}
 	ctx := context.Background()
 	dsvc := domain.New(st)
-	psvc := planner.New(st)
 	g, err := dsvc.CreateGoal(ctx, domain.GoalInput{Title: "gate goal"})
 	if err != nil {
 		t.Fatal(err)
@@ -886,60 +746,32 @@ func TestMCPLoopGate_MatchesCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	allowed, violations, err := loop.EvaluateGate(ctx, dsvc, psvc, st, task.ID, loop.GateForEdit)
-	if err != nil {
-		t.Fatal(err)
-	}
 	st.Close()
 
-	expected := map[string]any{
-		"schema_version": "trace.loop.gate.v1",
-		"task_id":        task.ID,
-		"for":            "edit",
-		"allowed":        allowed,
-		"violations":     violations,
-	}
-	if !allowed && len(violations) == 1 {
-		expected["recommended_phase"] = violations[0].RecommendedPhase
-		expected["reason_code"] = violations[0].ReasonCode
-	}
-	expRaw, err := json.Marshal(expected)
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
-	res, _, err := callLoop(srv, ctx, tracemcp.LoopInput{Action: "gate", TaskID: task.ID, For: "edit"})
+	res, _, err := callGate(srv, ctx, tracemcp.GateInput{TaskID: task.ID, For: "edit", Paths: []string{"main.go"}})
 	if err != nil {
-		t.Fatalf("trace_loop gate: %v", err)
+		t.Fatalf("trace_gate: %v", err)
 	}
-	gotRaw := []byte(mustText(t, res))
 	var got map[string]any
-	if err := json.Unmarshal(gotRaw, &got); err != nil {
-		t.Fatalf("mcp gate json: %v\n%s", err, gotRaw)
-	}
-	var exp map[string]any
-	if err := json.Unmarshal(expRaw, &exp); err != nil {
+	if err := json.Unmarshal([]byte(mustText(t, res)), &got); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"schema_version", "task_id", "for", "allowed", "reason_code", "recommended_phase"} {
-		if exp[key] != got[key] {
-			t.Fatalf("gate field %q mismatch exp=%#v got=%#v", key, exp[key], got[key])
-		}
+	if got["allowed"] != true || got["for"] != "edit" || got["task_id"] != task.ID {
+		t.Fatalf("gate verdict: %v", got)
 	}
-	expViol, _ := json.Marshal(exp["violations"])
-	gotViol, _ := json.Marshal(got["violations"])
-	if string(expViol) != string(gotViol) {
-		t.Fatalf("violations mismatch exp=%s got=%s", expViol, gotViol)
+	// Missing task is a violation verdict, not a tool error.
+	res, _, err = callGate(srv, ctx, tracemcp.GateInput{TaskID: "nope", For: "edit"})
+	if err != nil {
+		t.Fatalf("trace_gate missing task: %v", err)
 	}
-	if allowed {
-		t.Fatal("expected blocked edit without plan")
+	if err := json.Unmarshal([]byte(mustText(t, res)), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["allowed"] != false {
+		t.Fatalf("missing task must not be allowed: %v", got)
 	}
 }
-
-// TestVersionAnswersWithoutStore is the #152 proof: the stale-server probe must
-// work on an uninitialized project, report that fact honestly, and create
-// nothing on disk.
 func TestVersionAnswersWithoutStore(t *testing.T) {
 	dir := t.TempDir()
 	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
@@ -1172,26 +1004,12 @@ func TestGreenfield_MCPPlanBootstrap_EditGatePasses(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	dom := domain.New(st2)
-	psvc := planner.New(st2)
-	allowed, violations, err := loop.EvaluateGate(ctx, dom, psvc, st2, taskID, loop.GateForEdit)
+	res, err := gate.Evaluate(ctx, st2, gate.Input{TaskID: taskID, For: gate.ForEdit})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !allowed {
-		t.Fatalf("edit gate blocked: %+v", violations)
-	}
-	for _, v := range violations {
-		if v.ReasonCode == "plan_missing" {
-			t.Fatalf("plan_missing after bootstrap: %+v", violations)
-		}
-	}
-	status, err := loop.Status(ctx, st2, psvc, loop.ApplySeed{TaskID: taskID, GoalID: goalID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if status.Deliberation == nil || !status.Deliberation.PolicyInputs.PlanExists {
-		t.Fatalf("status policy_inputs.plan_exists false: %+v", status.Deliberation)
+	if !res.Allowed {
+		t.Fatalf("edit gate blocked: %+v", res.Violations)
 	}
 }
 
@@ -1314,8 +1132,8 @@ func callImpact(s *tracemcp.Server, ctx context.Context, in tracemcp.ImpactInput
 func callSearch(s *tracemcp.Server, ctx context.Context, in tracemcp.SearchInput) (any, any, error) {
 	return tracemcp.CallSearch(s, ctx, in)
 }
-func callLoop(s *tracemcp.Server, ctx context.Context, in tracemcp.LoopInput) (any, any, error) {
-	return tracemcp.CallLoop(s, ctx, in)
+func callGate(s *tracemcp.Server, ctx context.Context, in tracemcp.GateInput) (any, any, error) {
+	return tracemcp.CallGate(s, ctx, in)
 }
 func callPlan(s *tracemcp.Server, ctx context.Context, in tracemcp.PlanInput) (any, any, error) {
 	return tracemcp.CallPlan(s, ctx, in)

@@ -146,8 +146,8 @@ func TestProtocolRejectsUnknownParams(t *testing.T) {
 func TestProtocolRejectsOutOfEnumValue(t *testing.T) {
 	session := connectProbe(t, t.TempDir())
 	res, err := session.CallTool(context.Background(), &sdkmcp.CallToolParams{
-		Name:      "trace_loop",
-		Arguments: map[string]any{"action": "delete_everything"},
+		Name:      "trace_gate",
+		Arguments: map[string]any{"task_id": "x", "for": "delete_everything"},
 	})
 	if err != nil {
 		t.Fatalf("an invalid argument is a tool error, not a transport error: %v", err)
@@ -155,7 +155,7 @@ func TestProtocolRejectsOutOfEnumValue(t *testing.T) {
 	if !res.IsError {
 		t.Fatalf("want an error result for a value outside the declared enum, got: %+v", res)
 	}
-	if msg := resultText(res); !containsAny(msg, "next", "enum") {
+	if msg := resultText(res); !containsAny(msg, "edit", "enum") {
 		t.Fatalf("error should name the allowed values, got: %q", msg)
 	}
 }

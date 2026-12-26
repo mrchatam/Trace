@@ -83,8 +83,7 @@ var (
 	planActions      = []string{"create-coarse", "set-current", "deep", "show", "bootstrap"}
 	impactActions    = []string{"finding", "alternative", "report", "walk"}
 	impactOps        = []string{"add", "list", "recommend"}
-	loopActions      = []string{"next", "apply", "status", "gate"}
-	loopGateFors     = []string{"orient", "edit", "execute", "done", "export"}
+	gateFors         = []string{"edit", "done", "export"}
 	linkRels         = []string{
 		"goal-task", "decision-task", "discovery-plan-change", "discovery-mentions-task",
 		"claim-evidence", "scope-member", "api-contract", "implements", "blocks",

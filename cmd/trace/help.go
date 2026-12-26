@@ -48,7 +48,7 @@ Commands:
                         ≠ DONE; --as-operator is a conscious claim, flag≠identity / not
                         verified operator identity; Actor string ≠ auth;
                         --allow-done prints a loud WARNING on success).
-                        Optional --enforce runs deliberation gate (GateForDone) before
+                        Optional --enforce runs the gate (for=done) before
                         DONE; exit 1 when blocked. Without --enforce, behavior unchanged.
                         --enforce does not bypass review PASS/--as-operator domain checks
                         when gate allows.
@@ -82,22 +82,13 @@ Commands:
                         Advisory overlaps between active tasks (JSON ok + conflicts[])
   why <type> <id>       Causal explanation (JSON WhyResult on stdout)
   context <task-id>     Context packet (json|markdown|both)
-  loop next --task <id> Emit one bounded JSON loop packet for a seed task;
-                        derives goal context from task.goal_id, no stdin
-  loop apply [--in <path>]
-                        Apply trace.loop.apply.v1 writes from --in JSON file or stdin
-                        Promotion path: include writes.spawned_tasks[].discovery_id
-  loop status --task <id> [--goal <id>]
-                        Report trace.loop.status.v1 from persisted loop-step evidence.
-                        Includes violations[] (edit gate parity). Optional
-                        .trace/config.json enforce mode (off|warn|strict, default off):
-                        warn/strict print stderr hints when violations present; exit stays 0.
+  gate --task <id> [--for edit|done|export] [--path <p>]
+                        Gate check: task exists, not terminal (edit), index
+                        not drifted (done). JSON {allowed,violations} on
+                        stdout. Exit 0 allowed, 1 blocked (default --for edit)
   .trace/config.json    Local enforce mode: { "enforce": "off"|"warn"|"strict" }.
                         Default off when missing. Does not auto-enable --enforce on
                         transition or seed export (use explicit flags).
-  loop gate --task <id> [--for orient|edit|execute|done|export]
-                        Check deliberation gate; emits trace.loop.gate.v1 JSON on stdout.
-                        Exit 0 allowed, 1 blocked, 2 usage or internal error (default --for edit)
   migrate status        Report applied / embed migration versions
   backup -o <path>      Snapshot .trace/trace.db (optional --include-token)
   restore <path>        Install snapshot into .trace/trace.db ([--force])
@@ -110,7 +101,7 @@ Commands:
                         install claude [--write] (CONDITIONAL: needs .claude/ or
                         CLAUDE.md; MCP + claude rules + AGENTS.md block);
                         install cursor-hook [--write] (CONDITIONAL: needs .cursor/;
-                        preToolUse hook → trace loop gate --for edit; TRACE_TASK_ID);
+                        preToolUse hook → trace gate --for edit; TRACE_TASK_ID);
                         install git-hook [--write] (CONDITIONAL: needs
                         git work tree; post-commit + pre-push fragments, never wraps
                         git commit); uninstall <target>. Environment: TRACE_TASK_ID,

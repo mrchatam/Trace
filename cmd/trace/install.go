@@ -174,7 +174,7 @@ func cmdInstallClaude(projectRoot string, args []string) int {
 func cmdInstallCursorHook(projectRoot string, args []string) int {
 	fs := flag.NewFlagSet("install cursor-hook", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	write := fs.Bool("write", false, "install preToolUse hook calling trace loop gate")
+	write := fs.Bool("write", false, "install preToolUse hook calling trace gate")
 	args = flagsFirst(args, map[string]bool{"write": false})
 	if err := fs.Parse(args); err != nil {
 		return exitUsage

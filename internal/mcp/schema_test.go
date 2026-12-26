@@ -65,7 +65,7 @@ func TestToolSchemasCarryEnumsAndRanges(t *testing.T) {
 		tool, prop string
 		want       []string
 	}{
-		{"trace_loop", "action", []string{"next", "apply", "status", "gate"}},
+		{"trace_gate", "for", []string{"edit", "done", "export"}},
 		{"trace_review", "result", []string{"PASS", "FAIL", "UNCERTAIN"}},
 		{"trace_search", "matcher", []string{"and", "ops"}},
 		{"trace_explore", "matcher", []string{"and", "ops"}},

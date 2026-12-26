@@ -59,11 +59,10 @@ var (
 			"response carries query_note. Reports graph_sync_honesty. Mirrors `trace search`.",
 		join(matchers))
 
-	descLoop = fmt.Sprintf(
-		"Deliberation loop: action=%s. next/status require task_id; gate requires task_id and optional for=%s "+
-			"(default edit); apply requires envelope (trace.loop.apply.v1). A blocked next returns the same "+
-			"trace.loop.gate.v1 envelope as gate. Mirrors `trace loop`.",
-		join(loopActions), join(loopGateFors))
+	descGate = fmt.Sprintf(
+		"Gate check before edit/done/export: task_id required, for=%s (default edit), optional paths the action touches. "+
+			"Returns {allowed, violations[]}; resolve violations before proceeding. Mirrors `trace gate`.",
+		join(gateFors))
 
 	descPlan = fmt.Sprintf(
 		"Progressive planner: action=%s. Bootstrap recovers PlanExists from plan_changes. Mirrors `trace plan`.",

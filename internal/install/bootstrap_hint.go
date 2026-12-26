@@ -31,7 +31,7 @@ func PrintBootstrapHintIfNeeded(projectRoot string, w io.Writer) {
 		if err != nil || ok {
 			continue
 		}
-		fmt.Fprintf(w, "install: moat-first: trace_tasks → trace_context → trace_loop before product edits\n")
+		fmt.Fprintf(w, "install: moat-first: trace_tasks → trace_context → trace_gate before product edits\n")
 		fmt.Fprintf(w, "install: graph-first GUI: trace serve → open / (Explore) for orient + bounded neighborhood\n")
 		fmt.Fprintf(w, "install: goal %q has no progressive plan — run trace plan create-coarse or trace plan bootstrap --goal %s (MCP trace_plan)\n", g.Title, g.ID)
 		return

@@ -10,12 +10,9 @@ func TestHelpIncludesCoreCommands(t *testing.T) {
 	checks := []string{
 		"search <query>",
 		"install git-hook",
-		"loop next --task <id>",
-		"loop apply [--in <path>]",
 		"add task --from-discovery <id>",
-		"writes.spawned_tasks[].discovery_id",
-		"loop status --task <id>",
-		"loop gate --task",
+		"gate --task <id>",
+		"gate --task",
 		"graph infer",
 		"Does not run on trace index",
 	}
