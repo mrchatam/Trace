@@ -1324,102 +1324,6 @@ func TestSeedImportMissingEndpointsMessage(t *testing.T) {
 }
 
 // TestPlanShowSnakeCaseAndEmptyPhases locks DF-30/46: phases [] + tasks + snake_case.
-func TestPlanShowSnakeCaseAndEmptyPhases(t *testing.T) {
-	dir := t.TempDir()
-	if code := run([]string{"-C", dir, "init"}); code != exitOK {
-		t.Fatalf("init: %d", code)
-	}
-	goalID := "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
-	taskID := "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
-	if code := run([]string{"-C", dir, "add", "goal", "--title", "G", "--id", goalID}); code != exitOK {
-		t.Fatalf("add goal: %d", code)
-	}
-	if code := run([]string{"-C", dir, "add", "task", "--title", "T", "--id", taskID, "--goal-id", goalID}); code != exitOK {
-		t.Fatalf("add task: %d", code)
-	}
-	out := captureStdout(t, func() int {
-		return run([]string{"-C", dir, "plan", "show", "--goal", goalID})
-	})
-	if strings.Contains(out, `"GoalID"`) || strings.Contains(out, `"Phases"`) {
-		t.Fatalf("PascalCase keys leaked: %s", out)
-	}
-	var view map[string]any
-	if err := json.Unmarshal([]byte(out), &view); err != nil {
-		t.Fatalf("json: %v (%s)", err, out)
-	}
-	if view["goal_id"] != goalID {
-		t.Fatalf("goal_id: %v", view["goal_id"])
-	}
-	phases, ok := view["phases"].([]any)
-	if !ok {
-		t.Fatalf("phases must be array, got %T %v", view["phases"], view["phases"])
-	}
-	if phases == nil || len(phases) != 0 {
-		t.Fatalf("want empty phases [], got %#v", phases)
-	}
-	tasks, ok := view["tasks"].([]any)
-	if !ok || len(tasks) == 0 {
-		t.Fatalf("want nonempty tasks, got %#v", view["tasks"])
-	}
-	row, _ := tasks[0].(map[string]any)
-	if row["id"] != taskID || row["work_state"] == nil {
-		t.Fatalf("task row shape: %#v", row)
-	}
-}
-
-// TestPlanShowWithPhasesSnakeCase locks DF-46 nested phase/scope snake_case.
-func TestPlanShowWithPhasesSnakeCase(t *testing.T) {
-	dir := t.TempDir()
-	if code := run([]string{"-C", dir, "init"}); code != exitOK {
-		t.Fatalf("init: %d", code)
-	}
-	goalOut := captureStdout(t, func() int {
-		return run([]string{"-C", dir, "add", "goal", "--title", "G"})
-	})
-	var goalRes map[string]any
-	if err := json.Unmarshal([]byte(strings.TrimSpace(goalOut)), &goalRes); err != nil {
-		t.Fatalf("goal json: %v", err)
-	}
-	goalID := goalRes["id"].(string)
-	if code := run([]string{
-		"-C", dir, "plan", "create-coarse", "--goal", goalID,
-		"--phase", "P1", "--scope", "S1",
-	}); code != exitOK {
-		t.Fatalf("create-coarse: %d", code)
-	}
-	out := captureStdout(t, func() int {
-		return run([]string{"-C", dir, "plan", "show", "--goal", goalID})
-	})
-	var view map[string]any
-	if err := json.Unmarshal([]byte(out), &view); err != nil {
-		t.Fatalf("json: %v (%s)", err, out)
-	}
-	phases, ok := view["phases"].([]any)
-	if !ok || len(phases) != 1 {
-		t.Fatalf("phases: %#v", view["phases"])
-	}
-	ph, _ := phases[0].(map[string]any)
-	for _, key := range []string{"id", "title", "body", "ord", "status", "scopes"} {
-		if _, ok := ph[key]; !ok {
-			t.Fatalf("phase missing %q: %#v", key, ph)
-		}
-	}
-	scopes, _ := ph["scopes"].([]any)
-	if len(scopes) != 1 {
-		t.Fatalf("scopes: %#v", ph["scopes"])
-	}
-	sc, _ := scopes[0].(map[string]any)
-	for _, key := range []string{"id", "phase_id", "title", "ord", "status", "auto_replan_count"} {
-		if _, ok := sc[key]; !ok {
-			t.Fatalf("scope missing %q: %#v", key, sc)
-		}
-	}
-	if strings.Contains(out, `"PhaseID"`) || strings.Contains(out, `"AutoReplanCount"`) {
-		t.Fatalf("PascalCase nested keys: %s", out)
-	}
-}
-
-// TestReviewGetShowList locks DF-45 review get|show|list.
 func TestReviewGetShowList(t *testing.T) {
 	dir := t.TempDir()
 	if code := run([]string{"-C", dir, "init"}); code != exitOK {
@@ -2469,7 +2373,7 @@ func portableGraphSeedJSON() string {
 
 // TestPortableGraphTwoCloneWhyContextPlan locks Phase 17 two-clone git-JSON recipe:
 // two independent dirs, no shared .trace/; init → import trace/graph.json → index → why + context + plan show.
-func TestPortableGraphTwoCloneWhyContextPlan(t *testing.T) {
+func TestPortableGraphTwoCloneWhyContext(t *testing.T) {
 	const (
 		goalID = "11111111-1111-1111-1111-111111111111"
 		taskID = "22222222-2222-2222-2222-222222222222"
@@ -2527,12 +2431,6 @@ func TestPortableGraphTwoCloneWhyContextPlan(t *testing.T) {
 		}
 		if code := run([]string{"-C", clone, "index", "sample.js"}); code != exitOK {
 			t.Fatalf("%s index: %d", name, code)
-		}
-		planOut := captureStdout(t, func() int {
-			return run([]string{"-C", clone, "plan", "show", "--goal", goalID})
-		})
-		if !strings.Contains(planOut, goalID) || !strings.Contains(planOut, "Phase 1") {
-			t.Fatalf("%s plan show: %s", name, planOut)
 		}
 		whyOut := captureStdout(t, func() int {
 			return run([]string{"-C", clone, "why", "decision", decID})

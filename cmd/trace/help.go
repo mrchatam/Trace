@@ -6,7 +6,7 @@ import (
 )
 
 func printHelp(w io.Writer) {
-	fmt.Fprint(w, `trace — local-first project knowledge graph for AI coding agents
+	fmt.Fprint(w, `trace — decision record + flight recorder for AI coding agents
 
 Usage:
   trace [-C <root>] <command> [args]
@@ -39,7 +39,7 @@ Commands:
                         scope-member|scope_member|api-contract|api_contract|
                         implements|blocks)
   graph infer [--dry-run]
-                        Opt-in scope-membership inference (R-PATH/R-TITLE/R-PLAN).
+                        Opt-in scope-membership inference (R-PATH/R-TITLE).
                         Writes scope_member with source_type=INFERRED (confidence 0.4).
                         Does not run on trace index / watch; no daemon.
   transition …          Transition task work_state via domain.TransitionTask
@@ -53,16 +53,15 @@ Commands:
                         --enforce does not bypass review PASS/--as-operator domain checks
                         when gate allows.
   review create|set|get|show|list|residual …
-                        Create review (+optional --task/--scope), set result,
+                        Create review (+optional --task), set result,
                         get|show by --id, list [--task], or residual add|list
   impact …              Decision impact (finding add|list; alternative add|list|recommend;
                         report; walk --seed file:<id>|symbol:<id> [--depth 1|2])
-  plan …                Progressive coarse planner (create-coarse|set-current|deep|show|bootstrap|apply-discovery|ack-replan)
   seed import <file>    Import seed JSON v1 through domain APIs. Relative <file> resolves
                         under -C project root; absolute paths unchanged. Import does
                         not auto-spawn tasks.
   seed export [-o <file>] [--strict] [--enforce] [--task <id>]
-                        Export seed JSON v1 (causal entities, links, plan tree,
+                        Export seed JSON v1 (entities, links, scopes, reconsiderations,
                         findings/alternatives when present) to stdout or -o.
                         Recommended commit path: trace/graph.json (.trace/ stays local).
                         Sets exported_at_commit (git SHA evidence, not identity)
@@ -70,7 +69,7 @@ Commands:
                         Default export omits reviews, transitions, and task work_state.
                         After seed import, clone tasks are PENDING until the clone
                         operator transitions them.
-                        --strict validates export honesty (GateForExport per active
+                        --strict validates export honesty (export gate per active
                         task, or --task only). --enforce requires --strict; exit 1 and
                         no write on violation. --strict alone warns on stderr, exit 0.
                         Without --strict, thin graphs (discoveries=0 decisions=0) still
