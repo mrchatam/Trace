@@ -45,8 +45,9 @@ best-effort reminders, not a second policy engine. Default
 
 After rebuilding `trace-mcp`, reload the MCP connection and confirm
 with `trace_version`. A partial tool list (e.g. 9/16) means a stale
-stdio process. `CGO_ENABLED=1` is required: the MCP binary links the
-tree-sitter analyzers via retrieval/compiler.
+stdio process. CGO: `trace` requires `CGO_ENABLED=1` plus a C compiler
+(tree-sitter analyzers); `trace-mcp` is pure Go and builds with
+`CGO_ENABLED=0`.
 
 ## Portable graph (git)
 

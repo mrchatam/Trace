@@ -227,6 +227,12 @@ func cmdImpactAlternativeRecommend(root string, args []string) int {
 	}
 	defer st.Close()
 
+	if resolved, err := svc.ResolveRef(context.Background(), domain.EntityDecision, *decisionID); err == nil {
+		*decisionID = resolved
+	}
+	if resolved, err := svc.ResolveRef(context.Background(), "alternative", *id); err == nil {
+		*id = resolved
+	}
 	if err := svc.SetRecommendedAlternative(context.Background(), *decisionID, *id); err != nil {
 		fmt.Fprintf(os.Stderr, "impact: %v\n", err)
 		return exitFail
@@ -263,6 +269,7 @@ func cmdImpactReport(root string, args []string) int {
 	_ = json.NewEncoder(os.Stdout).Encode(map[string]any{
 		"ok":                  true,
 		"decision_id":         rep.Decision.ID,
+		"short_id":            rep.Decision.ShortID,
 		"affected_task_ids":   rep.AffectedTaskIDs,
 		"findings":            rep.Findings,
 		"alternatives":        rep.Alternatives,

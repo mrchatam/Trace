@@ -26,10 +26,19 @@ trace decide "Unified auth, all hierarchies" \
   --why "one identity system" --authority user --by user:ali \
   --applies-to 'auth/**' --applies-to 'app/**/signup*'
 trace rules --for app/admin/signup/page.tsx   # governing rules, ancestors first
+trace rules --core --write                    # always-on core rules into AGENTS.md
 trace decisions                               # skeleton tree by layer
 trace propose <decision-id> --why "enterprise client requires SAML" --by agent:claude
 trace accept <proposal-id> --by user:ali      # or reject, with reason recorded
 ```
+
+Decisions, tasks and goals get human short ids at creation (`D1`, `T1`,
+`G1`, …), shown alongside their UUIDs in the tree/rules/tasks output.
+Everywhere an id is accepted — CLI flags/args and MCP tool fields — a
+short id, a UUID prefix of at least 6 chars, or an exact title also
+works; ambiguous refs error listing the candidates. Seed export/import
+preserves short ids (a collision with a different UUID in the target
+store assigns a fresh one and reports the remap in the import summary).
 
 An agent cannot directly supersede a user-authority decision, and
 cannot mint one either (it gets a proposal). When a decision changes,
@@ -39,24 +48,78 @@ not verified identity: `user`/`user:<name>` claims the user.
 
 ## Install
 
-**Requirements:** Go matching [`go.mod`](go.mod) (currently **1.26+**),
-plus a C toolchain (`CGO_ENABLED=1` — tree-sitter analyzers).
+CGO, honestly: the **`trace` binary requires CGO** (`CGO_ENABLED=1` plus a
+C compiler) because it links the tree-sitter analyzers — it does not build
+with `CGO_ENABLED=0`. **`trace-mcp` and the SQLite store are pure Go**
+(modernc.org/sqlite) and build with `CGO_ENABLED=0`. Release archives and
+`go install` below handle this for you; building from source needs the C
+compiler only for `trace`.
 
-The module is not published to the Go module proxy yet, so
-`go install …@latest` fails until a version is tagged. Build from a
-checkout:
+### Binary download (after the first tagged release)
+
+Tagged releases publish archives at
+<https://github.com/mrchatam/Trace/releases> — one archive per platform
+containing both `trace` and `trace-mcp`, plus `checksums.txt`:
+
+```bash
+# example: linux/amd64, version 0.1.0 — adjust os/arch/version
+curl -LO https://github.com/mrchatam/Trace/releases/download/v0.1.0/trace_0.1.0_linux_amd64.tar.gz
+curl -LO https://github.com/mrchatam/Trace/releases/download/v0.1.0/checksums.txt
+sha256sum --check --ignore-missing checksums.txt
+tar -xzf trace_0.1.0_linux_amd64.tar.gz
+cp -f trace trace-mcp ~/.local/bin/   # or any dir on PATH
+trace version                          # → v0.1.0
+```
+
+Platforms: linux and darwin on amd64/arm64, windows on amd64 only
+(`.zip`, no windows/arm64 — see [`.goreleaser.yaml`](.goreleaser.yaml)).
+Until the first `v*` tag is pushed there are no release archives; build
+from source instead.
+
+### go install (after the first tagged release)
+
+Requires Go matching [`go.mod`](go.mod) (currently **1.26+**) and, for
+`trace`, a C compiler:
+
+```bash
+CGO_ENABLED=1 go install github.com/mrchatam/Trace/cmd/trace@latest
+CGO_ENABLED=0 go install github.com/mrchatam/Trace/cmd/trace-mcp@latest
+trace version   # → the installed module version, e.g. v0.1.0
+```
+
+`@latest` only resolves once a version tag exists; before that it fails
+with "no matching versions". A branch can be installed the same way once
+pushed, e.g. `…/cmd/trace@strip/decision-core` (branch installs report
+`0.0.0-dev`; only tagged installs report a release version).
+
+### Build from source
 
 ```bash
 git clone https://github.com/mrchatam/Trace.git
 cd Trace
-CGO_ENABLED=1 go build -o bin/trace ./cmd/trace
-CGO_ENABLED=1 go build -o bin/trace-mcp ./cmd/trace-mcp
+CGO_ENABLED=1 go build -o bin/trace ./cmd/trace        # needs a C compiler
+CGO_ENABLED=0 go build -o bin/trace-mcp ./cmd/trace-mcp # pure Go
 cp -f bin/trace bin/trace-mcp ~/.local/bin/   # or any dir on PATH
-./bin/trace version
+./bin/trace version   # → 0.0.0-dev+<short-commit> for a checkout build
 ```
 
-No GitHub Releases yet. `trace install …` configures agent/MCP/hook
-snippets; it does not put binaries on PATH.
+`trace install …` configures agent/MCP/hook snippets; it does not put
+binaries on PATH.
+
+### Cutting a release (maintainers)
+
+Push a semver tag; [`.github/workflows/release.yml`](.github/workflows/release.yml)
+runs GoReleaser (zig cc cross-compiles the CGO `trace` binary for every
+target from one Linux runner) and publishes archives + `checksums.txt`
+with the tag stamped into both binaries:
+
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+Local dry run (needs [GoReleaser](https://goreleaser.com) and zig on PATH):
+`goreleaser release --snapshot --clean`.
 
 ## 60-second quickstart
 
@@ -83,6 +146,58 @@ trace context <task-id>
 trace why task <task-id>
 ```
 
+Capture defaults (`.trace/config.json`, local to the checkout — not
+part of the seed graph) so recording does not mean repeating
+`--by`/`--applies-to`/`--authority` every time. Explicit flags win
+over config; config wins over built-in defaults. The same defaults
+apply to MCP `trace_decide` (action=decide), `trace_add`
+kind=decision and `trace_record` when fields are omitted. Invalid
+config is an error naming the file/field, never silently ignored.
+
+```bash
+trace config set actor agent:claude
+trace config set default_applies_to 'cmd/**,internal/**'
+trace config set default_authority agent   # user|agent|provisional
+trace config                               # effective config + path
+trace decide "Unified auth" --rule "one signup/login" --why "one identity"
+# ↑ actor/authority/applies_to from config; any flag overrides it.
+# Empty value clears a field: trace config set default_authority ''
+```
+
+Batch capture — a whole skeleton in one file, one command,
+all-or-nothing (validated first, one transaction; any error aborts
+with line/heading context and writes nothing):
+
+```bash
+trace decide --from-file decisions.md --dry-run   # validate + preview
+trace decide --from-file decisions.md             # → created D1, D2, …
+```
+
+```markdown
+## Unified auth, all hierarchies
+- rule: one signup/login; roles are permissions, never separate flows
+- why: one identity system
+- layer: 0
+- authority: user
+- applies-to: auth/**, app/**/signup*
+- by: user:ali
+
+## Admin is a role, not a realm
+- rule: admin screens check the admin role on the unified session
+- parent: Unified auth, all hierarchies
+- rel: constrains:Unified auth, all hierarchies
+```
+
+Fields: `rule` (required), `why`, `layer`, `authority`,
+`applies-to` (comma list, repeatable), `parent`, `rel` (`kind:ref`,
+repeatable), `by`, `propose`. `parent`/`rel` refs are short ids,
+UUID/prefix, exact titles of existing decisions, or the title of an
+earlier heading in the same file. Prose under a heading appends to
+`why`. Config defaults apply per entry (entry field > `--by`/
+`--authority`/`--applies-to` batch flags > config > built-in), and
+the agent→proposal rule applies as usual: an agent recording a
+user-authority decision gets a proposal, shown as such in dry-run.
+
 Clone of a repo that commits `trace/graph.json`:
 
 ```bash
@@ -96,6 +211,18 @@ trace context <task-id>
 After `seed import`, tasks are **PENDING** (default export omits
 reviews, transitions, and task `work_state`). Recorder history is
 exported only with `seed export --include-events`.
+
+Plain `seed import` upserts: a record whose UUID already exists
+replaces the stored row. To union a seed into a store that has its own
+work — e.g. regenerating `trace/graph.json` from two diverged graphs —
+use `trace seed import --merge <file>`: identical records skip, new
+records insert (short ids preserved, collision remaps reported),
+links/relations/scopes/`applies_to` union, events are idempotent by
+id, and a same-UUID record with differing content is reported as a
+conflict (kind, id, short id, differing fields) with the stored row
+left unchanged. Non-conflicting records still apply, the summary JSON
+carries per-kind inserted/skipped/conflicts/remaps counts, and the
+exit code is nonzero when any conflict was reported.
 
 ## Surfaces
 

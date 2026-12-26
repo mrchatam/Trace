@@ -11,11 +11,11 @@ When a Trace seed task is active, set `TRACE_TASK_ID` to its UUID.
 Product design: docs/phases/phase-23-enforcement-choke-points/ENFORCEMENT.md
 
 After completing build work, run a mandatory gap pass:
-1. Call `trace gap --task "$TRACE_TASK_ID"` (or `trace gate --for done`) to surface open gaps.
+1. Call `trace gate --task "$TRACE_TASK_ID" --for done` to surface open gaps (violations/warnings), and `trace rules --for <path>` for governing decisions.
 2. For each BLOCKING gap: either fix inline or spawn a new task via `trace add task`.
 3. **Post-discovery nudge (FM-08):** after `trace add discovery` / MCP `trace_add` kind=discovery (especially BLOCKING), promote to a task via `trace add task --from-discovery <id>` **before product edits** — prefer the task/promotion path; do not discovery-only then edit.
 4. After `trace seed import`, read stdout `promotion_candidates` and promote or explicitly decline — do not invent task UUIDs.
-5. **Write-before-export (required):** before any `trace seed export --strict --enforce`, record ≥1 discovery OR ≥1 decision linked to `$TRACE_TASK_ID` (`trace add discovery` / `trace add decision` with task links). Do not export first and backfill later — thin graphs (discoveries=0 decisions=0) fail `--strict --enforce`.
+5. **Write-before-export (required):** before any `trace seed export --strict --enforce`, record ≥1 discovery OR ≥1 decision linked to `$TRACE_TASK_ID` (`trace add discovery`, or a governed decision via `trace decide --rule …` linked to the task). Do not export first and backfill later — thin graphs (discoveries=0 decisions=0) fail `--strict --enforce`.
 6. Only after those writes: `trace seed export -o trace/graph.json --strict --enforce`.
 7. Do not mark the task DONE until `violations[]` is empty.
 Parent orchestrator TRACE_TASK_ID ownership (INT-04 / FM-04):

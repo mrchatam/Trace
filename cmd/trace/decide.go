@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/mrchatam/Trace/internal/domain"
@@ -57,7 +58,11 @@ func printDecision(v domain.DecisionView, asJSON bool) int {
 		}
 		return exitOK
 	}
-	fmt.Printf("%s  [%s · authority=%s · layer %d]  %s\n", v.ID, v.Lifecycle, v.ChangeAuthority, v.Layer, v.Title)
+	label := v.ID
+	if v.ShortID != "" {
+		label = v.ShortID + " " + v.ID
+	}
+	fmt.Printf("%s  [%s · authority=%s · layer %d]  %s\n", label, v.Lifecycle, v.ChangeAuthority, v.Layer, v.Title)
 	if v.Rule != "" {
 		fmt.Printf("  rule: %s\n", v.Rule)
 	}
@@ -78,24 +83,38 @@ func cmdDecide(root string, args []string) int {
 	fs.SetOutput(os.Stderr)
 	rule := fs.String("rule", "", "enforceable rule statement")
 	why := fs.String("why", "", "rationale")
-	parent := fs.String("parent", "", "parent decision id (refines it)")
+	parent := fs.String("parent", "", "parent decision ref: short id D<n>, UUID/prefix, or exact title (refines it)")
 	layer := fs.Int("layer", -1, "layer (default: parent+1, or 0)")
-	authority := fs.String("authority", "", "user|agent|provisional (default: layer 0=user, deeper=agent)")
+	authority := fs.String("authority", "", "user|agent|provisional (default: user decider=user at any layer; agent decider layer 0=user, deeper=agent)")
 	by := fs.String("by", "", "claimed actor: user[:name] | agent[:name]")
 	propose := fs.Bool("propose", false, "record as proposal, not accepted")
+	fromFile := fs.String("from-file", "", "batch-capture decisions from a markdown file (## Title + - rule:/- why:/… fields; '-' = stdin; see trace decide --help)")
+	dryRun := fs.Bool("dry-run", false, "with --from-file: validate and show what would be created, write nothing")
 	asJSON := fs.Bool("json", false, "JSON output")
 	var appliesTo, relations stringListFlag
 	fs.Var(&appliesTo, "applies-to", "path glob this decision governs (repeatable)")
-	fs.Var(&relations, "rel", "typed relation kind:decision-id (repeatable)")
+	fs.Var(&relations, "rel", "typed relation kind:decision-ref (short id D<n>, UUID/prefix, or exact title; repeatable)")
 	args = flagsFirst(args, map[string]bool{
 		"rule": true, "why": true, "parent": true, "layer": true,
 		"authority": true, "by": true, "applies-to": true, "rel": true,
+		"from-file": true,
 	})
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
+	if *fromFile != "" {
+		if fs.NArg() != 0 || *rule != "" || *why != "" || *parent != "" || *layer >= 0 || len(relations) > 0 || *propose {
+			fmt.Fprintf(os.Stderr, "decide: --from-file takes no title/--rule/--why/--parent/--layer/--rel/--propose (put them in the file); --by/--authority/--applies-to are batch-wide defaults\n")
+			return exitUsage
+		}
+		return cmdDecideBatch(root, *fromFile, *dryRun, *asJSON, *by, *authority, appliesTo)
+	}
+	if *dryRun {
+		fmt.Fprintf(os.Stderr, "decide: --dry-run requires --from-file\n")
+		return exitUsage
+	}
 	if fs.NArg() != 1 {
-		fmt.Fprintf(os.Stderr, "usage: trace decide \"<title>\" [--rule …] [--why …] [--parent <id>] [--authority user|agent|provisional] [--applies-to <glob>]… [--by user[:name]|agent[:name]] [--propose] [--json]\n")
+		fmt.Fprintf(os.Stderr, "usage: trace decide \"<title>\" [--rule …] [--why …] [--parent <id>] [--authority user|agent|provisional] [--applies-to <glob>]… [--by user[:name]|agent[:name]] [--propose] [--json] | trace decide --from-file decisions.md [--dry-run] (see trace decide --help)\n")
 		return exitUsage
 	}
 	in := domain.DecideInput{
@@ -113,6 +132,11 @@ func cmdDecide(root string, args []string) int {
 		}
 		in.Relations = append(in.Relations, domain.DecisionRelationInput{Kind: kind, ToID: to})
 	}
+	cfg, code := loadCaptureConfig(root, "decide")
+	if code != exitOK {
+		return code
+	}
+	in.Actor, in.Authority, in.AppliesTo = cfg.ApplyDecisionDefaults(in.Actor, in.Authority, in.AppliesTo)
 	st, svc, code := openGovernance(root, "decide")
 	if st == nil {
 		return code
@@ -130,16 +154,28 @@ func cmdRules(root string, args []string) int {
 	fs := flag.NewFlagSet("rules", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	forPath := fs.String("for", "", "project-relative path being edited")
-	taskID := fs.String("task", "", "task id")
+	taskID := fs.String("task", "", "task ref: short id T<n>, UUID/prefix, or exact title")
+	core := fs.Bool("core", false, "always-on core rules (layer 0 / user-authority) as markdown block")
+	write := fs.Bool("write", false, "with --core: splice block into AGENTS.md (idempotent)")
+	check := fs.Bool("check", false, "with --core: exit nonzero if AGENTS.md block is stale/missing (CI)")
+	agentsPath := fs.String("agents", "AGENTS.md", "with --core --write/--check: file to update (relative to project root)")
 	asJSON := fs.Bool("json", false, "JSON output")
-	args = flagsFirst(args, map[string]bool{"for": true, "task": true})
+	args = flagsFirst(args, map[string]bool{"for": true, "task": true, "agents": true})
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
-	if fs.NArg() == 1 && *forPath == "" {
+	if fs.NArg() == 1 && *forPath == "" && !*core {
 		*forPath = fs.Arg(0)
 	} else if fs.NArg() != 0 {
-		fmt.Fprintf(os.Stderr, "usage: trace rules --for <path> [--task <id>] [--json]\n")
+		fmt.Fprintf(os.Stderr, "usage: trace rules --for <path> [--task <id>] [--json] | trace rules --core [--write|--check] [--agents <path>] [--json]\n")
+		return exitUsage
+	}
+	if (*write || *check) && !*core {
+		fmt.Fprintf(os.Stderr, "rules: --write/--check require --core\n")
+		return exitUsage
+	}
+	if *write && *check {
+		fmt.Fprintf(os.Stderr, "rules: --write and --check are mutually exclusive\n")
 		return exitUsage
 	}
 	st, svc, code := openGovernance(root, "rules")
@@ -147,6 +183,9 @@ func cmdRules(root string, args []string) int {
 		return code
 	}
 	defer st.Close()
+	if *core {
+		return cmdRulesCore(root, svc, *write, *check, *agentsPath, *asJSON)
+	}
 	res, err := svc.RulesFor(context.Background(), *forPath, *taskID)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "rules: %v\n", err)
@@ -169,7 +208,11 @@ func cmdRules(root string, args []string) int {
 		fmt.Printf("⚠ %s\n", w)
 	}
 	for _, p := range res.Pending {
-		fmt.Printf("pending proposal %s: %s (current rule still binds until accepted)\n", p.ID, p.Title)
+		label := p.ID
+		if p.ShortID != "" {
+			label = p.ShortID + " " + p.ID
+		}
+		fmt.Printf("pending proposal %s: %s (current rule still binds until accepted)\n", label, p.Title)
 	}
 	return exitOK
 }
@@ -223,7 +266,11 @@ func cmdDecisions(root string, args []string) int {
 			if d.Lifecycle == store.LifecycleProposed {
 				flags += " [proposed]"
 			}
-			fmt.Printf("%s%s%s (layer %d, authority=%s)%s\n", prefix, branch, d.Title, d.Layer, d.ChangeAuthority, flags)
+			label := d.Title
+			if d.ShortID != "" {
+				label = d.ShortID + " " + d.Title
+			}
+			fmt.Printf("%s%s%s (layer %d, authority=%s, id=%s)%s\n", prefix, branch, label, d.Layer, d.ChangeAuthority, d.ID, flags)
 			if d.Rule != "" {
 				fmt.Printf("%s  rule: %s\n", next, d.Rule)
 			}
@@ -341,4 +388,70 @@ func cmdAcceptReject(root string, args []string, accept bool) int {
 		return exitFail
 	}
 	return printDecision(v, *asJSON)
+}
+
+// cmdRulesCore implements `trace rules --core [--write|--check]`.
+func cmdRulesCore(root string, svc *domain.Service, write, check bool, agentsPath string, asJSON bool) int {
+	rules, err := svc.CoreRules(context.Background())
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "rules: %v\n", err)
+		return exitFail
+	}
+	block := domain.RenderCoreRules(rules)
+	if !write && !check {
+		if asJSON {
+			if err := json.NewEncoder(os.Stdout).Encode(map[string]any{"ok": true, "core_rules": rules, "markdown": block}); err != nil {
+				fmt.Fprintf(os.Stderr, "rules: %v\n", err)
+				return exitFail
+			}
+			return exitOK
+		}
+		fmt.Print(block)
+		return exitOK
+	}
+	abs, err := resolveRoot(root)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "rules: %v\n", err)
+		return exitFail
+	}
+	target := agentsPath
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(abs, target)
+	}
+	existing, err := os.ReadFile(target)
+	if err != nil && !os.IsNotExist(err) {
+		fmt.Fprintf(os.Stderr, "rules: %v\n", err)
+		return exitFail
+	}
+	updated := domain.SpliceCoreRules(string(existing), block)
+	if check {
+		if string(existing) != updated {
+			fmt.Fprintf(os.Stderr, "rules: %s core-rules block is stale or missing; run: trace rules --core --write\n", agentsPath)
+			return exitFail
+		}
+		if asJSON {
+			fmt.Println(`{"ok":true,"core_rules_current":true}`)
+		} else {
+			fmt.Printf("%s core rules current (%d rules)\n", agentsPath, len(rules))
+		}
+		return exitOK
+	}
+	if string(existing) == updated {
+		if asJSON {
+			fmt.Println(`{"ok":true,"changed":false}`)
+		} else {
+			fmt.Printf("%s already current (%d core rules)\n", agentsPath, len(rules))
+		}
+		return exitOK
+	}
+	if err := os.WriteFile(target, []byte(updated), 0o644); err != nil {
+		fmt.Fprintf(os.Stderr, "rules: %v\n", err)
+		return exitFail
+	}
+	if asJSON {
+		fmt.Println(`{"ok":true,"changed":true}`)
+	} else {
+		fmt.Printf("wrote %d core rules to %s\n", len(rules), agentsPath)
+	}
+	return exitOK
 }

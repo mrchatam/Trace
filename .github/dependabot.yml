@@ -12,11 +12,6 @@ updates:
         patterns:
           - "golang.org/*"
 
-  - package-ecosystem: npm
-    directory: /web
-    schedule:
-      interval: weekly
-
   - package-ecosystem: github-actions
     directory: /
     schedule:

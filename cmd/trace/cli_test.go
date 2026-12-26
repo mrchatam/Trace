@@ -226,7 +226,7 @@ func TestCausalWhyContextRoundTrip(t *testing.T) {
 	taskID := taskRes["id"].(string)
 
 	decOut := captureStdout(t, func() int {
-		return run([]string{"-C", dir, "add", "decision", "--title", "Stdlib argv", "--id", "33333333-3333-3333-3333-333333333333"})
+		return run([]string{"-C", dir, "add", "decision", "--title", "Stdlib argv", "--rule", "stdlib argv only", "--by", "user", "--id", "33333333-3333-3333-3333-333333333333"})
 	})
 	var decRes map[string]any
 	_ = json.Unmarshal([]byte(strings.TrimSpace(decOut)), &decRes)
@@ -987,7 +987,7 @@ func TestMigrateBackupAuthCLI(t *testing.T) {
 	out := captureStdout(t, func() int {
 		return run([]string{"-C", dir, "migrate", "status"})
 	})
-	if !strings.Contains(out, "embed_expected=30") || !strings.Contains(out, "max_applied=30") {
+	if !strings.Contains(out, "embed_expected=31") || !strings.Contains(out, "max_applied=31") {
 		t.Fatalf("migrate status: %q", out)
 	}
 
@@ -1104,11 +1104,10 @@ func TestTasksListAfterSeed(t *testing.T) {
 	if len(filt) != 1 || filt[0]["id"] != taskID {
 		t.Fatalf("filtered: %v", filt)
 	}
-	other := captureStdout(t, func() int {
-		return run([]string{"-C", dir, "tasks", "--goal", "cccccccc-cccc-cccc-cccc-cccccccccccc"})
-	})
-	if !tasksPageEmpty(other) {
-		t.Fatalf("unknown goal filter: %q", other)
+	// Unknown goal ref errors clearly (short-id resolver), not an
+	// authoritative empty list.
+	if code := run([]string{"-C", dir, "tasks", "--goal", "cccccccc-cccc-cccc-cccc-cccccccccccc"}); code == exitOK {
+		t.Fatalf("unknown goal filter: want failure")
 	}
 }
 
@@ -1824,7 +1823,7 @@ func TestImpactReportJSONSnakeCase(t *testing.T) {
 		t.Fatalf("init: %d", code)
 	}
 	decOut := captureStdout(t, func() int {
-		return run([]string{"-C", dir, "add", "decision", "--title", "Ship"})
+		return run([]string{"-C", dir, "add", "decision", "--title", "Ship", "--rule", "ship it", "--by", "user"})
 	})
 	var decRes map[string]any
 	if err := json.Unmarshal([]byte(strings.TrimSpace(decOut)), &decRes); err != nil {
@@ -2492,4 +2491,73 @@ func runCapture(t *testing.T, args []string) (code int, stdout, stderr string) {
 	_ = rErr.Close()
 	stderr = string(buf2[:n2])
 	return
+}
+
+func TestAddDecisionRequiresRule(t *testing.T) {
+	dir := t.TempDir()
+	if code := run([]string{"-C", dir, "init"}); code != exitOK {
+		t.Fatalf("init: %d", code)
+	}
+	code, _, stderr := runCapture(t, []string{"-C", dir, "add", "decision", "--title", "Bare"})
+	if code != exitUsage || !strings.Contains(stderr, "trace decide") {
+		t.Fatalf("bare add decision: code=%d stderr=%q, want usage + remedy", code, stderr)
+	}
+	out := captureStdout(t, func() int {
+		return run([]string{"-C", dir, "add", "decision", "--title", "Governed", "--rule", "one flow", "--by", "user", "--applies-to", "auth/**"})
+	})
+	var res map[string]any
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &res); err != nil || res["id"] == "" {
+		t.Fatalf("governed add decision: %v %q", err, out)
+	}
+	rules := captureStdout(t, func() int {
+		return run([]string{"-C", dir, "rules", "--for", "auth/session.ts"})
+	})
+	if !strings.Contains(rules, "one flow") {
+		t.Fatalf("rules missing governed decision: %q", rules)
+	}
+}
+
+func TestJSONFlagAcceptedEverywhereAndTimelineHuman(t *testing.T) {
+	dir := t.TempDir()
+	if code := run([]string{"-C", dir, "init", "--json"}); code != exitOK {
+		t.Fatalf("init --json: %d", code)
+	}
+	goalOut := captureStdout(t, func() int {
+		return run([]string{"-C", dir, "add", "goal", "--title", "G", "--json"})
+	})
+	var goalRes map[string]any
+	if err := json.Unmarshal([]byte(strings.TrimSpace(goalOut)), &goalRes); err != nil {
+		t.Fatalf("add --json output not JSON: %v %q", err, goalOut)
+	}
+	taskOut := captureStdout(t, func() int {
+		return run([]string{"-C", dir, "add", "task", "--title", "T", "--goal-id", goalRes["id"].(string), "--json"})
+	})
+	var taskRes map[string]any
+	_ = json.Unmarshal([]byte(strings.TrimSpace(taskOut)), &taskRes)
+	taskID := taskRes["id"].(string)
+	if code := run([]string{"-C", dir, "gate", "--task", taskID, "--for", "edit", "--json"}); code != exitOK {
+		t.Fatalf("gate --json: %d", code)
+	}
+	if code := run([]string{"-C", dir, "record", "--type", "tool.call", "--task", taskID, "--actor", "agent:x", "--summary", "ran tests", "--json"}); code != exitOK {
+		t.Fatalf("record --json: %d", code)
+	}
+	if code := run([]string{"-C", dir, "search", "G", "--json"}); code != exitOK {
+		t.Fatalf("search --json: %d", code)
+	}
+	human := captureStdout(t, func() int {
+		return run([]string{"-C", dir, "timeline", "--task", taskID})
+	})
+	if !strings.Contains(human, "tool.call") || !strings.Contains(human, "agent:x") || !strings.Contains(human, "ran tests") {
+		t.Fatalf("timeline human output: %q", human)
+	}
+	if strings.HasPrefix(strings.TrimSpace(human), "{") {
+		t.Fatalf("timeline default should be human lines, got JSON: %q", human)
+	}
+	blob := captureStdout(t, func() int {
+		return run([]string{"-C", dir, "timeline", "--task", taskID, "--json"})
+	})
+	var tl map[string]any
+	if err := json.Unmarshal([]byte(strings.TrimSpace(blob)), &tl); err != nil || tl["count"] == nil {
+		t.Fatalf("timeline --json: %v %q", err, blob)
+	}
 }

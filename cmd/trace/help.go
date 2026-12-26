@@ -18,6 +18,12 @@ Global:
                         CLI↔MCP (or parallel Trace) on one root, or use separate
                         -C / worktree roots.
 
+Refs:
+  Decisions/tasks/goals have human short ids (D1, T1, G1, …) assigned at
+  creation and shown alongside their UUIDs. Everywhere a command takes
+  an id it also accepts a short id, a UUID prefix of at least 6 chars,
+  or an exact title (ambiguous refs error listing candidates).
+
 Commands:
   help | -h | --help    Show this help (exit 0)
   version | --version   Print build identity (version[+commit]; exit 0)
@@ -34,6 +40,9 @@ Commands:
                         discovery|plan-change|claim|evidence)
                         Promotion path: after a BLOCKING discovery, run
                         add task --from-discovery <id> [--goal-id <id>]
+                        add decision requires --rule (governed rule; same
+                        flags as decide: --why/--parent/--layer/--authority/
+                        --applies-to/--by) — bare decisions are refused.
   link <rel> …          Link via domain (goal-task|decision-task|
                         discovery-plan-change|discovery-mentions-task|claim-evidence|
                         scope-member|scope_member|api-contract|api_contract|
@@ -57,9 +66,17 @@ Commands:
                         get|show by --id, list [--task], or residual add|list
   impact …              Decision impact (finding add|list; alternative add|list|recommend;
                         report; walk --seed file:<id>|symbol:<id> [--depth 1|2])
-  seed import <file>    Import seed JSON v1 through domain APIs. Relative <file> resolves
+  seed import [--merge] <file>
+                        Import seed JSON v1 through domain APIs. Relative <file> resolves
                         under -C project root; absolute paths unchanged. Import does
-                        not auto-spawn tasks.
+                        not auto-spawn tasks. Plain import upserts (same UUID replaces).
+                        --merge unions into an existing store without overwriting:
+                        identical records skip, differing same-id records are reported
+                        as conflicts with the differing fields (stored row unchanged,
+                        exit 2), new records insert preserving short ids (collision
+                        remaps reported), links/relations/scopes/applies_to union,
+                        events idempotent by id. Summary JSON carries per-kind
+                        inserted/skipped/conflicts/remaps counts.
   seed export [-o <file>] [--strict] [--enforce] [--task <id>]
                         Export seed JSON v1 (entities, links, scopes, reconsiderations,
                         findings/alternatives when present) to stdout or -o.
@@ -85,9 +102,17 @@ Commands:
                         Gate check: task exists, not terminal (edit), index
                         not drifted (done). JSON {allowed,violations} on
                         stdout. Exit 0 allowed, 1 blocked (default --for edit)
-  .trace/config.json    Local enforce mode: { "enforce": "off"|"warn"|"strict" }.
-                        Default off when missing. Does not auto-enable --enforce on
-                        transition or seed export (use explicit flags).
+  config [--json]       Show effective .trace/config.json + path.
+  config set <field> <value>
+                        Set a capture default (empty value clears):
+                        actor (decide/add decision/record claimed actor),
+                        default_applies_to (comma-separated globs),
+                        default_authority (user|agent|provisional),
+                        enforce (off|warn|strict; default off).
+                        Explicit flags win over config, config over
+                        built-in defaults. Invalid config is an error
+                        naming the file/field, never silently ignored.
+                        Example: trace config set actor agent:claude
   migrate status        Report applied / embed migration versions
   backup -o <path>      Snapshot .trace/trace.db (optional --include-token)
   restore <path>        Install snapshot into .trace/trace.db ([--force])
@@ -110,14 +135,30 @@ Commands:
                         [--authority user|agent|provisional] [--applies-to <glob>]…
                         [--rel kind:<decision-id>]… [--by user[:name]|agent[:name]]
                         [--propose] [--json]
-                        Record a layered decision as a binding rule. Layer 0
-                        defaults authority=user, deeper agent. An agent
+                        Record a layered decision as a binding rule. Authority
+                        defaults to user when the decider (--by) is the user
+                        (any layer); for agents layer 0=user, deeper agent.
+                        An agent
                         recording a user-authority decision gets a proposal.
                         --by is a claimed actor, not verified identity.
+                        --by/--authority/--applies-to default from
+                        .trace/config.json (trace config) when omitted.
+  decide --from-file decisions.md [--dry-run] [--json]
+                        Batch-capture a skeleton from markdown
+                        (## Title + - rule:/- why:/- parent:/… fields;
+                        parent may name an earlier heading by title).
+                        All-or-nothing; --dry-run validates and shows
+                        the authority/lifecycle outcome, writes nothing.
+                        Format: trace decide --help
   rules --for <path> [--task <id>] [--json]
                         Governing accepted decisions for a path/task,
                         ancestors first, with pending proposals + warnings.
                         Read this BEFORE editing governed paths.
+  rules --core [--write|--check] [--agents <path>] [--json]
+                        Always-on core rules (layer 0 / user-authority) as
+                        a markdown block. --write splices it into AGENTS.md
+                        between trace:core-rules markers (idempotent);
+                        --check exits nonzero if stale/missing (CI).
   decisions [--json]    Decision skeleton tree by layer; flags
                         [provisional — undecided], [needs_review], [proposed]
   decisions reconfirm <id> [--by <actor>] [--json]
@@ -135,12 +176,16 @@ Commands:
                         command.run|file.edited|session.started|session.ended|
                         agent.note|…) [--actor <a>] [--summary <text>]
                         [--payload '<json object>']; JSON {ok,event} on stdout.
+                        --actor defaults from .trace/config.json actor.
                         Explicit reporting only — Trace does not capture
                         transcripts/tool calls by itself.
-  timeline [--task <id>] [--entity-type <t> --entity-id <id>] [--limit N]
+  timeline [--task <id>] [--entity-type <t> --entity-id <id>] [--limit N] [--json]
                         Flight-recorder history, chronological (insertion)
-                        order; JSON {ok,events,count} on stdout. Unscoped =
+                        order; one line per event (time, type, actor,
+                        summary), --json for {ok,events,count}. Unscoped =
                         most recent across the project (default 50, cap 500).
+                        Every command accepts --json; where JSON is already
+                        the default output it is a no-op.
   search <query> [--limit N]
                         Full-text search over indexed entities; JSON {ok,hits,count} on stdout
 Handoff:
@@ -149,16 +194,20 @@ Handoff:
   with trace context / trace why (and trace tasks as needed).
 
 Build note:
-  Install CLI on PATH (from a Trace checkout — module not published to proxy yet):
+  Release archives (both binaries) and checksums:
+    https://github.com/mrchatam/Trace/releases   (after the first v* tag)
+  Or, once a version is tagged:
+    CGO_ENABLED=1 go install github.com/mrchatam/Trace/cmd/trace@latest
+    CGO_ENABLED=0 go install github.com/mrchatam/Trace/cmd/trace-mcp@latest
+  From a checkout:
     CGO_ENABLED=1 go build -o bin/trace ./cmd/trace
-    cp -f bin/trace ~/.local/bin/trace   # or any dir on PATH
+    CGO_ENABLED=0 go build -o bin/trace-mcp ./cmd/trace-mcp
+    cp -f bin/trace bin/trace-mcp ~/.local/bin/   # or any dir on PATH
   Then from a Trace project: trace init
-  (CGO_ENABLED=1 required for full analyzer-linked binary.)
-  MCP stdio server:
-    CGO_ENABLED=1 go build -o bin/trace-mcp ./cmd/trace-mcp
+  (CGO_ENABLED=1 + a C compiler required for trace — tree-sitter analyzers;
+  trace-mcp and the store are pure Go.)
   Note: trace install … configures agents/MCP/hooks — it does not put the
   trace binary on PATH.
-  Note: go install …/cmd/trace@latest fails until a module version is tagged/published.
 
 Exit codes: 0 success | 1 usage | 2 operational failure
 `)
