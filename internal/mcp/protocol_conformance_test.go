@@ -94,7 +94,10 @@ func TestProtocolStandardMethodsRespond(t *testing.T) {
 	if _, err := session.ListPrompts(ctx, nil); err != nil {
 		t.Fatalf("prompts/list: %v", err)
 	}
-	if err := session.Ping(ctx, nil); err != nil {
+	// Protocol 2026-07-28 (go-sdk v1.9.1) removes the ping method; older
+	// negotiated versions still answer it. Either outcome is conformant —
+	// a hang or an unrelated error is not.
+	if err := session.Ping(ctx, nil); err != nil && !strings.Contains(err.Error(), `"ping" is not supported in the new protocol`) {
 		t.Fatalf("ping: %v", err)
 	}
 }
