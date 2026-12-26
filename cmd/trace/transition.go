@@ -10,8 +10,7 @@ import (
 
 	"github.com/mrchatam/Trace/internal/config"
 	"github.com/mrchatam/Trace/internal/domain"
-	"github.com/mrchatam/Trace/internal/loop"
-	"github.com/mrchatam/Trace/internal/planner"
+	"github.com/mrchatam/Trace/internal/gate"
 	"github.com/mrchatam/Trace/internal/store"
 )
 
@@ -33,7 +32,7 @@ func cmdTransition(root string, args []string) int {
 	reason := fs.String("reason", "", "reason (required non-empty)")
 	allowDone := fs.Bool("allow-done", false, "AllowDoneWithoutReview escape hatch (loud WARNING on success)")
 	asOperator := fs.Bool("as-operator", false, "AllowOperatorDone (conscious claim; flag≠identity / not verified operator identity; Actor string ≠ auth)")
-	enforce := fs.Bool("enforce", false, "Run deliberation gate before DONE (--to DONE only); also honored via .trace/config.json enforce warn|strict")
+	enforce := fs.Bool("enforce", false, "Run gate before DONE (--to DONE only); also honored via .trace/config.json enforce warn|strict")
 	var evidence stringList
 	fs.Var(&evidence, "evidence", "evidence id (repeatable)")
 	if err := fs.Parse(args); err != nil {
@@ -41,7 +40,7 @@ func cmdTransition(root string, args []string) int {
 	}
 	if *taskID == "" || *to == "" || strings.TrimSpace(*reason) == "" {
 		fmt.Fprintf(os.Stderr, "usage: trace transition --task <id> --to <state> --reason <text> [--actor <a>] [--as-operator] [--allow-done] [--enforce] [--evidence id]\n")
-		fmt.Fprintf(os.Stderr, "note: DONE requires linked Review PASS + --as-operator (no linked FAIL), or --allow-done hatch; --as-operator is a conscious claim (flag≠identity / not verified identity); --evidence alone does not authorize DONE; Actor is not authorization; --enforce or .trace/config.json enforce=warn|strict runs deliberation gate (GateForDone) before DONE\n")
+		fmt.Fprintf(os.Stderr, "note: DONE requires linked Review PASS + --as-operator (no linked FAIL), or --allow-done hatch; --as-operator is a conscious claim (flag≠identity / not verified identity); --evidence alone does not authorize DONE; Actor is not authorization; --enforce or .trace/config.json enforce=warn|strict runs the gate (for=done) before DONE\n")
 		return exitUsage
 	}
 	if *actor == "" {
@@ -68,8 +67,8 @@ func cmdTransition(root string, args []string) int {
 	toDone := strings.EqualFold(strings.TrimSpace(*to), store.WorkStateDone)
 	runGate, rejectOnFail := config.DoneGateAction(*enforce, load.Mode)
 	if toDone && runGate {
-		plan := planner.New(st)
-		allowed, violations, gateErr := loop.EvaluateGate(ctx, svc, plan, st, *taskID, loop.GateForDone)
+		res, gateErr := gate.Evaluate(ctx, st, gate.Input{TaskID: *taskID, For: gate.ForDone})
+		allowed, violations := res.Allowed, res.Violations
 		if gateErr != nil {
 			fmt.Fprintf(os.Stderr, "transition: gate: %v\n", gateErr)
 			return exitFail

@@ -10,8 +10,7 @@ import (
 
 	"github.com/mrchatam/Trace/internal/config"
 	"github.com/mrchatam/Trace/internal/domain"
-	"github.com/mrchatam/Trace/internal/loop"
-	"github.com/mrchatam/Trace/internal/planner"
+	"github.com/mrchatam/Trace/internal/gate"
 	"github.com/mrchatam/Trace/internal/store"
 )
 
@@ -278,8 +277,8 @@ func (s *Server) toolTransition(ctx context.Context, _ *sdkmcp.CallToolRequest, 
 	toDone := strings.EqualFold(strings.TrimSpace(in.ToState), store.WorkStateDone)
 	runGate, rejectOnFail := config.DoneGateAction(in.Enforce, load.Mode)
 	if toDone && runGate {
-		plan := planner.New(st)
-		allowed, violations, gateErr := loop.EvaluateGate(ctx, svc, plan, st, in.TaskID, loop.GateForDone)
+		res, gateErr := gate.Evaluate(ctx, st, gate.Input{TaskID: in.TaskID, For: gate.ForDone})
+		allowed, violations := res.Allowed, res.Violations
 		if gateErr != nil {
 			return nil, nil, fmt.Errorf("trace_transition: gate: %w", gateErr)
 		}

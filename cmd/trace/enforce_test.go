@@ -147,21 +147,28 @@ func TestTransitionDoneEnforcePreservesAllowDone(t *testing.T) {
 }
 
 func TestTransitionDoneEnforceBlocksDespiteAllowDone(t *testing.T) {
+	// The gate (not deliberation phases) blocks DONE under --enforce when
+	// the index is smaller than the tree; --allow-done does not bypass it.
 	dir := t.TempDir()
 	_, taskID := setupVerificationDebtFixture(t, dir)
+	if err := os.WriteFile(filepath.Join(dir, "late.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if code := run([]string{"-C", dir, "transition", "--task", taskID, "--to", "IN_PROGRESS", "--reason", "start"}); code != exitOK {
 		t.Fatalf("IN_PROGRESS: %d", code)
 	}
-	code, _, _ := runCapture(t, []string{
+	code, _, stderr := runCapture(t, []string{
 		"-C", dir, "transition", "--task", taskID, "--to", "DONE",
 		"--reason", "escape", "--allow-done", "--enforce",
 	})
 	if code != exitGateBlocked {
-		t.Fatalf("want blocked got %d", code)
+		t.Fatalf("want blocked got %d stderr=%q", code, stderr)
+	}
+	if !strings.Contains(stderr, "index drift") {
+		t.Fatalf("stderr should name index drift: %q", stderr)
 	}
 	assertTaskWorkState(t, dir, taskID, store.WorkStateInProgress)
 }
-
 func TestTransitionDoneEnforceIgnoredForNonDone(t *testing.T) {
 	dir := t.TempDir()
 	_, taskID := setupVerificationDebtFixture(t, dir)
@@ -201,6 +208,9 @@ func TestTransitionDoneEnforceStderrHint(t *testing.T) {
 	dir := t.TempDir()
 	_, taskID := setupVerificationDebtFixture(t, dir)
 	createReviewPassForTask(t, dir, taskID)
+	if err := os.WriteFile(filepath.Join(dir, "late.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	code, stdout, stderr := runCapture(t, []string{
 		"-C", dir, "transition", "--task", taskID, "--to", "DONE",
@@ -215,11 +225,10 @@ func TestTransitionDoneEnforceStderrHint(t *testing.T) {
 	if strings.TrimSpace(stdout) != "" {
 		t.Fatalf("blocked enforce must not emit success JSON on stdout: %q", stdout)
 	}
-	if !strings.Contains(stderr, "plan_uncritiqued") {
+	if !strings.Contains(stderr, "index drift") {
 		t.Fatalf("stderr should contain violation hint: %q", stderr)
 	}
 }
-
 func TestHelpIncludesTransitionEnforce(t *testing.T) {
 	out := captureStdout(t, func() int {
 		return run([]string{"help"})

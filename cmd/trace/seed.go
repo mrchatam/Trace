@@ -11,8 +11,7 @@ import (
 	"strings"
 
 	"github.com/mrchatam/Trace/internal/domain"
-	"github.com/mrchatam/Trace/internal/loop"
-	"github.com/mrchatam/Trace/internal/planner"
+	"github.com/mrchatam/Trace/internal/gate"
 	"github.com/mrchatam/Trace/internal/store"
 )
 
@@ -84,14 +83,13 @@ func collectExportStructuralViolations(doc domain.SeedDocument) []exportViolatio
 
 func collectExportViolations(
 	ctx context.Context,
-	dom *domain.Service,
-	plan *planner.Service,
 	st *store.Store,
 	taskFilter string,
 ) ([]exportViolation, error) {
 	var out []exportViolation
 	evaluate := func(taskID string) error {
-		allowed, violations, err := loop.EvaluateGate(ctx, dom, plan, st, taskID, loop.GateForExport)
+		res, err := gate.Evaluate(ctx, st, gate.Input{TaskID: taskID, For: gate.ForExport})
+		allowed, violations := res.Allowed, res.Violations
 		if err != nil {
 			return err
 		}
@@ -176,7 +174,6 @@ func cmdSeedExport(root string, args []string) int {
 		return exitFail
 	}
 	defer st.Close()
-	svc := domain.New(st)
 	ctx := context.Background()
 
 	doc, err := domain.BuildSeedDocument(ctx, st, domain.ExportOpts{ProjectRoot: abs, IncludeEvents: *includeEvents})
@@ -198,7 +195,7 @@ func cmdSeedExport(root string, args []string) int {
 	if *strict {
 		violations := collectExportStructuralViolations(doc)
 		violations = append(violations, collectExportGraphHonestyViolations(doc)...)
-		gateViolations, gateErr := collectExportViolations(ctx, svc, planner.New(st), st, *taskFilter)
+		gateViolations, gateErr := collectExportViolations(ctx, st, *taskFilter)
 		if gateErr != nil {
 			fmt.Fprintf(os.Stderr, "seed export strict: %v\n", gateErr)
 			return exitFail

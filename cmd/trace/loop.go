@@ -20,7 +20,6 @@ import (
 
 const (
 	gateSchemaVersion = "trace.loop.gate.v1"
-	exitGateBlocked   = 1
 )
 
 type gateEnvelope struct {
