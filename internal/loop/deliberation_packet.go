@@ -13,8 +13,6 @@ import (
 
 const (
 	maxOpenUncertaintiesCap       = 16
-	maxVerificationDebtCap        = 8
-	maxOpenRegressionsCap         = 8
 	maxHistoricalRelationshipsCap = 8
 	investigateLookaheadMax       = 256
 )
@@ -27,7 +25,6 @@ type PhaseProfile struct {
 	RelatedDepth        int
 	OpenUncertaintyCap  int
 	TrimLookahead       bool
-	IncludeOpenRegress  bool
 	EmphasizeVerifyDebt bool
 }
 
@@ -69,7 +66,6 @@ func PhaseContextProfile(phase deliberation.Phase) PhaseProfile {
 		}
 	case deliberation.PhaseReflect, deliberation.PhaseReplan:
 		return PhaseProfile{
-			IncludeOpenRegress: true,
 			OpenUncertaintyCap: 8,
 			RelatedDepth:       2,
 		}
@@ -94,12 +90,6 @@ type OpenUncertaintiesSection struct {
 	Items     []OpenUncertaintyItem `json:"items"`
 }
 
-type VerificationDebtSection struct {
-	Freshness string           `json:"freshness"`
-	Present   bool             `json:"present"`
-	Items     []store.DebtItem `json:"items"`
-}
-
 type HistoricalRelationshipsSection struct {
 	Freshness string                       `json:"freshness"`
 	Items     []HistoricalRelationshipItem `json:"items"`
@@ -114,23 +104,15 @@ type HistoricalRelationshipItem struct {
 	Confidence float64 `json:"confidence"`
 }
 
-type OpenRegressionItem struct {
-	ID          string `json:"id"`
-	Summary     string `json:"summary"`
-	Attribution string `json:"attribution"`
-	Status      string `json:"status"`
-}
-
 type DeliberationSection struct {
-	Freshness       string                    `json:"freshness"`
-	Phase           deliberation.Phase        `json:"phase"`
-	WhySelected     deliberation.ReasonCode   `json:"why_selected"`
-	PolicyInputs    deliberation.PolicyInputs `json:"policy_inputs"`
-	HopCount        int                       `json:"hop_count"`
-	Stopped         bool                      `json:"stopped"`
-	StopReason      string                    `json:"stop_reason,omitempty"`
-	LastPhase       deliberation.Phase        `json:"last_phase,omitempty"`
-	OpenRegressions []OpenRegressionItem      `json:"open_regressions,omitempty"`
+	Freshness    string                    `json:"freshness"`
+	Phase        deliberation.Phase        `json:"phase"`
+	WhySelected  deliberation.ReasonCode   `json:"why_selected"`
+	PolicyInputs deliberation.PolicyInputs `json:"policy_inputs"`
+	HopCount     int                       `json:"hop_count"`
+	Stopped      bool                      `json:"stopped"`
+	StopReason   string                    `json:"stop_reason,omitempty"`
+	LastPhase    deliberation.Phase        `json:"last_phase,omitempty"`
 }
 
 type StatusDeliberation struct {
@@ -198,25 +180,6 @@ func buildOpenUncertaintiesSection(st *store.Store, taskID string, cap int, fres
 	return OpenUncertaintiesSection{Freshness: freshness, Items: items}, nil
 }
 
-func buildVerificationDebtSection(ctx context.Context, dom *domain.Service, taskID string, freshness string) (VerificationDebtSection, error) {
-	present, err := dom.HasVerificationDebt(ctx, taskID)
-	if err != nil {
-		return VerificationDebtSection{}, err
-	}
-	items, err := dom.ListVerificationDebtSummary(ctx, taskID)
-	if err != nil {
-		return VerificationDebtSection{}, err
-	}
-	if len(items) > maxVerificationDebtCap {
-		items = items[:maxVerificationDebtCap]
-	}
-	return VerificationDebtSection{
-		Freshness: freshness,
-		Present:   present,
-		Items:     items,
-	}, nil
-}
-
 func buildHistoricalRelationshipsSection(st *store.Store, freshness string) (HistoricalRelationshipsSection, error) {
 	empty := HistoricalRelationshipsSection{Freshness: freshness, Items: []HistoricalRelationshipItem{}}
 	if st == nil {
@@ -271,23 +234,6 @@ func buildHistoricalRelationshipsSection(st *store.Store, freshness string) (His
 	return HistoricalRelationshipsSection{Freshness: freshness, Items: items}, nil
 }
 
-func buildOpenRegressionsSummary(ctx context.Context, dom *domain.Service, taskID string) ([]OpenRegressionItem, error) {
-	regs, err := dom.ListOpenRegressions(ctx, taskID)
-	if err != nil {
-		return nil, err
-	}
-	if len(regs) > maxOpenRegressionsCap {
-		regs = regs[:maxOpenRegressionsCap]
-	}
-	out := make([]OpenRegressionItem, 0, len(regs))
-	for _, r := range regs {
-		out = append(out, OpenRegressionItem{
-			ID: r.ID, Summary: r.Summary, Attribution: r.Attribution, Status: r.Status,
-		})
-	}
-	return out, nil
-}
-
 func trimLookaheadSummary(summary string, max int) string {
 	if max <= 0 || len(summary) <= max {
 		return summary
@@ -303,5 +249,5 @@ func statusNeedsPhase(recommended deliberation.Phase, blocked, stopped, p19Sat b
 }
 
 func statusBlocked(inputs deliberation.PolicyInputs) bool {
-	return inputs.BlockingUncertaintyCount > 0 || inputs.OpenRegression || inputs.VerificationIncomplete
+	return inputs.BlockingUncertaintyCount > 0
 }

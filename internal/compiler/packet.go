@@ -114,9 +114,6 @@ type Packet struct {
 	RequiredCapabilities []CapabilityRef         `json:"required_capabilities,omitempty"`
 	MissingCapabilities  []CapabilityRef         `json:"missing_capabilities,omitempty"`
 	Impact               []domain.DecisionImpact `json:"impact,omitempty"`
-	Evaluations          []EvaluationItem        `json:"evaluations"`
-	Reflections          []ReflectionItem        `json:"reflections"`
-	PlanningEvidence     []PlanningEvidenceItem  `json:"planning_evidence"`
 	markdown             string                  // cached render when requested
 }
 
@@ -233,42 +230,6 @@ func RenderMarkdown(p Packet) string {
 		} else {
 			b.WriteString("\n")
 		}
-	}
-
-	if len(p.Evaluations) > 0 {
-		fmt.Fprintf(&b, "## Evaluations\n\n")
-		for _, ev := range p.Evaluations {
-			fmt.Fprintf(&b, "- `%s` task=`%s` created_at=%s\n", ev.ID, ev.TaskID, ev.CreatedAt)
-			if ev.Summary != "" {
-				fmt.Fprintf(&b, "  summary: %s\n", ev.Summary)
-			}
-			if ev.ScoresJSON != "" {
-				fmt.Fprintf(&b, "  scores_json: %s\n", ev.ScoresJSON)
-			}
-		}
-		b.WriteString("\n")
-	}
-
-	if len(p.Reflections) > 0 {
-		fmt.Fprintf(&b, "## Reflections\n\n")
-		for _, rf := range p.Reflections {
-			fmt.Fprintf(&b, "- `%s` created_at=%s\n", rf.ID, rf.CreatedAt)
-			if rf.Summary != "" {
-				fmt.Fprintf(&b, "  summary: %s\n", rf.Summary)
-			}
-		}
-		b.WriteString("\n")
-	}
-
-	if len(p.PlanningEvidence) > 0 {
-		fmt.Fprintf(&b, "## Planning evidence\n\n")
-		for _, pe := range p.PlanningEvidence {
-			fmt.Fprintf(&b, "- %s `%s` %s created_at=%s\n", pe.EntityType, pe.EntityID, pe.Title, pe.CreatedAt)
-			if pe.Summary != "" {
-				fmt.Fprintf(&b, "  summary: %s\n", pe.Summary)
-			}
-		}
-		b.WriteString("\n")
 	}
 
 	if len(p.Impact) > 0 {

@@ -45,14 +45,6 @@ func TestSelectNext(t *testing.T) {
 			wantStop:   false,
 		},
 		{
-			name:       "open_regression=true → INVESTIGATE / open_regression",
-			state:      deliberation.State{HopCount: 2},
-			inputs:     deliberation.PolicyInputs{OpenRegression: true, PlanExists: true, PlanCritiqued: true},
-			wantPhase:  deliberation.PhaseInvestigate,
-			wantReason: deliberation.ReasonOpenRegression,
-			wantStop:   false,
-		},
-		{
 			name:       "hop_count=12 → STOP / hop_budget_exceeded",
 			state:      deliberation.State{HopCount: 12},
 			inputs:     clear,
@@ -67,14 +59,6 @@ func TestSelectNext(t *testing.T) {
 			wantPhase:  deliberation.PhaseStop,
 			wantReason: deliberation.ReasonP19Saturated,
 			wantStop:   true,
-		},
-		{
-			name:       "verification_incomplete → VERIFY / verification_incomplete",
-			state:      deliberation.State{HopCount: 2},
-			inputs:     deliberation.PolicyInputs{PlanExists: true, PlanCritiqued: true, VerificationIncomplete: true},
-			wantPhase:  deliberation.PhaseVerify,
-			wantReason: deliberation.ReasonVerificationIncomplete,
-			wantStop:   false,
 		},
 		{
 			name:       "default → ORIENT / continue_orient",
@@ -117,9 +101,9 @@ func TestSelectNext(t *testing.T) {
 			wantStop:   true,
 		},
 		{
-			name:       "blocking_uncertainty beats open_regression and missing plan",
+			name:       "blocking_uncertainty beats missing plan",
 			state:      deliberation.State{HopCount: 1},
-			inputs:     deliberation.PolicyInputs{BlockingUncertaintyCount: 2, OpenRegression: true, PlanExists: false},
+			inputs:     deliberation.PolicyInputs{BlockingUncertaintyCount: 2, PlanExists: false},
 			wantPhase:  deliberation.PhaseInvestigate,
 			wantReason: deliberation.ReasonBlockingUncertainty,
 			wantStop:   false,
@@ -149,8 +133,6 @@ func TestSelectNextNeverExecuteOnBlockingUncertainty(t *testing.T) {
 			PlanExists:               true,
 			PlanCritiqued:            true,
 			ExecutePending:           true,
-			VerificationIncomplete:   false,
-			OpenRegression:           false,
 			P19Saturated:             false,
 		},
 	)
@@ -178,33 +160,6 @@ func TestSelectNextExecuteWhenPending(t *testing.T) {
 	}
 }
 
-func TestSelectNextTestWhenExecuteDone(t *testing.T) {
-	inputs := cycleClearBase()
-	inputs.TestPending = true
-	phase, reason, stop := deliberation.SelectNext(deliberation.State{HopCount: 4}, inputs)
-	if phase != deliberation.PhaseTest || reason != deliberation.ReasonTestPending || stop {
-		t.Fatalf("got (%s, %s, %v) want TEST / test_pending / false", phase, reason, stop)
-	}
-}
-
-func TestSelectNextEvaluateWhenTestPass(t *testing.T) {
-	inputs := cycleClearBase()
-	inputs.EvaluationPending = true
-	phase, reason, stop := deliberation.SelectNext(deliberation.State{HopCount: 5}, inputs)
-	if phase != deliberation.PhaseEvaluate || reason != deliberation.ReasonEvaluationPending || stop {
-		t.Fatalf("got (%s, %s, %v) want EVALUATE / evaluation_pending / false", phase, reason, stop)
-	}
-}
-
-func TestSelectNextReflectWhenEvaluationDone(t *testing.T) {
-	inputs := cycleClearBase()
-	inputs.ReflectPending = true
-	phase, reason, stop := deliberation.SelectNext(deliberation.State{HopCount: 6}, inputs)
-	if phase != deliberation.PhaseReflect || reason != deliberation.ReasonReflectPending || stop {
-		t.Fatalf("got (%s, %s, %v) want REFLECT / reflect_pending / false", phase, reason, stop)
-	}
-}
-
 func TestSelectNextReplanWhenFlagged(t *testing.T) {
 	inputs := cycleClearBase()
 	inputs.ReplanNeeded = true
@@ -225,89 +180,6 @@ func TestSelectNextExploreWhenAlternatives(t *testing.T) {
 	)
 	if phase != deliberation.PhaseExplore || reason != deliberation.ReasonExploreAlternatives || stop {
 		t.Fatalf("got (%s, %s, %v) want EXPLORE / explore_alternatives / false", phase, reason, stop)
-	}
-}
-
-func TestSelectNextFullCycleOrdering(t *testing.T) {
-	state := deliberation.State{HopCount: 1}
-	base := cycleClearBase()
-
-	cases := []struct {
-		name       string
-		inputs     deliberation.PolicyInputs
-		wantPhase  deliberation.Phase
-		wantReason deliberation.ReasonCode
-	}{
-		{
-			name: "row 8 execute_pending only",
-			inputs: func() deliberation.PolicyInputs {
-				in := base
-				in.ExecutePending = true
-				return in
-			}(),
-			wantPhase:  deliberation.PhaseExecute,
-			wantReason: deliberation.ReasonExecutePending,
-		},
-		{
-			name: "row 9 test_pending only",
-			inputs: func() deliberation.PolicyInputs {
-				in := base
-				in.TestPending = true
-				return in
-			}(),
-			wantPhase:  deliberation.PhaseTest,
-			wantReason: deliberation.ReasonTestPending,
-		},
-		{
-			name: "row 10 verification_incomplete only",
-			inputs: func() deliberation.PolicyInputs {
-				in := base
-				in.VerificationIncomplete = true
-				return in
-			}(),
-			wantPhase:  deliberation.PhaseVerify,
-			wantReason: deliberation.ReasonVerificationIncomplete,
-		},
-		{
-			name: "row 11 evaluation_pending only",
-			inputs: func() deliberation.PolicyInputs {
-				in := base
-				in.EvaluationPending = true
-				return in
-			}(),
-			wantPhase:  deliberation.PhaseEvaluate,
-			wantReason: deliberation.ReasonEvaluationPending,
-		},
-		{
-			name: "row 12 reflect_pending only",
-			inputs: func() deliberation.PolicyInputs {
-				in := base
-				in.ReflectPending = true
-				return in
-			}(),
-			wantPhase:  deliberation.PhaseReflect,
-			wantReason: deliberation.ReasonReflectPending,
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			phase, reason, stop := deliberation.SelectNext(state, tc.inputs)
-			if phase != tc.wantPhase || reason != tc.wantReason || stop {
-				t.Fatalf("SelectNext = (%s, %s, %v) want (%s, %s, false)",
-					phase, reason, stop, tc.wantPhase, tc.wantReason)
-			}
-		})
-	}
-
-	// Higher-priority row wins when multiple cycle flags set.
-	multi := base
-	multi.ExecutePending = true
-	multi.TestPending = true
-	multi.EvaluationPending = true
-	phase, reason, _ := deliberation.SelectNext(state, multi)
-	if phase != deliberation.PhaseExecute || reason != deliberation.ReasonExecutePending {
-		t.Fatalf("first-match: got (%s, %s) want EXECUTE / execute_pending", phase, reason)
 	}
 }
 
@@ -406,9 +278,8 @@ func TestTransitionPayloadJSONRequiredFields(t *testing.T) {
 	pi := m["policy_inputs"].(map[string]any)
 	for _, key := range []string{
 		"blocking_uncertainty_count", "plan_exists", "plan_critiqued",
-		"verification_incomplete", "open_regression", "p19_saturated",
-		"execute_pending", "test_pending", "evaluation_pending",
-		"reflect_pending", "replan_needed", "open_decision_alternatives",
+		"p19_saturated", "execute_pending", "replan_needed",
+		"open_decision_alternatives",
 	} {
 		if _, ok := pi[key]; !ok {
 			t.Errorf("missing policy_inputs.%s", key)

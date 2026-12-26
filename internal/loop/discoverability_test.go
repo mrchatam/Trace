@@ -23,34 +23,6 @@ import (
 
 // --- D1: the reflection error must name the keys a caller can reach for ---
 
-func TestApplyReflectionEssayOnlyErrorNamesStructuredKeys(t *testing.T) {
-	st, psvc, dsvc := openLoopTestStore(t)
-	ctx := context.Background()
-	goalID, taskID, _ := seedGoalTaskPlan(t, psvc, dsvc)
-
-	env := loop.ApplyEnvelope{
-		SchemaVersion: loop.ApplySchemaVersion,
-		ApplyID:       uuid.NewString(),
-		Seed:          loop.ApplySeed{TaskID: taskID, GoalID: goalID},
-		Writes: loop.ApplyWrites{
-			Reflections: []loop.ApplyReflection{{
-				Summary:          "closing reflection",
-				BroadenTestsNote: "none",
-			}},
-		},
-	}
-	_, err := loop.Apply(ctx, st, psvc, env)
-	if err == nil {
-		t.Fatal("essay-only reflection must keep failing closed (CreateReflection contract)")
-	}
-	msg := err.Error()
-	for _, key := range []string{"useful_tests", "new_dependencies", "invalidated_assumption_ids"} {
-		if !strings.Contains(msg, key) {
-			t.Fatalf("reflection error must name accepted key %q so a caller need not guess; got %q", key, msg)
-		}
-	}
-}
-
 func TestParseApplyEnvelopeRejectsUnknownReflectionKeys(t *testing.T) {
 	// A caller's guessed key inside a reflection object must not be silently
 	// dropped: silent-ignore is what turned 25 guesses into one key-less error.
@@ -59,37 +31,6 @@ func TestParseApplyEnvelopeRejectsUnknownReflectionKeys(t *testing.T) {
 		`"},"writes":{"reflections":[{"invalidated_assumptions":["x"]}]}}`)
 	if _, err := loop.ParseApplyEnvelope(raw); err == nil {
 		t.Fatal("unknown key inside reflections[] must be rejected, not silently ignored")
-	}
-}
-
-func TestApplyReflectionStructuredArraysAccepted(t *testing.T) {
-	st, psvc, dsvc := openLoopTestStore(t)
-	ctx := context.Background()
-	goalID, taskID, _ := seedGoalTaskPlan(t, psvc, dsvc)
-
-	asm, err := dsvc.CreateAssumption(ctx, domain.AssumptionInput{Title: "stale assumption"})
-	if err != nil {
-		t.Fatalf("CreateAssumption: %v", err)
-	}
-	env := loop.ApplyEnvelope{
-		SchemaVersion: loop.ApplySchemaVersion,
-		ApplyID:       uuid.NewString(),
-		Seed:          loop.ApplySeed{TaskID: taskID, GoalID: goalID},
-		Writes: loop.ApplyWrites{
-			Reflections: []loop.ApplyReflection{{
-				Summary:                  "structured reflection",
-				InvalidatedAssumptionIDs: []string{asm.ID},
-				NewDependencies:          []loop.ApplyDependency{{Kind: "path", Ref: "internal/loop"}},
-				UsefulTests:              []string{"TestAll"},
-			}},
-		},
-	}
-	if _, err := loop.Apply(ctx, st, psvc, env); err != nil {
-		t.Fatalf("structured reflection must apply: %v", err)
-	}
-	refs, err := dsvc.ListReflectionsByTaskID(ctx, taskID)
-	if err != nil || len(refs) != 1 {
-		t.Fatalf("ListReflectionsByTaskID: n=%d err=%v", len(refs), err)
 	}
 }
 
@@ -156,74 +97,6 @@ func TestEditGatePlanUncritiquedViolationCarriesRemedy(t *testing.T) {
 	}
 }
 
-func TestExecuteGateTestPendingViolationCarriesRemedy(t *testing.T) {
-	st, psvc, dsvc := openLoopTestStore(t)
-	ctx := context.Background()
-	goalID, taskID, _ := seedGoalTaskPlan(t, psvc, dsvc)
-	markPlanCritiqued(t, st, taskID, goalID)
-
-	if _, err := dsvc.CreateChange(ctx, domain.ChangeInput{
-		TaskID:    taskID,
-		GitCommit: "abc1234",
-		Paths:     []domain.ChangePathInput{{Path: "main.go"}},
-	}); err != nil {
-		t.Fatalf("CreateChange: %v", err)
-	}
-
-	allowed, violations, err := loop.EvaluateGate(ctx, dsvc, psvc, st, taskID, loop.GateForExecute)
-	if err != nil {
-		t.Fatalf("EvaluateGate: %v", err)
-	}
-	assertBlocked(t, allowed, violations, "premature_implementation", "test_pending")
-
-	remedy := violations[0].Remedy
-	if !strings.Contains(remedy, "trace test run") {
-		t.Fatalf("test_pending remedy must point at `trace test run`; got %q", remedy)
-	}
-}
-
-func TestApplyReflectionDoesNotClearPlanUncritiquedButPlanChangesDo(t *testing.T) {
-	st, psvc, dsvc := openLoopTestStore(t)
-	ctx := context.Background()
-	goalID, taskID, _ := seedGoalTaskPlan(t, psvc, dsvc)
-
-	// A well-formed reflection documents the cycle; it must NOT set plan_critiqued.
-	reflEnv := loop.ApplyEnvelope{
-		SchemaVersion: loop.ApplySchemaVersion,
-		ApplyID:       uuid.NewString(),
-		Seed:          loop.ApplySeed{TaskID: taskID, GoalID: goalID},
-		Writes: loop.ApplyWrites{
-			Reflections: []loop.ApplyReflection{{Summary: "critique notes", UsefulTests: []string{"TestAll"}}},
-		},
-	}
-	if _, err := loop.Apply(ctx, st, psvc, reflEnv); err != nil {
-		t.Fatalf("apply reflection: %v", err)
-	}
-	allowed, violations, err := loop.EvaluateGate(ctx, dsvc, psvc, st, taskID, loop.GateForEdit)
-	if err != nil {
-		t.Fatalf("EvaluateGate: %v", err)
-	}
-	assertBlocked(t, allowed, violations, "premature_implementation", "plan_uncritiqued")
-
-	// Only a loop apply with writes.plan_changes[] clears plan_uncritiqued.
-	pcEnv := loop.ApplyEnvelope{
-		SchemaVersion: loop.ApplySchemaVersion,
-		ApplyID:       uuid.NewString(),
-		Seed:          loop.ApplySeed{TaskID: taskID, GoalID: goalID},
-		Writes: loop.ApplyWrites{
-			PlanChanges: []loop.ApplyPlanChange{{ID: uuid.NewString(), Title: "critique fix"}},
-		},
-	}
-	if _, err := loop.Apply(ctx, st, psvc, pcEnv); err != nil {
-		t.Fatalf("apply plan_changes: %v", err)
-	}
-	allowed, violations, err = loop.EvaluateGate(ctx, dsvc, psvc, st, taskID, loop.GateForEdit)
-	if err != nil {
-		t.Fatalf("EvaluateGate: %v", err)
-	}
-	assertAllowed(t, allowed, violations)
-}
-
 // Empty applies saturate (P19) and the resulting STOP covers DONE. This locks
 // the observed fail-open valve as documented behavior: an apply is never
 // evidence of work, but saturation is the deliberate escape hatch that ends a
@@ -238,7 +111,9 @@ func TestEmptyAppliesSaturateAndStopCoversDone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EvaluateGate: %v", err)
 	}
-	assertBlocked(t, allowed, violations, "premature_implementation", "execute_pending")
+	// EXECUTE phase no longer blocks DONE (outcomes cut); saturation
+	// remains the escape hatch asserted below.
+	assertAllowed(t, allowed, violations)
 
 	for i := 0; i < 2; i++ {
 		env := loop.ApplyEnvelope{

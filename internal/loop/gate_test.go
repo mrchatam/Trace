@@ -81,40 +81,6 @@ func seedFullCycleClear(t *testing.T, psvc *planner.Service, dsvc *domain.Servic
 	}); err != nil {
 		t.Fatalf("CreateChange: %v", err)
 	}
-	if _, err := dsvc.RecordTestOutcome(ctx, domain.TestOutcomeInput{
-		TaskID: taskID, TestName: "TestAll", TestStatus: store.TestStatusPass,
-	}); err != nil {
-		t.Fatalf("RecordTestOutcome: %v", err)
-	}
-	ev, err := dsvc.CreateEvidence(ctx, domain.EvidenceInput{Title: "verify proof"})
-	if err != nil {
-		t.Fatalf("CreateEvidence: %v", err)
-	}
-	if _, err := dsvc.RecordVerificationOutcome(ctx, domain.VerificationOutcomeInput{
-		TaskID:             taskID,
-		GoalID:             goalID,
-		VerificationStatus: store.VerificationStatusVerified,
-		EvidenceIDs:        []string{ev.ID},
-	}); err != nil {
-		t.Fatalf("RecordVerificationOutcome: %v", err)
-	}
-	b, err := dsvc.CreateBaseline(ctx, domain.BaselineInput{
-		GitCommit:  "abc1234",
-		ScoresJSON: `{"correctness":0.99}`,
-	})
-	if err != nil {
-		t.Fatalf("CreateBaseline: %v", err)
-	}
-	if _, err := dsvc.RecordEvaluationOutcome(ctx, domain.EvaluationOutcomeInput{
-		TaskID: taskID, BaselineID: b.ID, ScoresJSON: `{"correctness":0.95}`,
-	}); err != nil {
-		t.Fatalf("RecordEvaluationOutcome: %v", err)
-	}
-	if _, err := dsvc.CreateReflection(ctx, domain.ReflectionInput{
-		TaskID: taskID, Summary: "cycle complete", UsefulTests: []string{"TestAll"},
-	}); err != nil {
-		t.Fatalf("CreateReflection: %v", err)
-	}
 	return goalID, taskID
 }
 
@@ -163,37 +129,6 @@ func TestEvaluateGate_Edit_BlockingUncertainty(t *testing.T) {
 
 	allowed, violations := evalGate(t, st, psvc, dsvc, taskID, loop.GateForEdit)
 	assertBlocked(t, allowed, violations, "premature_implementation", "blocking_uncertainty")
-	if violations[0].RecommendedPhase != string(deliberation.PhaseInvestigate) {
-		t.Fatalf("recommended_phase=%q want INVESTIGATE", violations[0].RecommendedPhase)
-	}
-}
-
-func TestEvaluateGate_Edit_OpenRegression(t *testing.T) {
-	st, psvc, dsvc := openLoopTestStore(t)
-	ctx := context.Background()
-	goalID, taskID, _ := seedGoalTaskPlan(t, psvc, dsvc)
-	markPlanCritiqued(t, st, taskID, goalID)
-
-	b, err := dsvc.CreateBaseline(ctx, domain.BaselineInput{
-		GitCommit: "abc1234", ScoresJSON: `{"correctness":0.9}`,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, err := dsvc.RecordEvaluationOutcome(ctx, domain.EvaluationOutcomeInput{
-		TaskID: taskID, BaselineID: b.ID, ScoresJSON: `{"correctness":0.5}`,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := dsvc.RecordRegressionFromEvaluation(ctx, domain.EvaluationRegressionInput{
-		OutcomeID: out.ID, TaskID: taskID,
-	}); err != nil {
-		t.Fatalf("RecordRegressionFromEvaluation: %v", err)
-	}
-
-	allowed, violations := evalGate(t, st, psvc, dsvc, taskID, loop.GateForEdit)
-	assertBlocked(t, allowed, violations, "premature_implementation", "open_regression")
 	if violations[0].RecommendedPhase != string(deliberation.PhaseInvestigate) {
 		t.Fatalf("recommended_phase=%q want INVESTIGATE", violations[0].RecommendedPhase)
 	}
@@ -320,19 +255,10 @@ func TestEvaluateGate_Edit_HopBudgetStopped(t *testing.T) {
 
 func TestEvaluateGate_Execute_NotExecutePending(t *testing.T) {
 	st, psvc, dsvc := openLoopTestStore(t)
-	ctx := context.Background()
-	goalID, taskID, _ := seedGoalTaskPlan(t, psvc, dsvc)
-	markPlanCritiqued(t, st, taskID, goalID)
-
-	if _, err := dsvc.CreateChange(ctx, domain.ChangeInput{
-		TaskID: taskID, GitCommit: "abc1234",
-		Paths: []domain.ChangePathInput{{Path: "main.go"}},
-	}); err != nil {
-		t.Fatalf("CreateChange: %v", err)
-	}
-
+	_, taskID, _ := seedGoalTaskPlan(t, psvc, dsvc)
+	// Plan exists but is uncritiqued: execute is not pending.
 	allowed, violations := evalGate(t, st, psvc, dsvc, taskID, loop.GateForExecute)
-	assertBlocked(t, allowed, violations, "premature_implementation", "test_pending")
+	assertBlocked(t, allowed, violations, "premature_implementation", "plan_uncritiqued")
 }
 
 func TestEvaluateGate_Execute_ExecutePendingClear(t *testing.T) {
@@ -341,88 +267,6 @@ func TestEvaluateGate_Execute_ExecutePendingClear(t *testing.T) {
 	markPlanCritiqued(t, st, taskID, goalID)
 	allowed, violations := evalGate(t, st, psvc, dsvc, taskID, loop.GateForExecute)
 	assertAllowed(t, allowed, violations)
-}
-
-func TestEvaluateGate_Done_VerificationDebt(t *testing.T) {
-	st, psvc, dsvc := openLoopTestStore(t)
-	ctx := context.Background()
-	goalID, taskID, _ := seedGoalTaskPlan(t, psvc, dsvc)
-	markPlanCritiqued(t, st, taskID, goalID)
-
-	if _, err := dsvc.CreateChange(ctx, domain.ChangeInput{
-		TaskID: taskID, GitCommit: "abc1234",
-		Paths: []domain.ChangePathInput{{Path: "main.go"}},
-	}); err != nil {
-		t.Fatalf("CreateChange: %v", err)
-	}
-
-	allowed, violations := evalGate(t, st, psvc, dsvc, taskID, loop.GateForDone)
-	assertBlocked(t, allowed, violations, "premature_implementation", "verification_incomplete")
-}
-
-func TestEvaluateGate_Done_OpenRegression(t *testing.T) {
-	st, psvc, dsvc := openLoopTestStore(t)
-	ctx := context.Background()
-	goalID, taskID, _ := seedGoalTaskPlan(t, psvc, dsvc)
-	markPlanCritiqued(t, st, taskID, goalID)
-
-	b, err := dsvc.CreateBaseline(ctx, domain.BaselineInput{
-		GitCommit: "abc1234", ScoresJSON: `{"correctness":0.9}`,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, err := dsvc.RecordEvaluationOutcome(ctx, domain.EvaluationOutcomeInput{
-		TaskID: taskID, BaselineID: b.ID, ScoresJSON: `{"correctness":0.5}`,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := dsvc.RecordRegressionFromEvaluation(ctx, domain.EvaluationRegressionInput{
-		OutcomeID: out.ID, TaskID: taskID,
-	}); err != nil {
-		t.Fatalf("RecordRegressionFromEvaluation: %v", err)
-	}
-
-	allowed, violations := evalGate(t, st, psvc, dsvc, taskID, loop.GateForDone)
-	assertBlocked(t, allowed, violations, "premature_implementation", "open_regression")
-}
-
-func TestEvaluateGate_Done_DeliberationIncomplete(t *testing.T) {
-	st, psvc, dsvc := openLoopTestStore(t)
-	ctx := context.Background()
-	goalID, taskID, _ := seedGoalTaskPlan(t, psvc, dsvc)
-	markPlanCritiqued(t, st, taskID, goalID)
-
-	if _, err := dsvc.CreateChange(ctx, domain.ChangeInput{
-		TaskID: taskID, GitCommit: "abc1234",
-		Paths: []domain.ChangePathInput{{Path: "main.go"}},
-	}); err != nil {
-		t.Fatalf("CreateChange: %v", err)
-	}
-	if _, err := dsvc.RecordTestOutcome(ctx, domain.TestOutcomeInput{
-		TaskID: taskID, TestName: "TestGate", TestStatus: store.TestStatusPass,
-	}); err != nil {
-		t.Fatalf("RecordTestOutcome: %v", err)
-	}
-	ev, err := dsvc.CreateEvidence(ctx, domain.EvidenceInput{Title: "proof"})
-	if err != nil {
-		t.Fatalf("CreateEvidence: %v", err)
-	}
-	if _, err := dsvc.RecordVerificationOutcome(ctx, domain.VerificationOutcomeInput{
-		TaskID:             taskID,
-		GoalID:             goalID,
-		VerificationStatus: store.VerificationStatusVerified,
-		EvidenceIDs:        []string{ev.ID},
-	}); err != nil {
-		t.Fatalf("RecordVerificationOutcome: %v", err)
-	}
-
-	allowed, violations := evalGate(t, st, psvc, dsvc, taskID, loop.GateForDone)
-	assertBlocked(t, allowed, violations, "premature_implementation", "evaluation_pending")
-	if violations[0].RecommendedPhase != string(deliberation.PhaseEvaluate) {
-		t.Fatalf("recommended_phase=%q want EVALUATE", violations[0].RecommendedPhase)
-	}
 }
 
 func TestEvaluateGate_Done_Clean(t *testing.T) {
@@ -489,15 +333,14 @@ func TestEvaluateGate_Export_SameAsDone(t *testing.T) {
 	goalID, taskID, _ := seedGoalTaskPlan(t, psvc, dsvc)
 	markPlanCritiqued(t, st, taskID, goalID)
 
-	if _, err := dsvc.CreateChange(ctx, domain.ChangeInput{
-		TaskID: taskID, GitCommit: "abc1234",
-		Paths: []domain.ChangePathInput{{Path: "main.go"}},
+	if _, err := dsvc.CreateUncertainty(ctx, domain.UncertaintyInput{
+		Title: "blocker", Severity: store.UncertaintySeverityBlocking, TaskID: taskID,
 	}); err != nil {
-		t.Fatalf("CreateChange: %v", err)
+		t.Fatalf("CreateUncertainty: %v", err)
 	}
 
 	allowed, violations := evalGate(t, st, psvc, dsvc, taskID, loop.GateForExport)
-	assertBlocked(t, allowed, violations, "premature_implementation", "verification_incomplete")
+	assertBlocked(t, allowed, violations, "premature_implementation", "blocking_uncertainty")
 
 	st2, psvc2, dsvc2 := openLoopTestStore(t)
 	_, cleanTaskID := seedFullCycleClear(t, psvc2, dsvc2, st2)

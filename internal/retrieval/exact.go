@@ -283,46 +283,6 @@ func (e *Engine) lookupEntity(entityType, id, reason string, distance int, score
 			}
 		}
 		return Hit{EntityType: "effect", EntityID: ef.ID, Title: ef.Dimension, Excerpt: excerpt(ex), ReasonCode: reason, Score: score, Distance: distance}, nil
-	case "regression":
-		r, err := e.store.GetRegression(id)
-		if err != nil {
-			return Hit{}, err
-		}
-		ex := strings.TrimSpace(r.Summary)
-		if r.Attribution != "" {
-			if ex != "" {
-				ex = ex + " " + r.Attribution
-			} else {
-				ex = r.Attribution
-			}
-		}
-		return Hit{EntityType: "regression", EntityID: r.ID, Title: r.Dimension, Excerpt: excerpt(ex), ReasonCode: reason, Score: score, Distance: distance}, nil
-	case "reflection":
-		r, err := e.store.GetReflection(id)
-		if err != nil {
-			return Hit{}, err
-		}
-		return Hit{EntityType: "reflection", EntityID: r.ID, Title: r.Summary, Excerpt: excerpt(r.InvalidatedAssumptionsJSON), ReasonCode: reason, Score: score, Distance: distance}, nil
-	case "baseline":
-		b, err := e.store.GetBaseline(id)
-		if err != nil {
-			return Hit{}, err
-		}
-		title := b.Label
-		if title == "" {
-			title = b.GitCommit
-		}
-		return Hit{EntityType: "baseline", EntityID: b.ID, Title: title, Excerpt: excerpt(b.ScoresJSON), ReasonCode: reason, Score: score, Distance: distance}, nil
-	case "outcome_result":
-		o, err := e.store.GetOutcomeResult(id)
-		if err != nil {
-			return Hit{}, err
-		}
-		title := o.TestName
-		if title == "" {
-			title = o.Kind
-		}
-		return Hit{EntityType: "outcome_result", EntityID: o.ID, Title: title, Excerpt: excerpt(o.Summary), ReasonCode: reason, Score: score, Distance: distance}, nil
 	default:
 		return Hit{}, &domain.ErrValidation{Msg: fmt.Sprintf("retrieval: unknown entity type %q", entityType)}
 	}

@@ -253,16 +253,6 @@ func evaluateDone(
 		return false, []Violation{*pre}, nil
 	}
 
-	if gc.inputs.VerificationIncomplete {
-		return false, []Violation{prematureViolationWithReason(gateFor, taskID, gc.phase, gc.stopped,
-			string(deliberation.ReasonVerificationIncomplete),
-			fmt.Sprintf("done blocked: verification incomplete (%s)", deliberation.ReasonVerificationIncomplete))}, nil
-	}
-	if gc.inputs.OpenRegression {
-		return false, []Violation{prematureViolationWithReason(gateFor, taskID, gc.phase, gc.stopped,
-			string(deliberation.ReasonOpenRegression),
-			fmt.Sprintf("done blocked: open regression (%s)", deliberation.ReasonOpenRegression))}, nil
-	}
 	if gc.inputs.BlockingUncertaintyCount > 0 {
 		return false, []Violation{prematureViolationWithReason(gateFor, taskID, deliberation.PhaseInvestigate, gc.stopped,
 			string(deliberation.ReasonBlockingUncertainty),
@@ -289,7 +279,10 @@ func evaluateDone(
 		return true, []Violation{terminalPlanGapViolation(gateFor, gc.goalID)}, nil
 	}
 
-	if gc.phase == deliberation.PhaseOrient || gc.phase == deliberation.PhaseStop {
+	// EXECUTE is allowed: with outcomes cut, there is no later phase to
+	// wait for; review/operator conditions gate DONE elsewhere.
+	if gc.phase == deliberation.PhaseOrient || gc.phase == deliberation.PhaseStop ||
+		gc.phase == deliberation.PhaseExecute {
 		return true, nil, nil
 	}
 
@@ -350,10 +343,8 @@ func remedyFor(reason deliberation.ReasonCode) string {
 	switch reason {
 	case deliberation.ReasonPlanUncritiqued:
 		return "apply `trace loop apply` with a writes.plan_changes[] envelope (this — not `trace add plan-change` — sets plan_critiqued); canonical pattern: TestGreenfield_MCPPlanBootstrap_EditGatePasses in internal/mcp/mcp_test.go, see docs/rules/agent-loop-protocol.md § Post-bootstrap critique path"
-	case deliberation.ReasonTestPending:
-		return "record a test outcome for the latest change: `trace test run --task <id>` (or writes.test_results[] via `trace loop apply`)"
 	case deliberation.ReasonExecutePending:
-		return "record the change and its outcomes (`trace changes record`, `trace test run`, `trace verify run`) — a loop apply is not an implementation signal"
+		return "execute the planned work, then re-check the gate"
 	default:
 		return ""
 	}

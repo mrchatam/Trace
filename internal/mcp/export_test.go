@@ -54,10 +54,6 @@ func CallSearch(s *Server, ctx context.Context, in SearchInput) (*sdkmcp.CallToo
 	return s.toolSearch(ctx, nil, in)
 }
 
-func CallRegressions(s *Server, ctx context.Context, in RegressionsInput) (*sdkmcp.CallToolResult, any, error) {
-	return s.toolRegressions(ctx, nil, in)
-}
-
 func CallLoop(s *Server, ctx context.Context, in LoopInput) (*sdkmcp.CallToolResult, any, error) {
 	return s.toolLoop(ctx, nil, in)
 }
@@ -95,22 +91,21 @@ func TraceAddDescriptionForTest() string {
 // assert every schema enum value appears in its tool's description (#159).
 func ToolDescriptions() map[string]string {
 	return map[string]string{
-		"trace_why":         descWhy,
-		"trace_context":     descContext,
-		"trace_add":         descAdd,
-		"trace_link":        descLink,
-		"trace_transition":  descTransition,
-		"trace_review":      descReview,
-		"trace_tasks":       descTasks,
-		"trace_capability":  descCapability,
-		"trace_impact":      descImpact,
-		"trace_version":     descVersion,
-		"trace_search":      descSearch,
-		"trace_regressions": descRegressions,
-		"trace_loop":        descLoop,
-		"trace_plan":        descPlan,
-		"trace_explore":     descExplore,
-		"trace_record":      descRecord,
-		"trace_timeline":    descTimeline,
+		"trace_why":        descWhy,
+		"trace_context":    descContext,
+		"trace_add":        descAdd,
+		"trace_link":       descLink,
+		"trace_transition": descTransition,
+		"trace_review":     descReview,
+		"trace_tasks":      descTasks,
+		"trace_capability": descCapability,
+		"trace_impact":     descImpact,
+		"trace_version":    descVersion,
+		"trace_search":     descSearch,
+		"trace_loop":       descLoop,
+		"trace_plan":       descPlan,
+		"trace_explore":    descExplore,
+		"trace_record":     descRecord,
+		"trace_timeline":   descTimeline,
 	}
 }

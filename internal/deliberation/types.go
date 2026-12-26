@@ -37,20 +37,15 @@ const (
 type ReasonCode string
 
 const (
-	ReasonHopBudgetExceeded      ReasonCode = "hop_budget_exceeded"
-	ReasonP19Saturated           ReasonCode = "p19_saturated"
-	ReasonBlockingUncertainty    ReasonCode = "blocking_uncertainty"
-	ReasonOpenRegression         ReasonCode = "open_regression"
-	ReasonPlanMissing            ReasonCode = "plan_missing"
-	ReasonPlanUncritiqued        ReasonCode = "plan_uncritiqued"
-	ReasonExploreAlternatives    ReasonCode = "explore_alternatives"
-	ReasonExecutePending         ReasonCode = "execute_pending"
-	ReasonTestPending            ReasonCode = "test_pending"
-	ReasonVerificationIncomplete ReasonCode = "verification_incomplete"
-	ReasonEvaluationPending      ReasonCode = "evaluation_pending"
-	ReasonReflectPending         ReasonCode = "reflect_pending"
-	ReasonReplanNeeded           ReasonCode = "replan_needed"
-	ReasonContinueOrient         ReasonCode = "continue_orient"
+	ReasonHopBudgetExceeded   ReasonCode = "hop_budget_exceeded"
+	ReasonP19Saturated        ReasonCode = "p19_saturated"
+	ReasonBlockingUncertainty ReasonCode = "blocking_uncertainty"
+	ReasonPlanMissing         ReasonCode = "plan_missing"
+	ReasonPlanUncritiqued     ReasonCode = "plan_uncritiqued"
+	ReasonExploreAlternatives ReasonCode = "explore_alternatives"
+	ReasonExecutePending      ReasonCode = "execute_pending"
+	ReasonReplanNeeded        ReasonCode = "replan_needed"
+	ReasonContinueOrient      ReasonCode = "continue_orient"
 )
 
 // PolicyInputs are caller-populated signals (S06 wires queries). Zero/false is a valid stub.
@@ -58,13 +53,8 @@ type PolicyInputs struct {
 	BlockingUncertaintyCount int     `json:"blocking_uncertainty_count"`
 	PlanExists               bool    `json:"plan_exists"`
 	PlanCritiqued            bool    `json:"plan_critiqued"`
-	VerificationIncomplete   bool    `json:"verification_incomplete"`
-	OpenRegression           bool    `json:"open_regression"`
 	P19Saturated             bool    `json:"p19_saturated"`
 	ExecutePending           bool    `json:"execute_pending"`
-	TestPending              bool    `json:"test_pending"`
-	EvaluationPending        bool    `json:"evaluation_pending"`
-	ReflectPending           bool    `json:"reflect_pending"`
 	ReplanNeeded             bool    `json:"replan_needed"`
 	OpenDecisionAlternatives int     `json:"open_decision_alternatives"`
 	PlanConfidence           float64 `json:"plan_confidence,omitempty"`

@@ -351,7 +351,6 @@ func (c *Compiler) compileAtDepth(ctx context.Context, taskID string, depth int,
 
 	attachTaskCapabilities(&pkt, c.store, taskID)
 	attachTaskImpact(ctx, &pkt, c.store, taskID)
-	attachEvidenceSections(&pkt, c.store, taskID)
 
 	if opts.IncludeMarkdown {
 		pkt.SetMarkdownCache(RenderMarkdown(pkt))

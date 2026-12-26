@@ -13,24 +13,20 @@ import (
 
 // SeedImportSummary is the import result for CLI JSON output.
 type SeedImportSummary struct {
-	OK                           bool                 `json:"ok"`
-	Created                      map[string][]string  `json:"created"`
-	Links                        int                  `json:"links"`
-	Findings                     int                  `json:"findings"`
-	Alternatives                 int                  `json:"alternatives"`
-	Transitions                  int                  `json:"transitions"`
-	Events                       int                  `json:"events"`
-	PromotionCandidates          []PromotionCandidate `json:"promotion_candidates"`
-	PromotionCandidatesTruncated bool                 `json:"promotion_candidates_truncated,omitempty"`
-	PromotionHint                string               `json:"promotion_hint,omitempty"`
+	OK           bool                `json:"ok"`
+	Created      map[string][]string `json:"created"`
+	Links        int                 `json:"links"`
+	Findings     int                 `json:"findings"`
+	Alternatives int                 `json:"alternatives"`
+	Transitions  int                 `json:"transitions"`
+	Events       int                 `json:"events"`
 }
 
 // ImportSeedDocument idempotently imports seed JSON v1 (DF-81/83/84).
 func (s *Service) ImportSeedDocument(ctx context.Context, doc SeedDocument) (SeedImportSummary, error) {
 	summary := SeedImportSummary{
-		OK:                  true,
-		Created:             map[string][]string{},
-		PromotionCandidates: []PromotionCandidate{},
+		OK:      true,
+		Created: map[string][]string{},
 	}
 	err := s.store.WithTx(func(stx *store.Store) error {
 		return s.withStore(stx).importSeedDocumentBody(ctx, doc, &summary)
@@ -43,20 +39,7 @@ func (s *Service) ImportSeedDocument(ctx context.Context, doc SeedDocument) (See
 		summary.Alternatives = 0
 		summary.Transitions = 0
 		summary.Events = 0
-		summary.PromotionCandidates = []PromotionCandidate{}
-		summary.PromotionCandidatesTruncated = false
-		summary.PromotionHint = ""
 		return summary, err
-	}
-	candidates, truncated, err := s.ListPromotionCandidatesLimited(DefaultPromotionCandidateLimit)
-	if err != nil {
-		summary.OK = false
-		return summary, err
-	}
-	summary.PromotionCandidates = candidates
-	summary.PromotionCandidatesTruncated = truncated
-	if len(candidates) > 0 {
-		summary.PromotionHint = SeedImportPromotionHint
 	}
 	return summary, nil
 }
@@ -192,16 +175,6 @@ func (s *Service) importSeedDocumentBody(ctx context.Context, doc SeedDocument, 
 		}
 	}
 
-	for _, b := range doc.Baselines {
-		if _, err := s.ImportSeedBaseline(ctx, b); err != nil {
-			return err
-		}
-	}
-	for _, o := range doc.OutcomeResults {
-		if _, err := s.ImportSeedOutcomeResult(ctx, o); err != nil {
-			return err
-		}
-	}
 	for _, u := range doc.Uncertainties {
 		if _, err := s.ImportSeedUncertainty(ctx, u); err != nil {
 			return err
@@ -214,30 +187,6 @@ func (s *Service) importSeedDocumentBody(ctx context.Context, doc SeedDocument, 
 	}
 	for _, r := range doc.DecisionReconsiderations {
 		if _, err := s.ImportSeedDecisionReconsideration(ctx, r); err != nil {
-			return err
-		}
-	}
-	for _, r := range doc.Regressions {
-		if _, err := s.ImportSeedRegression(ctx, r); err != nil {
-			return err
-		}
-	}
-	for _, im := range doc.Improvements {
-		if _, err := s.ImportSeedImprovement(ctx, im); err != nil {
-			return err
-		}
-	}
-	for _, r := range doc.Reflections {
-		if _, err := s.ImportSeedReflection(ctx, r); err != nil {
-			return err
-		}
-	}
-	if doc.EvalRulesPath != "" {
-		if _, err := s.store.UpsertEvalRuleSet(store.EvalRuleSet{
-			ID:         store.EvalRuleSetDefaultID,
-			SourcePath: doc.EvalRulesPath,
-			BodyJSON:   "{}",
-		}); err != nil {
 			return err
 		}
 	}
@@ -584,8 +533,6 @@ func (s *Service) ImportSeedLink(ctx context.Context, l SeedLink) error {
 		return s.importSeedEntityLink(ctx, EntityClaim, from, RelClaimHasEvidence, EntityEvidence, to, meta)
 	case RelDiscoveryMentionsTask, "discovery-mentions-task":
 		return s.importSeedEntityLink(ctx, EntityDiscovery, from, RelDiscoveryMentionsTask, EntityTask, to, meta)
-	case RelRegressionAssociatedChange, "regression-associated-change":
-		return s.importSeedRegressionChangeLink(ctx, from, to, meta)
 	case RelScopeMember, "scope-member":
 		return s.importSeedScopeMemberLink(ctx, from, to, meta)
 	case RelAPIContract, "api-contract":
@@ -621,20 +568,6 @@ func (s *Service) importSeedGoalTaskLink(ctx context.Context, goalID, taskID str
 	}
 	meta = meta.withDefaults()
 	return s.appendLinked(EntityGoal, goalID, RelGoalHasTaskEvent, EntityTask, taskID, meta)
-}
-
-func (s *Service) importSeedRegressionChangeLink(ctx context.Context, regressionID, changeID string, meta LinkMeta) error {
-	_ = ctx
-	if regressionID == "" || changeID == "" {
-		return &ErrValidation{Msg: "regression and change ids are required"}
-	}
-	if _, err := s.store.GetRegression(regressionID); err != nil {
-		return err
-	}
-	if _, err := s.store.GetChange(changeID); err != nil {
-		return err
-	}
-	return s.importSeedEntityLink(ctx, EntityRegression, regressionID, RelRegressionAssociatedChange, EntityChange, changeID, meta)
 }
 
 func (s *Service) importSeedEntityLink(ctx context.Context, fromType, fromID, rel, toType, toID string, meta LinkMeta) error {
@@ -677,9 +610,6 @@ func (s *Service) validateEntityExists(entityType, id string) error {
 		return err
 	case EntityClaim:
 		_, err := s.store.GetClaim(id)
-		return err
-	case EntityRegression:
-		_, err := s.store.GetRegression(id)
 		return err
 	case EntityTask:
 		_, err := s.store.GetTask(id)
@@ -867,32 +797,6 @@ func (s *Service) ImportSeedTransition(ctx context.Context, tr SeedTransition) e
 	})
 }
 
-// ImportSeedBaseline upserts a baseline by id.
-func (s *Service) ImportSeedBaseline(ctx context.Context, in SeedBaseline) (store.Baseline, error) {
-	_ = ctx
-	status := in.Status
-	if status == "" {
-		status = store.BaselineStatusActive
-	}
-	return s.store.UpsertBaseline(store.Baseline{
-		ID: in.ID, GitCommit: in.GitCommit, ScoresJSON: in.ScoresJSON, Label: in.Label,
-		SourceType: in.SourceType, Status: status, SupersedesID: in.SupersedesID,
-		CreatedAt: in.CreatedAt, UpdatedAt: in.UpdatedAt,
-	})
-}
-
-// ImportSeedOutcomeResult upserts an outcome result by id.
-func (s *Service) ImportSeedOutcomeResult(ctx context.Context, in SeedOutcomeResult) (store.OutcomeResult, error) {
-	_ = ctx
-	return s.store.UpsertOutcomeResult(store.OutcomeResult{
-		ID: in.ID, TaskID: in.TaskID, Kind: in.Kind, TestName: in.TestName, TestStatus: in.TestStatus,
-		GoalID: in.GoalID, VerificationStatus: in.VerificationStatus, BaselineID: in.BaselineID,
-		ScoresJSON: in.ScoresJSON, ComparisonJSON: in.ComparisonJSON, Summary: in.Summary,
-		Actor: in.Actor, SourceType: in.SourceType, Confidence: in.Confidence,
-		CreatedAt: in.CreatedAt, UpdatedAt: in.UpdatedAt,
-	})
-}
-
 // ImportSeedUncertainty upserts an uncertainty by id.
 func (s *Service) ImportSeedUncertainty(ctx context.Context, in SeedUncertainty) (store.Uncertainty, error) {
 	_ = ctx
@@ -920,43 +824,6 @@ func (s *Service) ImportSeedDecisionReconsideration(ctx context.Context, in Seed
 		ID: in.ID, DecisionID: in.DecisionID, Trigger: in.Trigger, Status: in.Status,
 		Reason: in.Reason, RelatedType: in.RelatedType, RelatedID: in.RelatedID,
 		ReconsiderAt: in.ReconsiderAt, CreatedAt: in.CreatedAt,
-	})
-}
-
-// ImportSeedRegression upserts a regression by id.
-func (s *Service) ImportSeedRegression(ctx context.Context, in SeedRegression) (store.Regression, error) {
-	_ = ctx
-	return s.store.UpsertRegression(store.Regression{
-		ID: in.ID, TaskID: in.TaskID, SourceKind: in.SourceKind, SourceID: in.SourceID,
-		Dimension: in.Dimension, Attribution: in.Attribution, Status: in.Status, Summary: in.Summary,
-		Actor: in.Actor, SourceType: in.SourceType, Confidence: in.Confidence,
-		CreatedAt: in.CreatedAt, UpdatedAt: in.UpdatedAt,
-	})
-}
-
-// ImportSeedImprovement upserts an improvement by id.
-func (s *Service) ImportSeedImprovement(ctx context.Context, in SeedImprovement) (store.Improvement, error) {
-	_ = ctx
-	evJSON := in.EvidenceIDsJSON
-	if evJSON == "" {
-		evJSON = "[]"
-	}
-	return s.store.UpsertImprovement(store.Improvement{
-		ID: in.ID, ChangeID: in.ChangeID, TaskID: in.TaskID, Dimension: in.Dimension,
-		Summary: in.Summary, EvidenceIDsJSON: evJSON, SourceType: in.SourceType,
-		Confidence: in.Confidence, CreatedAt: in.CreatedAt, UpdatedAt: in.UpdatedAt,
-	})
-}
-
-// ImportSeedReflection upserts a reflection by id.
-func (s *Service) ImportSeedReflection(ctx context.Context, in SeedReflection) (store.Reflection, error) {
-	_ = ctx
-	return s.store.UpsertReflection(store.Reflection{
-		ID: in.ID, TaskID: in.TaskID, Summary: in.Summary,
-		InvalidatedAssumptionsJSON: in.InvalidatedAssumptionsJSON,
-		NewDependenciesJSON:        in.NewDependenciesJSON, UsefulTestsJSON: in.UsefulTestsJSON,
-		BroadenTestsNote: in.BroadenTestsNote, Actor: in.Actor, SourceType: in.SourceType,
-		Confidence: in.Confidence, CreatedAt: in.CreatedAt, UpdatedAt: in.UpdatedAt,
 	})
 }
 

@@ -298,7 +298,6 @@ func (s *Service) resolveLinkableEntityType(id string) (string, error) {
 		{EntityClaim, func(id string) error { _, err := s.store.GetClaim(id); return err }},
 		{EntityEvidence, func(id string) error { _, err := s.store.GetEvidence(id); return err }},
 		{EntityReview, func(id string) error { _, err := s.store.GetReview(id); return err }},
-		{EntityRegression, func(id string) error { _, err := s.store.GetRegression(id); return err }},
 		{EntityScope, func(id string) error { _, err := s.store.GetScope(id); return err }},
 	}
 	for _, p := range probes {

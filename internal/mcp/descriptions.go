@@ -64,11 +64,6 @@ var (
 			"response carries query_note. Reports graph_sync_honesty. Mirrors `trace search`.",
 		join(matchers))
 
-	descRegressions = fmt.Sprintf(
-		"Regression history: action=%s. Optional task_id, change_id, limit. Returns the standard list envelope "+
-			"{ok,items,count,truncated}. Mirrors `trace regressions list`.",
-		join(regressionAction))
-
 	descLoop = fmt.Sprintf(
 		"Deliberation loop: action=%s. next/status require task_id; gate requires task_id and optional for=%s "+
 			"(default edit); apply requires envelope (trace.loop.apply.v1). A blocked next returns the same "+

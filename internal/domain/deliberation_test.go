@@ -75,7 +75,7 @@ func TestApplyDeliberationTransitionPersistsEvent(t *testing.T) {
 		}
 		for _, key := range []string{
 			"blocking_uncertainty_count", "plan_exists", "plan_critiqued",
-			"verification_incomplete", "open_regression", "p19_saturated",
+			"p19_saturated",
 		} {
 			if _, ok := pi[key]; !ok {
 				t.Errorf("missing policy_inputs.%s", key)

@@ -9,9 +9,8 @@ import (
 )
 
 const (
-	maxRiskHintsCap      = 4
-	riskHintBlocking     = "blocking_uncertainty"
-	riskHintVerification = "missing_verification"
+	maxRiskHintsCap  = 4
+	riskHintBlocking = "blocking_uncertainty"
 )
 
 type RiskHint struct {
@@ -42,18 +41,6 @@ func buildRiskHintsSection(ctx context.Context, dom *domain.Service, st *store.S
 			Code:     riskHintBlocking,
 			Severity: "high",
 			Detail:   fmt.Sprintf("%d blocking uncertaint(y/ies) open", blocking),
-		})
-	}
-
-	verifyDebt, err := dom.HasVerificationDebt(ctx, taskID)
-	if err != nil {
-		return RiskHintsSection{}, fmt.Errorf("risk hints: verification debt: %w", err)
-	}
-	if verifyDebt && len(items) < maxRiskHintsCap {
-		items = append(items, RiskHint{
-			Code:     riskHintVerification,
-			Severity: "medium",
-			Detail:   "implementation recorded without satisfactory verification",
 		})
 	}
 

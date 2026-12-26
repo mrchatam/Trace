@@ -85,9 +85,6 @@ func TestNoToolResponseKeyContainsUppercase(t *testing.T) {
 				Query: "keyshape OR plan", Matcher: "ops",
 			})
 		}},
-		{"trace_regressions", func() (any, any, error) {
-			return tracemcp.CallRegressions(srv, ctx, tracemcp.RegressionsInput{Action: "list"})
-		}},
 		{"trace_why", func() (any, any, error) {
 			return tracemcp.CallWhy(srv, ctx, tracemcp.WhyInput{
 				EntityType: "task", ID: fx.taskIDs[0],
@@ -176,18 +173,6 @@ func seedKeyShapeFixture(t *testing.T, dir string) keyShapeFixture {
 		Paths:  []domain.ChangePathInput{{Path: "pkg/keyshape.go", Status: "M"}},
 	})
 	if err != nil {
-		t.Fatal(err)
-	}
-
-	// A regression, so trace_regressions is non-empty.
-	if _, err := st.UpsertRegression(store.Regression{
-		TaskID:      second.ID,
-		SourceKind:  store.RegressionSourceEvaluation,
-		SourceID:    "keyshape-outcome",
-		Dimension:   "overall",
-		Attribution: store.RegressionAttributionCorrelated,
-		Summary:     "keyshape regression",
-	}); err != nil {
 		t.Fatal(err)
 	}
 

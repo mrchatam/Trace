@@ -62,39 +62,6 @@ func setupCleanFullCycleFixture(t *testing.T, dir string) (goalID, taskID string
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.RecordTestOutcome(ctx, domain.TestOutcomeInput{
-		TaskID: taskID, TestName: "TestAll", TestStatus: store.TestStatusPass,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	ev, err := svc.CreateEvidence(ctx, domain.EvidenceInput{Title: "verify proof"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.RecordVerificationOutcome(ctx, domain.VerificationOutcomeInput{
-		TaskID:             taskID,
-		GoalID:             goalID,
-		VerificationStatus: store.VerificationStatusVerified,
-		EvidenceIDs:        []string{ev.ID},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	b, err := svc.CreateBaseline(ctx, domain.BaselineInput{
-		GitCommit: "abc1234", ScoresJSON: `{"correctness":0.99}`,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.RecordEvaluationOutcome(ctx, domain.EvaluationOutcomeInput{
-		TaskID: taskID, BaselineID: b.ID, ScoresJSON: `{"correctness":0.95}`,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.CreateReflection(ctx, domain.ReflectionInput{
-		TaskID: taskID, Summary: "cycle complete", UsefulTests: []string{"TestAll"},
-	}); err != nil {
-		t.Fatal(err)
-	}
 	dec, err := svc.CreateDecision(ctx, domain.DecisionInput{Title: "Architecture choice"})
 	if err != nil {
 		t.Fatal(err)
@@ -137,24 +104,6 @@ func assertTaskWorkState(t *testing.T, dir, taskID, want string) {
 	if task.WorkState != want {
 		t.Fatalf("work_state want %q got %q", want, task.WorkState)
 	}
-}
-
-func TestTransitionDoneEnforceBlocksVerificationDebt(t *testing.T) {
-	dir := t.TempDir()
-	_, taskID := setupVerificationDebtFixture(t, dir)
-	createReviewPassForTask(t, dir, taskID)
-
-	code, _, stderr := runCapture(t, []string{
-		"-C", dir, "transition", "--task", taskID, "--to", "DONE",
-		"--reason", "promote", "--as-operator", "--enforce",
-	})
-	if code != exitGateBlocked {
-		t.Fatalf("want blocked got %d stderr=%q", code, stderr)
-	}
-	if !strings.Contains(stderr, "verification_incomplete") {
-		t.Fatalf("stderr missing verification_incomplete: %q", stderr)
-	}
-	assertTaskWorkState(t, dir, taskID, store.WorkStateInProgress)
 }
 
 func TestTransitionDoneWithoutEnforceUnchanged(t *testing.T) {
@@ -339,66 +288,6 @@ func TestSeedExportStrictWithoutEnforceExitZero(t *testing.T) {
 	}
 	if _, err := os.Stat(outPath); err != nil {
 		t.Fatal("strict without enforce should still write file")
-	}
-}
-
-func TestSeedExportStrictEnforceBlocksOpenRegression(t *testing.T) {
-	dir := t.TempDir()
-	if code := run([]string{"-C", dir, "init"}); code != exitOK {
-		t.Fatalf("init: %d", code)
-	}
-	goalID := addGoalForLoopTest(t, dir, "Goal")
-	taskID := addTaskForLoopTest(t, dir, goalID, "Reg task")
-	createCurrentDeepPlanForLoopTest(t, dir, goalID)
-
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	svc := domain.New(st)
-	ctx := context.Background()
-	b, err := svc.CreateBaseline(ctx, domain.BaselineInput{
-		GitCommit: "abc1234", ScoresJSON: `{"correctness":0.99}`,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	evalOut, err := svc.RecordEvaluationOutcome(ctx, domain.EvaluationOutcomeInput{
-		TaskID: taskID, BaselineID: b.ID, ScoresJSON: `{"correctness":0.50}`,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = st.Close()
-
-	env := map[string]any{
-		"schema_version": "trace.loop.apply.v1",
-		"apply_id":       "ffffffff-ffff-4fff-8fff-ffffffffffff",
-		"seed":           map[string]any{"task_id": taskID, "goal_id": goalID},
-		"writes": map[string]any{
-			"discoveries": []any{}, "plan_changes": []any{}, "spawned_tasks": []any{},
-			"regressions": []map[string]any{{
-				"source_kind": "evaluation", "source_id": evalOut.ID, "task_id": taskID,
-			}},
-		},
-	}
-	writeJSON(t, filepath.Join(dir, "reg.json"), env)
-	if code := run([]string{"-C", dir, "loop", "apply", "--in", filepath.Join(dir, "reg.json")}); code != exitOK {
-		t.Fatalf("apply regression: %d", code)
-	}
-
-	outPath := filepath.Join(dir, "reg-out.json")
-	code, stdout, stderr := runCapture(t, []string{
-		"-C", dir, "seed", "export", "-o", outPath, "--strict", "--enforce",
-	})
-	if code != exitGateBlocked {
-		t.Fatalf("want blocked got %d stdout=%q stderr=%q", code, stdout, stderr)
-	}
-	if _, err := os.Stat(outPath); err == nil {
-		t.Fatal("out file must not be written on regression enforce block")
-	}
-	if !strings.Contains(stderr, "open_regression") && !strings.Contains(stderr, "regression") {
-		t.Fatalf("stderr should mention regression: %q", stderr)
 	}
 }
 

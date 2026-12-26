@@ -513,11 +513,11 @@ func TestToolNamesRegistered(t *testing.T) {
 		"trace_why", "trace_context", "trace_add",
 		"trace_link", "trace_transition", "trace_review",
 		"trace_tasks", "trace_capability", "trace_impact", "trace_version",
-		"trace_search", "trace_regressions", "trace_loop",
+		"trace_search", "trace_loop",
 		"trace_plan", "trace_explore",
 	}
-	if len(names) != 17 {
-		t.Fatalf("want 17 tools, got %d: %v", len(names), names)
+	if len(names) != 16 {
+		t.Fatalf("want 16 tools, got %d: %v", len(names), names)
 	}
 	for i, n := range want {
 		if names[i] != n {
@@ -591,7 +591,7 @@ func TestServerInstructionsExploreOptional(t *testing.T) {
 
 func TestServerInstructionsStaleHygiene(t *testing.T) {
 	instr := tracemcp.ServerInstructions()
-	for _, want := range []string{"trace_version", "9/17", "stale", "reload"} {
+	for _, want := range []string{"trace_version", "9/16", "stale", "reload"} {
 		if !strings.Contains(instr, want) {
 			t.Fatalf("instructions missing stale hygiene token %q", want)
 		}
@@ -740,92 +740,6 @@ func TestMCPSearchRegistered(t *testing.T) {
 	}
 	if !foundTask {
 		t.Fatalf("expected task %s in hits: %+v", task.ID, resp.Hits)
-	}
-}
-
-func TestMCPRegressionsRegistered(t *testing.T) {
-	dir := t.TempDir()
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	svc := domain.New(st)
-	ctx := context.Background()
-	g, err := svc.CreateGoal(ctx, domain.GoalInput{Title: "g"})
-	if err != nil {
-		st.Close()
-		t.Fatal(err)
-	}
-	task, err := svc.CreateTask(ctx, domain.TaskInput{Title: "reg task", GoalID: &g.ID})
-	if err != nil {
-		st.Close()
-		t.Fatal(err)
-	}
-	bl, err := svc.CreateBaseline(ctx, domain.BaselineInput{
-		GitCommit: "abc1234", ScoresJSON: `{"latency_ms": 10}`,
-	})
-	if err != nil {
-		st.Close()
-		t.Fatal(err)
-	}
-	outEval, err := svc.RecordEvaluationOutcome(ctx, domain.EvaluationOutcomeInput{
-		TaskID: task.ID, BaselineID: bl.ID, ScoresJSON: `{"latency_ms": 50}`,
-	})
-	if err != nil {
-		st.Close()
-		t.Fatal(err)
-	}
-	reg, err := svc.RecordRegressionFromEvaluation(ctx, domain.EvaluationRegressionInput{
-		OutcomeID: outEval.ID, TaskID: task.ID,
-	})
-	if err != nil {
-		st.Close()
-		t.Fatal(err)
-	}
-	st.Close()
-
-	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
-	found := false
-	for _, n := range tracemcp.RegisteredToolNames() {
-		if n == "trace_regressions" {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("trace_regressions not registered: %v", tracemcp.RegisteredToolNames())
-	}
-
-	res, _, err := callRegressions(srv, ctx, tracemcp.RegressionsInput{Action: "list", TaskID: task.ID})
-	if err != nil {
-		t.Fatalf("trace_regressions list: %v", err)
-	}
-	text := mustText(t, res)
-	var payload struct {
-		OK        bool `json:"ok"`
-		Count     int  `json:"count"`
-		Truncated bool `json:"truncated"`
-		Items     []struct {
-			ID string `json:"id"`
-		} `json:"items"`
-	}
-	if err := json.Unmarshal([]byte(text), &payload); err != nil {
-		t.Fatalf("json: %v\n%s", err, text)
-	}
-	if !payload.OK || payload.Count < 1 || payload.Truncated {
-		t.Fatalf("payload: %#v", payload)
-	}
-	if payload.Count != len(payload.Items) {
-		t.Fatalf("count %d must match items %d", payload.Count, len(payload.Items))
-	}
-	got := false
-	for _, r := range payload.Items {
-		if r.ID == reg.ID {
-			got = true
-		}
-	}
-	if !got {
-		t.Fatalf("regression %s not in MCP list: %+v", reg.ID, payload.Items)
 	}
 }
 
@@ -1474,8 +1388,8 @@ func TestTraceVersion(t *testing.T) {
 
 func TestRegisteredToolNames_IncludesTracePlan(t *testing.T) {
 	names := tracemcp.RegisteredToolNames()
-	if len(names) != 17 {
-		t.Fatalf("want 17 tools, got %d", len(names))
+	if len(names) != 16 {
+		t.Fatalf("want 16 tools, got %d", len(names))
 	}
 	if names[len(names)-3] != "trace_explore" {
 		t.Fatalf("third-last tool=%q want trace_explore", names[len(names)-3])
@@ -1755,9 +1669,6 @@ func callImpact(s *tracemcp.Server, ctx context.Context, in tracemcp.ImpactInput
 }
 func callSearch(s *tracemcp.Server, ctx context.Context, in tracemcp.SearchInput) (any, any, error) {
 	return tracemcp.CallSearch(s, ctx, in)
-}
-func callRegressions(s *tracemcp.Server, ctx context.Context, in tracemcp.RegressionsInput) (any, any, error) {
-	return tracemcp.CallRegressions(s, ctx, in)
 }
 func callLoop(s *tracemcp.Server, ctx context.Context, in tracemcp.LoopInput) (any, any, error) {
 	return tracemcp.CallLoop(s, ctx, in)

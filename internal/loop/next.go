@@ -46,35 +46,20 @@ type WhySnapshot struct {
 }
 
 type NextPacket struct {
-	SchemaVersion                string                         `json:"schema_version"`
-	GeneratedAt                  time.Time                      `json:"generated_at"`
-	Seed                         SeedSection                    `json:"seed"`
-	Tasks                        TasksSection                   `json:"tasks"`
-	Plan                         PlanSection                    `json:"plan"`
-	Why                          WhySection                     `json:"why"`
-	Context                      ContextSection                 `json:"context"`
-	Related                      RelatedSection                 `json:"related"`
-	LoopHints                    LoopHintsSection               `json:"loop_hints"`
-	PromotionCandidates          []PromotionCandidate           `json:"promotion_candidates"`
-	PromotionCandidatesTruncated bool                           `json:"promotion_candidates_truncated,omitempty"`
-	Deliberation                 DeliberationSection            `json:"deliberation"`
-	OpenUncertainties            OpenUncertaintiesSection       `json:"open_uncertainties"`
-	VerificationDebt             VerificationDebtSection        `json:"verification_debt"`
-	HistoricalRelationships      HistoricalRelationshipsSection `json:"historical_relationships"`
-	PlanningEvidence             PlanningEvidenceSection        `json:"planning_evidence"`
-	RiskHints                    RiskHintsSection               `json:"risk_hints"`
-	WorkConflicts                WorkConflictsSection           `json:"work_conflicts"`
-}
-
-// PromotionCandidate mirrors domain.PromotionCandidate for NextPacket JSON.
-type PromotionCandidate = domain.PromotionCandidate
-
-// PlanningEvidenceSection surfaces task-scoped evaluations, reflections, and mixed planning signals.
-type PlanningEvidenceSection struct {
-	Freshness        string                          `json:"freshness"`
-	Evaluations      []compiler.EvaluationItem       `json:"evaluations"`
-	Reflections      []compiler.ReflectionItem       `json:"reflections"`
-	PlanningEvidence []compiler.PlanningEvidenceItem `json:"planning_evidence"`
+	SchemaVersion           string                         `json:"schema_version"`
+	GeneratedAt             time.Time                      `json:"generated_at"`
+	Seed                    SeedSection                    `json:"seed"`
+	Tasks                   TasksSection                   `json:"tasks"`
+	Plan                    PlanSection                    `json:"plan"`
+	Why                     WhySection                     `json:"why"`
+	Context                 ContextSection                 `json:"context"`
+	Related                 RelatedSection                 `json:"related"`
+	LoopHints               LoopHintsSection               `json:"loop_hints"`
+	Deliberation            DeliberationSection            `json:"deliberation"`
+	OpenUncertainties       OpenUncertaintiesSection       `json:"open_uncertainties"`
+	HistoricalRelationships HistoricalRelationshipsSection `json:"historical_relationships"`
+	RiskHints               RiskHintsSection               `json:"risk_hints"`
+	WorkConflicts           WorkConflictsSection           `json:"work_conflicts"`
 }
 
 // WorkConflictsSection surfaces advisory overlaps with other active tasks.
@@ -197,10 +182,6 @@ func BuildNextPacket(ctx context.Context, in BuildNextInput) (NextPacket, error)
 
 	dom := domain.New(in.Store)
 	seed := ApplySeed{TaskID: task.ID, GoalID: goalID}
-	promotionCandidates, promoTruncated, err := buildPromotionCandidates(in.Store)
-	if err != nil {
-		return NextPacket{}, fmt.Errorf("loop next: promotion candidates: %w", err)
-	}
 	p19Sat := p19SaturatedFromLastStep(in.Store, seed)
 	inputs, err := BuildPolicyInputs(ctx, dom, in.Planner, task.ID, goalID, nil, p19Sat)
 	if err != nil {
@@ -221,7 +202,7 @@ func BuildNextPacket(ctx context.Context, in BuildNextInput) (NextPacket, error)
 	}
 	contextPacket, err := in.Compiler.TaskContext(ctx, task.ID, ctxOpts)
 	if err != nil {
-		if inputs.BlockingUncertaintyCount > 0 || inputs.OpenRegression {
+		if inputs.BlockingUncertaintyCount > 0 {
 			contextPacket, err = minimalTaskContextPacket(in.Store, task, ctxOpts.MaxItems)
 		}
 	}
@@ -230,7 +211,7 @@ func BuildNextPacket(ctx context.Context, in BuildNextInput) (NextPacket, error)
 	}
 
 	whyResult, err := in.Retrieval.Why(ctx, "task", task.ID)
-	if err != nil && (inputs.BlockingUncertaintyCount > 0 || inputs.OpenRegression) {
+	if err != nil && (inputs.BlockingUncertaintyCount > 0) {
 		whyResult = retrieval.WhyResult{SeedType: "task", SeedID: task.ID}
 		err = nil
 	}
@@ -238,7 +219,7 @@ func BuildNextPacket(ctx context.Context, in BuildNextInput) (NextPacket, error)
 		return NextPacket{}, fmt.Errorf("loop next: why for task %q: %w", task.ID, err)
 	}
 	impact, err := dom.ImpactSummariesForWhySeed(ctx, "task", task.ID)
-	if err != nil && (inputs.BlockingUncertaintyCount > 0 || inputs.OpenRegression) {
+	if err != nil && (inputs.BlockingUncertaintyCount > 0) {
 		impact = nil
 		err = nil
 	}
@@ -253,22 +234,10 @@ func BuildNextPacket(ctx context.Context, in BuildNextInput) (NextPacket, error)
 	related := buildRelatedSection(ctx, in.Retrieval, contextPacket, contextFreshness, profile.RelatedDepth)
 
 	delibSec := buildDeliberationSection(dState, inputs, profile, seedFreshness)
-	if profile.IncludeOpenRegress {
-		regs, err := buildOpenRegressionsSummary(ctx, dom, task.ID)
-		if err != nil {
-			return NextPacket{}, fmt.Errorf("loop next: open regressions: %w", err)
-		}
-		delibSec.OpenRegressions = regs
-	}
 
 	openUnc, err := buildOpenUncertaintiesSection(in.Store, task.ID, profile.OpenUncertaintyCap, seedFreshness)
 	if err != nil {
 		return NextPacket{}, fmt.Errorf("loop next: open uncertainties: %w", err)
-	}
-
-	verifyDebt, err := buildVerificationDebtSection(ctx, dom, task.ID, seedFreshness)
-	if err != nil {
-		return NextPacket{}, fmt.Errorf("loop next: verification debt: %w", err)
 	}
 
 	historical, err := buildHistoricalRelationshipsSection(in.Store, seedFreshness)
@@ -281,13 +250,6 @@ func BuildNextPacket(ctx context.Context, in BuildNextInput) (NextPacket, error)
 		return NextPacket{}, fmt.Errorf("loop next: risk hints: %w", err)
 	}
 
-	evidence := compiler.BuildEvidenceSections(in.Store, task.ID)
-	planningEvidence := PlanningEvidenceSection{
-		Freshness:        contextFreshness,
-		Evaluations:      evidence.Evaluations,
-		Reflections:      evidence.Reflections,
-		PlanningEvidence: evidence.PlanningEvidence,
-	}
 	workConflicts, err := buildWorkConflictsSection(ctx, dom, task.ID, seedFreshness)
 	if err != nil {
 		return NextPacket{}, fmt.Errorf("loop next: work conflicts: %w", err)
@@ -323,26 +285,18 @@ func BuildNextPacket(ctx context.Context, in BuildNextInput) (NextPacket, error)
 			Freshness: contextFreshness,
 			Snapshot:  contextPacket,
 		},
-		Related:                      related,
-		PromotionCandidates:          promotionCandidates,
-		PromotionCandidatesTruncated: promoTruncated,
-		Deliberation:                 delibSec,
-		OpenUncertainties:            openUnc,
-		VerificationDebt:             verifyDebt,
-		HistoricalRelationships:      historical,
-		PlanningEvidence:             planningEvidence,
-		RiskHints:                    riskHints,
-		WorkConflicts:                workConflicts,
+		Related:                 related,
+		Deliberation:            delibSec,
+		OpenUncertainties:       openUnc,
+		HistoricalRelationships: historical,
+		RiskHints:               riskHints,
+		WorkConflicts:           workConflicts,
 		LoopHints: LoopHintsSection{
 			Freshness:         FreshnessUnknown,
 			Available:         false,
 			UnavailableReason: "iteration metadata unavailable in current store",
 		},
 	}, nil
-}
-
-func buildPromotionCandidates(st *store.Store) ([]PromotionCandidate, bool, error) {
-	return domain.New(st).ListPromotionCandidatesLimited(domain.DefaultPromotionCandidateLimit)
 }
 
 func buildRelatedSection(ctx context.Context, eng *retrieval.Engine, pkt compiler.Packet, upstream string, depth int) RelatedSection {
@@ -460,17 +414,13 @@ func minimalTaskContextPacket(st *store.Store, task store.Task, maxItems int) (c
 	if len(items) > maxItems {
 		items = items[:maxItems]
 	}
-	evidence := compiler.BuildEvidenceSections(st, task.ID)
 	return compiler.Packet{
 		SchemaVersion: compiler.SchemaVersion,
 		TaskID:        task.ID,
 		Budget: compiler.Budget{
 			MaxItems: maxItems, ItemsTotal: len(items), ItemsKept: len(items),
 		},
-		Items:            items,
-		Evaluations:      evidence.Evaluations,
-		Reflections:      evidence.Reflections,
-		PlanningEvidence: evidence.PlanningEvidence,
+		Items: items,
 	}, nil
 }
 

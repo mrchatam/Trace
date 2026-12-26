@@ -131,12 +131,6 @@ func TestToolErrorsNeverLeakDriverText(t *testing.T) {
 		// trace_loop gate on a missing task intentionally returns an
 		// allowed:false gate envelope (orientReasonTaskNotFound), not an error —
 		// the envelope IS the honest answer. Covered by the loop tests.
-		{"trace_regressions list", func() error {
-			_, _, err := tracemcp.CallRegressions(srv, ctx, tracemcp.RegressionsInput{
-				Action: "list", ChangeID: missing,
-			})
-			return err
-		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

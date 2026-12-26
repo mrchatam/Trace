@@ -168,3 +168,119 @@ func (s *Service) ListLinksFrom(ctx context.Context, entityType, entityID string
 	_ = ctx
 	return s.store.ListLinksFrom(entityType, entityID)
 }
+
+// PromoteBlockingDiscovery turns a BLOCKING discovery into a linked task
+// (idempotent via the discovery_mentions_task link).
+func (s *Service) PromoteBlockingDiscovery(ctx context.Context, discoveryID, goalID string) (string, bool, error) {
+	disc, err := s.store.GetDiscovery(discoveryID)
+	if err != nil {
+		return "", false, err
+	}
+	if disc.Severity != SeverityBlocking {
+		return "", false, &ErrValidation{Msg: "discovery must have BLOCKING severity"}
+	}
+	links, err := s.store.ListLinksFrom(EntityDiscovery, discoveryID)
+	if err != nil {
+		return "", false, err
+	}
+	for _, link := range links {
+		if link.Rel == RelDiscoveryMentionsTask && link.ToType == EntityTask {
+			if _, err := s.store.GetTask(link.ToID); err == nil {
+				return link.ToID, false, nil
+			}
+		}
+	}
+	if goalID == "" {
+		return "", false, &ErrValidation{Msg: "goal_id is required when discovery is not yet linked"}
+	}
+	var taskID string
+	var inserted bool
+	err = s.store.WithTx(func(stx *store.Store) error {
+		tx := s.withStore(stx)
+		task, ins, err := tx.ImportSeedTask(ctx, SeedTask{
+			ID: disc.ID, GoalID: goalID, Title: disc.Title,
+		}, &goalID)
+		if err != nil {
+			return err
+		}
+		taskID, inserted = task.ID, ins
+		if s.afterPromoteTaskHook != nil {
+			if err := s.afterPromoteTaskHook(); err != nil {
+				return err
+			}
+		}
+		return tx.LinkDiscoveryMentionsTask(ctx, discoveryID, task.ID, LinkMeta{})
+	})
+	if err != nil {
+		return "", false, err
+	}
+	return taskID, inserted, nil
+}
+
+// RelInput is a generic observed/causal relationship between entities.
+type RelInput struct {
+	FromType   string
+	FromID     string
+	ToType     string
+	ToID       string
+	Confidence float64
+	SourceType string
+}
+
+func (s *Service) recordRelationship(in RelInput, rel string) (store.EntityLink, error) {
+	if in.FromType == "" || in.FromID == "" || in.ToType == "" || in.ToID == "" {
+		return store.EntityLink{}, &ErrValidation{Msg: "relationship endpoints are required"}
+	}
+	if in.Confidence < 0 || in.Confidence > 1 {
+		return store.EntityLink{}, &ErrValidation{Msg: "confidence must be in [0, 1]"}
+	}
+	src := in.SourceType
+	if src == "" {
+		src = DefaultSourceType
+	}
+	link, err := s.store.InsertLink(store.EntityLink{
+		FromType: in.FromType, FromID: in.FromID, Rel: rel,
+		ToType: in.ToType, ToID: in.ToID, SourceType: src, Confidence: in.Confidence,
+	})
+	if err != nil {
+		return store.EntityLink{}, err
+	}
+	if err := s.appendLinked(link.FromType, link.FromID, rel, link.ToType, link.ToID,
+		LinkMeta{SourceType: src, Confidence: in.Confidence}); err != nil {
+		return store.EntityLink{}, err
+	}
+	return link, nil
+}
+
+// RecordObservedRelationship inserts observed_relationship. No evidence required.
+func (s *Service) RecordObservedRelationship(ctx context.Context, in RelInput) (store.EntityLink, error) {
+	_ = ctx
+	return s.recordRelationship(in, RelObservedRelationship)
+}
+
+// RecordCausalRelationship inserts caused_by with required evidence.
+func (s *Service) RecordCausalRelationship(ctx context.Context, in RelInput, evidenceIDs []string) (store.EntityLink, error) {
+	_ = ctx
+	if len(evidenceIDs) == 0 {
+		return store.EntityLink{}, &ErrValidation{Msg: "evidence ids are required for caused_by"}
+	}
+	for _, eid := range evidenceIDs {
+		if _, err := s.store.GetEvidence(eid); err != nil {
+			return store.EntityLink{}, err
+		}
+	}
+	link, err := s.recordRelationship(in, RelCausedBy)
+	if err != nil {
+		return store.EntityLink{}, err
+	}
+	for _, eid := range evidenceIDs {
+		if _, _, err := s.store.InsertLinkOrIgnore(store.EntityLink{
+			FromType: EntityEvidence, FromID: eid, Rel: RelCausedBy,
+			ToType: in.ToType, ToID: in.ToID, SourceType: DefaultSourceType,
+			Confidence: in.Confidence,
+		}); err != nil {
+			return store.EntityLink{}, err
+		}
+	}
+	return link, nil
+}

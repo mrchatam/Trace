@@ -57,8 +57,8 @@ func toolListSchemas(t *testing.T) map[string]map[string]any {
 // must carry real enum/range keywords, not only free-text descriptions.
 func TestToolSchemasCarryEnumsAndRanges(t *testing.T) {
 	schemas := toolListSchemas(t)
-	if len(schemas) != 17 {
-		t.Fatalf("want 17 tools, got %d", len(schemas))
+	if len(schemas) != 16 {
+		t.Fatalf("want 16 tools, got %d", len(schemas))
 	}
 
 	enumCases := []struct {
@@ -172,9 +172,6 @@ func TestListEnvelopeIsUniform(t *testing.T) {
 		name string
 		call func() (any, any, error)
 	}{
-		{"trace_regressions list", func() (any, any, error) {
-			return tracemcp.CallRegressions(srv, ctx, tracemcp.RegressionsInput{Action: "list"})
-		}},
 		{"trace_tasks", func() (any, any, error) {
 			return tracemcp.CallTasks(srv, ctx, tracemcp.TasksInput{})
 		}},
@@ -243,16 +240,6 @@ func seedEnvelopeFixture(t *testing.T, dir string) string {
 		TaskID: task.ID,
 		Reason: "envelope change",
 		Paths:  []domain.ChangePathInput{{Path: "pkg/envelope.go", Status: "M"}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.UpsertRegression(store.Regression{
-		TaskID:      task.ID,
-		SourceKind:  store.RegressionSourceEvaluation,
-		SourceID:    "envelope-outcome",
-		Dimension:   "overall",
-		Attribution: store.RegressionAttributionCorrelated,
-		Summary:     "envelope regression",
 	}); err != nil {
 		t.Fatal(err)
 	}

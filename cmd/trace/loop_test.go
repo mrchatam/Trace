@@ -448,41 +448,6 @@ func TestLoopGateOrientAllowed(t *testing.T) {
 	}
 }
 
-func TestLoopGateDoneBlockedVerificationDebt(t *testing.T) {
-	dir := t.TempDir()
-	if code := run([]string{"-C", dir, "init"}); code != exitOK {
-		t.Fatalf("init: %d", code)
-	}
-	goalID := addGoalForLoopTest(t, dir, "Goal")
-	taskID := addTaskForLoopTest(t, dir, goalID, "Seed")
-	createCurrentDeepPlanForLoopTest(t, dir, goalID)
-	markPlanCritiquedForLoopTest(t, dir, taskID, goalID)
-
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	svc := domain.New(st)
-	ctx := context.Background()
-	if _, err := svc.CreateChange(ctx, domain.ChangeInput{
-		TaskID: taskID, GitCommit: "abc1234",
-		Paths: []domain.ChangePathInput{{Path: "main.go"}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	_ = st.Close()
-
-	code, stdout, _ := runCapture(t, []string{"-C", dir, "loop", "gate", "--task", taskID, "--for", "done"})
-	if code != exitGateBlocked {
-		t.Fatalf("want blocked got %d stdout=%q", code, stdout)
-	}
-	env := parseGateOutput(t, stdout)
-	if env["reason_code"] != "verification_incomplete" {
-		t.Fatalf("reason_code: %#v", env["reason_code"])
-	}
-}
-
 func TestLoopGateExecuteAllowedWhenPending(t *testing.T) {
 	dir := t.TempDir()
 	if code := run([]string{"-C", dir, "init"}); code != exitOK {
@@ -1551,68 +1516,6 @@ func TestLoopNextExecuteEmphasizesContextAndRelated(t *testing.T) {
 	}
 }
 
-func TestLoopNextVerifySurfacesVerificationDebt(t *testing.T) {
-	dir := t.TempDir()
-	if code := run([]string{"-C", dir, "init"}); code != exitOK {
-		t.Fatalf("init: %d", code)
-	}
-	goalID := addGoalForLoopTest(t, dir, "Goal")
-	taskID := addTaskForLoopTest(t, dir, goalID, "Seed")
-	createCurrentDeepPlanForLoopTest(t, dir, goalID)
-
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	svc := domain.New(st)
-	ctx := context.Background()
-	if _, err := svc.CreateChange(ctx, domain.ChangeInput{
-		TaskID: taskID, GitCommit: "abc1234",
-		Paths: []domain.ChangePathInput{{Path: "main.go"}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.RecordTestOutcome(ctx, domain.TestOutcomeInput{
-		TaskID:     taskID,
-		TestName:   "TestVerifyDebtFixture",
-		TestStatus: store.TestStatusPass,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	_ = st.Close()
-	// Mark plan critiqued via apply plan_change.
-	pcID := "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
-	env := map[string]any{
-		"schema_version": "trace.loop.apply.v1",
-		"apply_id":       "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
-		"seed":           map[string]any{"task_id": taskID, "goal_id": goalID},
-		"writes": map[string]any{
-			"discoveries": []any{}, "spawned_tasks": []any{},
-			"plan_changes": []map[string]any{{"id": pcID, "title": "critique done"}},
-		},
-	}
-	writeJSON(t, filepath.Join(dir, "critique.json"), env)
-	if code := run([]string{"-C", dir, "loop", "apply", "--in", filepath.Join(dir, "critique.json")}); code != exitOK {
-		t.Fatalf("apply plan change: %d", code)
-	}
-
-	out := captureStdout(t, func() int {
-		return run([]string{"-C", dir, "loop", "next", "--task", taskID})
-	})
-	var pkt map[string]any
-	if err := json.Unmarshal([]byte(out), &pkt); err != nil {
-		t.Fatal(err)
-	}
-	if pkt["deliberation"].(map[string]any)["phase"] != "VERIFY" {
-		t.Fatalf("phase: %#v", pkt["deliberation"])
-	}
-	debt := pkt["verification_debt"].(map[string]any)
-	if debt["present"] != true {
-		t.Fatalf("verification_debt: %#v", debt)
-	}
-}
-
 func TestLoopApplyUncertaintyWriteAffectsNextSelectNext(t *testing.T) {
 	dir := t.TempDir()
 	if code := run([]string{"-C", dir, "init"}); code != exitOK {
@@ -1655,64 +1558,6 @@ func TestLoopApplyUncertaintyWriteAffectsNextSelectNext(t *testing.T) {
 	}
 	if delib["policy_inputs"].(map[string]any)["blocking_uncertainty_count"].(float64) < 1 {
 		t.Fatalf("blocking count not increased: %#v", delib["policy_inputs"])
-	}
-}
-
-func TestLoopApplyRegressionWriteAffectsPolicyInputs(t *testing.T) {
-	dir := t.TempDir()
-	if code := run([]string{"-C", dir, "init"}); code != exitOK {
-		t.Fatalf("init: %d", code)
-	}
-	goalID := addGoalForLoopTest(t, dir, "Goal")
-	taskID := addTaskForLoopTest(t, dir, goalID, "Seed")
-	createCurrentDeepPlanForLoopTest(t, dir, goalID)
-
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	svc := domain.New(st)
-	ctx := context.Background()
-	b, err := svc.CreateBaseline(ctx, domain.BaselineInput{
-		GitCommit: "abc1234", ScoresJSON: `{"correctness":0.99}`,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	evalOut, err := svc.RecordEvaluationOutcome(ctx, domain.EvaluationOutcomeInput{
-		TaskID: taskID, BaselineID: b.ID, ScoresJSON: `{"correctness":0.50}`,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = st.Close()
-
-	env := map[string]any{
-		"schema_version": "trace.loop.apply.v1",
-		"apply_id":       "ffffffff-ffff-4fff-8fff-ffffffffffff",
-		"seed":           map[string]any{"task_id": taskID, "goal_id": goalID},
-		"writes": map[string]any{
-			"discoveries": []any{}, "plan_changes": []any{}, "spawned_tasks": []any{},
-			"regressions": []map[string]any{{
-				"source_kind": "evaluation", "source_id": evalOut.ID, "task_id": taskID,
-			}},
-		},
-	}
-	writeJSON(t, filepath.Join(dir, "reg.json"), env)
-	if code := run([]string{"-C", dir, "loop", "apply", "--in", filepath.Join(dir, "reg.json")}); code != exitOK {
-		t.Fatalf("apply regression: %d", code)
-	}
-
-	out := captureStdout(t, func() int {
-		return run([]string{"-C", dir, "loop", "next", "--task", taskID})
-	})
-	var pkt map[string]any
-	if err := json.Unmarshal([]byte(out), &pkt); err != nil {
-		t.Fatal(err)
-	}
-	if pkt["deliberation"].(map[string]any)["policy_inputs"].(map[string]any)["open_regression"] != true {
-		t.Fatalf("open_regression not true: %#v", pkt["deliberation"])
 	}
 }
 
@@ -1982,17 +1827,10 @@ func TestHistoricalRelationshipsObservedVsCaused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := mustEvalWithRegressionForLoop(t, svc, taskID)
-	reg, err := svc.RecordRegressionFromEvaluation(ctx, domain.EvaluationRegressionInput{
-		OutcomeID: out.ID, TaskID: taskID,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	ev := mustEvidenceForLoop(t, svc, "git blame")
 	if _, err := svc.RecordCausalRelationship(ctx, domain.RelInput{
 		FromType: domain.EntityChange, FromID: chg.ID,
-		ToType: domain.EntityRegression, ToID: reg.ID,
+		ToType: domain.EntityTask, ToID: taskID,
 		Confidence: 0.9,
 	}, []string{ev.ID}); err != nil {
 		t.Fatal(err)
@@ -2026,40 +1864,22 @@ func TestHistoricalRelationshipsObservedVsCaused(t *testing.T) {
 	}
 	items := pkt["historical_relationships"].(map[string]any)["items"].([]any)
 	var bareTaskCaused bool
-	var evidencedRegressionCaused bool
+	var evidencedCaused bool
 	for _, it := range items {
 		item := it.(map[string]any)
 		if item["rel"] == domain.RelCausedBy && item["to_type"] == domain.EntityTask {
 			bareTaskCaused = true
 		}
-		if item["rel"] == domain.RelCausedBy && item["to_type"] == domain.EntityRegression && item["to_id"] == reg.ID {
-			evidencedRegressionCaused = true
+		if item["rel"] == domain.RelCausedBy && item["to_type"] == domain.EntityTask && item["to_id"] == taskID && item["from_id"] == chg.ID {
+			evidencedCaused = true
 		}
 	}
 	if bareTaskCaused {
 		t.Fatal("caused_by without evidence must be excluded")
 	}
-	if !evidencedRegressionCaused {
+	if !evidencedCaused {
 		t.Fatal("caused_by with evidence must be included")
 	}
-}
-
-func mustEvalWithRegressionForLoop(t *testing.T, svc *domain.Service, taskID string) store.OutcomeResult {
-	t.Helper()
-	ctx := context.Background()
-	b, err := svc.CreateBaseline(ctx, domain.BaselineInput{
-		GitCommit: "abc1234", ScoresJSON: `{"correctness":0.99}`,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, err := svc.RecordEvaluationOutcome(ctx, domain.EvaluationOutcomeInput{
-		TaskID: taskID, BaselineID: b.ID, ScoresJSON: `{"correctness":0.50}`,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return out
 }
 
 func mustEvidenceForLoop(t *testing.T, svc *domain.Service, title string) store.Evidence {

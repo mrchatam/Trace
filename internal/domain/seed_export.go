@@ -3,8 +3,6 @@ package domain
 import (
 	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
 
 	"github.com/mrchatam/Trace/internal/gitcli"
 	"github.com/mrchatam/Trace/internal/store"
@@ -33,12 +31,6 @@ type SeedDocument struct {
 	Uncertainties            []SeedUncertainty             `json:"uncertainties,omitempty"`
 	Hypotheses               []SeedHypothesis              `json:"hypotheses,omitempty"`
 	DecisionReconsiderations []SeedDecisionReconsideration `json:"decision_reconsiderations,omitempty"`
-	OutcomeResults           []SeedOutcomeResult           `json:"outcome_results,omitempty"`
-	Baselines                []SeedBaseline                `json:"baselines,omitempty"`
-	Regressions              []SeedRegression              `json:"regressions,omitempty"`
-	Improvements             []SeedImprovement             `json:"improvements,omitempty"`
-	Reflections              []SeedReflection              `json:"reflections,omitempty"`
-	EvalRulesPath            string                        `json:"eval_rules_path,omitempty"`
 	ExportedAtCommit         string                        `json:"exported_at_commit,omitempty"`
 	Transitions              []SeedTransition              `json:"transitions,omitempty"`
 	// Events is the flight-recorder history. Opt-in only
@@ -202,81 +194,6 @@ type SeedDecisionReconsideration struct {
 	RelatedID    string `json:"related_id"`
 	ReconsiderAt string `json:"reconsider_at"`
 	CreatedAt    string `json:"created_at"`
-}
-
-type SeedBaseline struct {
-	ID           string `json:"id"`
-	GitCommit    string `json:"git_commit"`
-	ScoresJSON   string `json:"scores_json"`
-	Label        string `json:"label"`
-	SourceType   string `json:"source_type"`
-	Status       string `json:"status,omitempty"`
-	SupersedesID string `json:"supersedes_id,omitempty"`
-	CreatedAt    string `json:"created_at"`
-	UpdatedAt    string `json:"updated_at"`
-}
-
-type SeedOutcomeResult struct {
-	ID                 string  `json:"id"`
-	TaskID             string  `json:"task_id"`
-	Kind               string  `json:"kind"`
-	TestName           string  `json:"test_name"`
-	TestStatus         string  `json:"test_status"`
-	GoalID             string  `json:"goal_id"`
-	VerificationStatus string  `json:"verification_status"`
-	BaselineID         string  `json:"baseline_id"`
-	ScoresJSON         string  `json:"scores_json"`
-	ComparisonJSON     string  `json:"comparison_json"`
-	Summary            string  `json:"summary"`
-	Actor              string  `json:"actor"`
-	SourceType         string  `json:"source_type"`
-	Confidence         float64 `json:"confidence"`
-	CreatedAt          string  `json:"created_at"`
-	UpdatedAt          string  `json:"updated_at"`
-}
-
-type SeedRegression struct {
-	ID          string  `json:"id"`
-	TaskID      string  `json:"task_id"`
-	SourceKind  string  `json:"source_kind"`
-	SourceID    string  `json:"source_id"`
-	Dimension   string  `json:"dimension"`
-	Attribution string  `json:"attribution"`
-	Status      string  `json:"status"`
-	Summary     string  `json:"summary"`
-	Actor       string  `json:"actor"`
-	SourceType  string  `json:"source_type"`
-	Confidence  float64 `json:"confidence"`
-	CreatedAt   string  `json:"created_at"`
-	UpdatedAt   string  `json:"updated_at"`
-}
-
-type SeedImprovement struct {
-	ID              string  `json:"id"`
-	ChangeID        string  `json:"change_id"`
-	TaskID          string  `json:"task_id"`
-	Dimension       string  `json:"dimension"`
-	Summary         string  `json:"summary"`
-	EvidenceIDsJSON string  `json:"evidence_ids_json"`
-	SourceType      string  `json:"source_type"`
-	Confidence      float64 `json:"confidence"`
-	CreatedAt       string  `json:"created_at"`
-	UpdatedAt       string  `json:"updated_at"`
-}
-
-type SeedReflection struct {
-	ID                         string  `json:"id"`
-	TaskID                     string  `json:"task_id"`
-	Summary                    string  `json:"summary"`
-	InvalidatedAssumptionsJSON string  `json:"invalidated_assumptions_json"`
-	NewDependenciesJSON        string  `json:"new_dependencies_json"`
-	UsefulTestsJSON            string  `json:"useful_tests_json"`
-	BroadenTestsNote           string  `json:"broaden_tests_note"`
-	Actor                      string  `json:"actor"`
-	SourceType                 string  `json:"source_type"`
-	Confidence                 float64 `json:"confidence"`
-	CreatedAt                  string  `json:"created_at"`
-	UpdatedAt                  string  `json:"updated_at"`
 }
 
 // ExportOpts controls seed export behavior.
@@ -524,38 +441,6 @@ func BuildSeedDocument(ctx context.Context, st *store.Store, opts ExportOpts) (S
 		})
 	}
 
-	baselines, err := st.ListAllBaselines()
-	if err != nil {
-		return SeedDocument{}, err
-	}
-	for _, b := range baselines {
-		sb := SeedBaseline{
-			ID: b.ID, GitCommit: b.GitCommit, ScoresJSON: b.ScoresJSON, Label: b.Label,
-			SourceType: b.SourceType, CreatedAt: b.CreatedAt, UpdatedAt: b.UpdatedAt,
-		}
-		if b.Status != "" && b.Status != store.BaselineStatusActive {
-			sb.Status = b.Status
-		}
-		if b.SupersedesID != "" {
-			sb.SupersedesID = b.SupersedesID
-		}
-		doc.Baselines = append(doc.Baselines, sb)
-	}
-
-	outcomes, err := st.ListAllOutcomeResults()
-	if err != nil {
-		return SeedDocument{}, err
-	}
-	for _, o := range outcomes {
-		doc.OutcomeResults = append(doc.OutcomeResults, SeedOutcomeResult{
-			ID: o.ID, TaskID: o.TaskID, Kind: o.Kind, TestName: o.TestName, TestStatus: o.TestStatus,
-			GoalID: o.GoalID, VerificationStatus: o.VerificationStatus, BaselineID: o.BaselineID,
-			ScoresJSON: o.ScoresJSON, ComparisonJSON: o.ComparisonJSON, Summary: o.Summary,
-			Actor: o.Actor, SourceType: o.SourceType, Confidence: o.Confidence,
-			CreatedAt: o.CreatedAt, UpdatedAt: o.UpdatedAt,
-		})
-	}
-
 	uncertainties, err := st.ListAllUncertainties()
 	if err != nil {
 		return SeedDocument{}, err
@@ -589,45 +474,6 @@ func BuildSeedDocument(ctx context.Context, st *store.Store, opts ExportOpts) (S
 			ID: r.ID, DecisionID: r.DecisionID, Trigger: r.Trigger, Status: r.Status,
 			Reason: r.Reason, RelatedType: r.RelatedType, RelatedID: r.RelatedID,
 			ReconsiderAt: r.ReconsiderAt, CreatedAt: r.CreatedAt,
-		})
-	}
-
-	regressions, err := st.ListAllRegressions()
-	if err != nil {
-		return SeedDocument{}, err
-	}
-	for _, r := range regressions {
-		doc.Regressions = append(doc.Regressions, SeedRegression{
-			ID: r.ID, TaskID: r.TaskID, SourceKind: r.SourceKind, SourceID: r.SourceID,
-			Dimension: r.Dimension, Attribution: r.Attribution, Status: r.Status, Summary: r.Summary,
-			Actor: r.Actor, SourceType: r.SourceType, Confidence: r.Confidence,
-			CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
-		})
-	}
-
-	improvements, err := st.ListAllImprovements()
-	if err != nil {
-		return SeedDocument{}, err
-	}
-	for _, im := range improvements {
-		doc.Improvements = append(doc.Improvements, SeedImprovement{
-			ID: im.ID, ChangeID: im.ChangeID, TaskID: im.TaskID, Dimension: im.Dimension,
-			Summary: im.Summary, EvidenceIDsJSON: im.EvidenceIDsJSON, SourceType: im.SourceType,
-			Confidence: im.Confidence, CreatedAt: im.CreatedAt, UpdatedAt: im.UpdatedAt,
-		})
-	}
-
-	reflections, err := st.ListAllReflections()
-	if err != nil {
-		return SeedDocument{}, err
-	}
-	for _, r := range reflections {
-		doc.Reflections = append(doc.Reflections, SeedReflection{
-			ID: r.ID, TaskID: r.TaskID, Summary: r.Summary,
-			InvalidatedAssumptionsJSON: r.InvalidatedAssumptionsJSON,
-			NewDependenciesJSON:        r.NewDependenciesJSON, UsefulTestsJSON: r.UsefulTestsJSON,
-			BroadenTestsNote: r.BroadenTestsNote, Actor: r.Actor, SourceType: r.SourceType,
-			Confidence: r.Confidence, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 		})
 	}
 
@@ -665,10 +511,6 @@ func BuildSeedDocument(ctx context.Context, st *store.Store, opts ExportOpts) (S
 	if opts.ProjectRoot != "" {
 		if head, err := gitcli.HeadAtRoot(ctx, opts.ProjectRoot); err == nil && head != "" {
 			doc.ExportedAtCommit = head
-		}
-		rulesPath := filepath.Join(opts.ProjectRoot, "trace", "eval-rules.json")
-		if _, err := os.Stat(rulesPath); err == nil {
-			doc.EvalRulesPath = "trace/eval-rules.json"
 		}
 	}
 

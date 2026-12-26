@@ -70,13 +70,9 @@ func assertP20IDs(t *testing.T, st *store.Store) {
 		name string
 		fn   func() error
 	}{
-		{"baseline", func() error { _, err := st.GetBaseline(seedBaseline); return err }},
-		{"outcome", func() error { _, err := st.GetOutcomeResult(seedOutcome); return err }},
 		{"uncertainty", func() error { _, err := st.GetUncertainty(seedUncert); return err }},
 		{"hypothesis", func() error { _, err := st.GetHypothesis(seedHypo); return err }},
 		{"reconsideration", func() error { _, err := st.GetDecisionReconsideration(seedRecon); return err }},
-		{"regression", func() error { _, err := st.GetRegression(seedRegr); return err }},
-		{"reflection", func() error { _, err := st.GetReflection(seedReflect); return err }},
 		{"deliberation", func() error { _, err := st.GetDeliberationState(seedTaskID); return err }},
 	}
 	for _, c := range checks {
@@ -88,22 +84,11 @@ func assertP20IDs(t *testing.T, st *store.Store) {
 }
 
 type p20RowCounts struct {
-	baselines, outcomes, uncertainties, hypotheses,
-	reconsiderations, regressions, reflections, deliberation int
+	uncertainties, hypotheses, reconsiderations, deliberation int
 }
 
 func countP20Rows(st *store.Store) (p20RowCounts, error) {
 	var c p20RowCounts
-	b, err := st.ListAllBaselines()
-	if err != nil {
-		return c, err
-	}
-	c.baselines = len(b)
-	o, err := st.ListAllOutcomeResults()
-	if err != nil {
-		return c, err
-	}
-	c.outcomes = len(o)
 	u, err := st.ListAllUncertainties()
 	if err != nil {
 		return c, err
@@ -119,16 +104,6 @@ func countP20Rows(st *store.Store) (p20RowCounts, error) {
 		return c, err
 	}
 	c.reconsiderations = len(r)
-	reg, err := st.ListAllRegressions()
-	if err != nil {
-		return c, err
-	}
-	c.regressions = len(reg)
-	ref, err := st.ListAllReflections()
-	if err != nil {
-		return c, err
-	}
-	c.reflections = len(ref)
 	d, err := st.ListAllDeliberationStates()
 	if err != nil {
 		return c, err

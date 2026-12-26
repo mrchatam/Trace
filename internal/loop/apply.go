@@ -35,17 +35,12 @@ type ApplySeed struct {
 }
 
 type ApplyWrites struct {
-	Discoveries   []ApplyDiscovery    `json:"discoveries"`
-	PlanChanges   []ApplyPlanChange   `json:"plan_changes"`
-	SpawnedTasks  []ApplySpawnedTask  `json:"spawned_tasks"`
-	Stop          *ApplyStop          `json:"stop,omitempty"`
-	Uncertainties []ApplyUncertainty  `json:"uncertainties"`
-	Hypotheses    []ApplyHypothesis   `json:"hypotheses"`
-	TestResults   []ApplyTestResult   `json:"test_results"`
-	Verifications []ApplyVerification `json:"verifications"`
-	Evaluations   []ApplyEvaluation   `json:"evaluations"`
-	Regressions   []ApplyRegression   `json:"regressions"`
-	Reflections   []ApplyReflection   `json:"reflections"`
+	Discoveries   []ApplyDiscovery   `json:"discoveries"`
+	PlanChanges   []ApplyPlanChange  `json:"plan_changes"`
+	SpawnedTasks  []ApplySpawnedTask `json:"spawned_tasks"`
+	Stop          *ApplyStop         `json:"stop,omitempty"`
+	Uncertainties []ApplyUncertainty `json:"uncertainties"`
+	Hypotheses    []ApplyHypothesis  `json:"hypotheses"`
 }
 
 type ApplyUncertainty struct {
@@ -66,48 +61,6 @@ type ApplyHypothesis struct {
 	EvidenceIDs   []string    `json:"evidence_ids,omitempty"`
 	UncertaintyID string      `json:"uncertainty_id,omitempty"`
 	Links         []ApplyLink `json:"links,omitempty"`
-}
-
-type ApplyTestResult struct {
-	ID          string   `json:"id"`
-	TestName    string   `json:"test_name"`
-	TestStatus  string   `json:"test_status"`
-	Summary     string   `json:"summary,omitempty"`
-	EvidenceIDs []string `json:"evidence_ids,omitempty"`
-}
-
-type ApplyVerification struct {
-	ID                 string   `json:"id"`
-	GoalID             string   `json:"goal_id"`
-	VerificationStatus string   `json:"verification_status"`
-	EvidenceIDs        []string `json:"evidence_ids"`
-	Summary            string   `json:"summary,omitempty"`
-}
-
-type ApplyEvaluation struct {
-	ID         string `json:"id"`
-	BaselineID string `json:"baseline_id"`
-	ScoresJSON string `json:"scores_json"`
-}
-
-type ApplyRegression struct {
-	SourceKind string `json:"source_kind"`
-	SourceID   string `json:"source_id"`
-	TaskID     string `json:"task_id,omitempty"`
-	Summary    string `json:"summary,omitempty"`
-}
-
-type ApplyReflection struct {
-	Summary                  string            `json:"summary,omitempty"`
-	InvalidatedAssumptionIDs []string          `json:"invalidated_assumption_ids,omitempty"`
-	NewDependencies          []ApplyDependency `json:"new_dependencies,omitempty"`
-	UsefulTests              []string          `json:"useful_tests,omitempty"`
-	BroadenTestsNote         string            `json:"broaden_tests_note,omitempty"`
-}
-
-type ApplyDependency struct {
-	Kind string `json:"kind"`
-	Ref  string `json:"ref"`
 }
 
 type ApplyDiscovery struct {
@@ -172,36 +125,17 @@ type Advisory struct {
 }
 
 type StatusResult struct {
-	SchemaVersion               string                   `json:"schema_version"`
-	Seed                        ApplySeed                `json:"seed"`
-	LastApplyID                 string                   `json:"last_apply_id"`
-	NewPlanChangesSinceLastStep int                      `json:"new_plan_changes_since_last_step"`
-	NewTasksSinceLastStep       int                      `json:"new_tasks_since_last_step"`
-	MaxIterationsReached        bool                     `json:"max_iterations_reached"`
-	Saturated                   bool                     `json:"saturated"`
-	Reason                      string                   `json:"reason"`
-	Deliberation                *StatusDeliberation      `json:"deliberation,omitempty"`
-	PromotionBlocked            *PromotionBlocked        `json:"promotion_blocked,omitempty"`
-	VerificationCycle           *VerificationCycleStatus `json:"verification_cycle,omitempty"`
-	Violations                  []Violation              `json:"violations"`
-	Advisories                  []Advisory               `json:"advisories"`
-}
-
-// VerificationCycleStatus mirrors policy cycle flags plus human incomplete_reason (C11).
-type VerificationCycleStatus struct {
-	ExecutePending         bool   `json:"execute_pending"`
-	TestPending            bool   `json:"test_pending"`
-	VerificationIncomplete bool   `json:"verification_incomplete"`
-	EvaluationPending      bool   `json:"evaluation_pending"`
-	ReflectPending         bool   `json:"reflect_pending"`
-	IncompleteReason       string `json:"incomplete_reason,omitempty"`
-	RegressionDetected     bool   `json:"regression_detected,omitempty"`
-	TestName               string `json:"test_name,omitempty"`
-}
-
-type PromotionBlocked struct {
-	Present bool   `json:"present"`
-	Reason  string `json:"reason,omitempty"`
+	SchemaVersion               string              `json:"schema_version"`
+	Seed                        ApplySeed           `json:"seed"`
+	LastApplyID                 string              `json:"last_apply_id"`
+	NewPlanChangesSinceLastStep int                 `json:"new_plan_changes_since_last_step"`
+	NewTasksSinceLastStep       int                 `json:"new_tasks_since_last_step"`
+	MaxIterationsReached        bool                `json:"max_iterations_reached"`
+	Saturated                   bool                `json:"saturated"`
+	Reason                      string              `json:"reason"`
+	Deliberation                *StatusDeliberation `json:"deliberation,omitempty"`
+	Violations                  []Violation         `json:"violations"`
+	Advisories                  []Advisory          `json:"advisories"`
 }
 
 type loopStepPayload struct {
@@ -238,9 +172,6 @@ func ParseApplyEnvelope(raw []byte) (ApplyEnvelope, error) {
 		return ApplyEnvelope{}, fmt.Errorf("loop apply: parse envelope: %w", err)
 	}
 	if err := validateWritesKeys(top["writes"]); err != nil {
-		return ApplyEnvelope{}, err
-	}
-	if err := validateReflectionKeys(top["writes"]); err != nil {
 		return ApplyEnvelope{}, err
 	}
 	if err := ValidateApplyEnvelope(env); err != nil {
@@ -328,35 +259,6 @@ func ValidateApplyEnvelope(env ApplyEnvelope) error {
 		}
 		if strings.TrimSpace(h.Title) == "" {
 			problems = append(problems, fmt.Sprintf("writes.hypotheses[%d].title is required", i))
-		}
-	}
-	for i, tr := range env.Writes.TestResults {
-		if err := requireUUID(fmt.Sprintf("writes.test_results[%d].id", i), tr.ID); err != nil {
-			problems = append(problems, err.Error())
-		}
-		if strings.TrimSpace(tr.TestName) == "" {
-			problems = append(problems, fmt.Sprintf("writes.test_results[%d].test_name is required", i))
-		}
-	}
-	for i, v := range env.Writes.Verifications {
-		if err := requireUUID(fmt.Sprintf("writes.verifications[%d].id", i), v.ID); err != nil {
-			problems = append(problems, err.Error())
-		}
-		if len(v.EvidenceIDs) < 1 {
-			problems = append(problems, fmt.Sprintf("writes.verifications[%d].evidence_ids is required", i))
-		}
-	}
-	for i, ev := range env.Writes.Evaluations {
-		if err := requireUUID(fmt.Sprintf("writes.evaluations[%d].id", i), ev.ID); err != nil {
-			problems = append(problems, err.Error())
-		}
-		if err := requireUUID(fmt.Sprintf("writes.evaluations[%d].baseline_id", i), ev.BaselineID); err != nil {
-			problems = append(problems, err.Error())
-		}
-	}
-	for i, r := range env.Writes.Regressions {
-		if err := requireUUID(fmt.Sprintf("writes.regressions[%d].source_id", i), r.SourceID); err != nil {
-			problems = append(problems, err.Error())
 		}
 	}
 	if len(problems) > 0 {
@@ -613,28 +515,17 @@ func Status(ctx context.Context, st *store.Store, plan *planner.Service, seed Ap
 	}
 
 	step, ok := latestLoopStep(st, seed)
-	promotionBlocked, err := buildPromotionBlocked(ctx, st, seed.TaskID)
-	if err != nil {
-		return StatusResult{}, err
-	}
 	if !ok {
 		delib, err := buildStatusDeliberation(ctx, st, plan, seed, false)
 		if err != nil {
 			return StatusResult{}, err
 		}
-		dom := domain.New(st)
-		cycle, err := buildVerificationCycle(ctx, dom, delib.PolicyInputs, seed.TaskID)
-		if err != nil {
-			return StatusResult{}, err
-		}
 		return attachStatusViolations(ctx, st, plan, seed, StatusResult{
-			SchemaVersion:     StatusSchemaVersion,
-			Seed:              seed,
-			Reason:            "insufficient_history",
-			Saturated:         false,
-			Deliberation:      delib,
-			PromotionBlocked:  promotionBlocked,
-			VerificationCycle: cycle,
+			SchemaVersion: StatusSchemaVersion,
+			Seed:          seed,
+			Reason:        "insufficient_history",
+			Saturated:     false,
+			Deliberation:  delib,
 		})
 	}
 	maxReached := step.MaxIterationsReached
@@ -654,11 +545,6 @@ func Status(ctx context.Context, st *store.Store, plan *planner.Service, seed Ap
 	if err != nil {
 		return StatusResult{}, err
 	}
-	dom := domain.New(st)
-	cycle, err := buildVerificationCycle(ctx, dom, delib.PolicyInputs, seed.TaskID)
-	if err != nil {
-		return StatusResult{}, err
-	}
 	return attachStatusViolations(ctx, st, plan, seed, StatusResult{
 		SchemaVersion:               StatusSchemaVersion,
 		Seed:                        seed,
@@ -669,8 +555,6 @@ func Status(ctx context.Context, st *store.Store, plan *planner.Service, seed Ap
 		Saturated:                   saturated,
 		Reason:                      reason,
 		Deliberation:                delib,
-		PromotionBlocked:            promotionBlocked,
-		VerificationCycle:           cycle,
 	})
 }
 
@@ -693,19 +577,6 @@ func attachStatusViolations(ctx context.Context, st *store.Store, plan *planner.
 		res.Advisories = append(res.Advisories, Advisory{Code: a.Code, Message: a.Message})
 	}
 	return res, nil
-}
-
-func buildPromotionBlocked(ctx context.Context, st *store.Store, taskID string) (*PromotionBlocked, error) {
-	dom := domain.New(st)
-	allowed, reason, err := dom.CheckPromotionGate(ctx, taskID, "")
-	if err != nil {
-		return nil, err
-	}
-	out := &PromotionBlocked{Present: !allowed}
-	if !allowed {
-		out.Reason = reason
-	}
-	return out, nil
 }
 
 func buildStatusDeliberation(ctx context.Context, st *store.Store, plan *planner.Service, seed ApplySeed, p19Sat bool) (*StatusDeliberation, error) {

@@ -11,17 +11,13 @@ import (
 )
 
 const (
-	seedGoalID   = "11111111-1111-1111-1111-111111111111"
-	seedTaskID   = "22222222-2222-2222-2222-222222222222"
-	seedDecID    = "33333333-3333-3333-3333-333333333333"
-	seedBaseline = "44444444-4444-4444-4444-444444444444"
-	seedOutcome  = "55555555-5555-5555-5555-555555555555"
-	seedChange   = "66666666-6666-6666-6666-666666666666"
-	seedUncert   = "88888888-8888-8888-8888-888888888888"
-	seedHypo     = "99999999-9999-9999-9999-999999999999"
-	seedRecon    = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa01"
-	seedRegr     = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb1"
-	seedReflect  = "cccccccc-cccc-cccc-cccc-cccccccccc01"
+	seedGoalID = "11111111-1111-1111-1111-111111111111"
+	seedTaskID = "22222222-2222-2222-2222-222222222222"
+	seedDecID  = "33333333-3333-3333-3333-333333333333"
+	seedChange = "66666666-6666-6666-6666-666666666666"
+	seedUncert = "88888888-8888-8888-8888-888888888888"
+	seedHypo   = "99999999-9999-9999-9999-999999999999"
+	seedRecon  = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa01"
 )
 
 func seedP20Cognition(t *testing.T, st *store.Store) {
@@ -41,17 +37,6 @@ func seedP20Cognition(t *testing.T, st *store.Store) {
 		t.Fatalf("decision: %v", err)
 	}
 
-	if _, err := st.UpsertBaseline(store.Baseline{
-		ID: seedBaseline, GitCommit: "abc1234", ScoresJSON: `{"latency":1.0}`, Label: "main",
-	}); err != nil {
-		t.Fatalf("baseline: %v", err)
-	}
-	if _, err := st.UpsertOutcomeResult(store.OutcomeResult{
-		ID: seedOutcome, TaskID: seedTaskID, Kind: store.OutcomeKindTest,
-		TestName: "TestFoo", TestStatus: store.TestStatusPass,
-	}); err != nil {
-		t.Fatalf("outcome: %v", err)
-	}
 	if _, err := st.UpsertChange(store.Change{
 		ID: seedChange, TaskID: seedTaskID, GitCommit: "abc1234", Status: store.ChangeStatusRecorded,
 	}); err != nil {
@@ -72,18 +57,6 @@ func seedP20Cognition(t *testing.T, st *store.Store) {
 		Status: store.ReconsiderStatusOpen, Reason: "new data",
 	}); err != nil {
 		t.Fatalf("reconsideration: %v", err)
-	}
-	if _, err := st.UpsertRegression(store.Regression{
-		ID: seedRegr, TaskID: seedTaskID, SourceKind: store.RegressionSourceEvaluation,
-		SourceID: seedOutcome, Dimension: "latency",
-	}); err != nil {
-		t.Fatalf("regression: %v", err)
-	}
-	if _, err := st.UpsertReflection(store.Reflection{
-		ID: seedReflect, TaskID: seedTaskID, Summary: "learned",
-		InvalidatedAssumptionsJSON: `[]`, NewDependenciesJSON: `[]`, UsefulTestsJSON: `["TestFoo"]`,
-	}); err != nil {
-		t.Fatalf("reflection: %v", err)
 	}
 	if _, err := st.UpsertDeliberationState(store.DeliberationState{
 		TaskID: seedTaskID, GoalID: seedGoalID, CurrentPhase: string(deliberation.PhaseInvestigate),
@@ -115,7 +88,6 @@ func TestSeedExportIncludesP20Cognition(t *testing.T) {
 
 	wantKeys := []string{
 		"deliberation_states", "uncertainties", "hypotheses", "decision_reconsiderations",
-		"outcome_results", "baselines", "regressions", "reflections",
 	}
 	for _, key := range wantKeys {
 		v, ok := parsed[key]

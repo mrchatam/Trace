@@ -385,51 +385,9 @@ func (s *Service) ImpactSummariesForWhySeed(ctx context.Context, entityType, ent
 			return nil, nil
 		}
 		return []DecisionImpact{decisionImpactFromReport(rep)}, nil
-	case EntityRegression:
-		return s.impactSummaryForRegressionWhySeed(entityID)
 	case EntityUncertainty:
 		return nil, nil
 	default:
 		return nil, nil
 	}
-}
-
-func (s *Service) impactSummaryForRegressionWhySeed(regressionID string) ([]DecisionImpact, error) {
-	reg, err := s.store.GetRegression(regressionID)
-	if err != nil {
-		return nil, err
-	}
-	links, err := s.store.ListLinksFrom(EntityRegression, regressionID)
-	if err != nil {
-		return nil, err
-	}
-	var sourceType, sourceID string
-	for _, l := range links {
-		switch l.Rel {
-		case RelRegressionFromEvaluation:
-			sourceType, sourceID = EntityOutcomeResult, l.ToID
-		case RelRegressionFromEffect:
-			sourceType, sourceID = EntityEffect, l.ToID
-		}
-		if sourceType != "" {
-			break
-		}
-	}
-	if sourceType == "" {
-		return nil, nil
-	}
-	summary := reg.Summary
-	if summary == "" {
-		summary = reg.Dimension
-	}
-	return []DecisionImpact{{
-		DecisionID:   sourceID,
-		OverallClass: sourceType,
-		Findings: []store.DecisionImpactFinding{{
-			Kind:        "REGRESSION_SOURCE",
-			Body:        summary,
-			RelatedType: sourceType,
-			RelatedID:   sourceID,
-		}},
-	}}, nil
 }

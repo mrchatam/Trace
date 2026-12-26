@@ -52,7 +52,7 @@ func TestProtocolNegotiation(t *testing.T) {
 }
 
 // TestProtocolListsTheLockedToolSet proves the advertised catalog is exactly
-// the locked seventeen-name set — the stale-server check an agent performs
+// the locked sixteen-name set — the stale-server check an agent performs
 // after a rebuild. The wire listing is sorted by the SDK, so compare as sets;
 // RegisteredToolNames is the registration order used elsewhere.
 func TestProtocolListsTheLockedToolSet(t *testing.T) {
@@ -146,7 +146,7 @@ func TestProtocolRejectsUnknownParams(t *testing.T) {
 func TestProtocolRejectsOutOfEnumValue(t *testing.T) {
 	session := connectProbe(t, t.TempDir())
 	res, err := session.CallTool(context.Background(), &sdkmcp.CallToolParams{
-		Name:      "trace_regressions",
+		Name:      "trace_loop",
 		Arguments: map[string]any{"action": "delete_everything"},
 	})
 	if err != nil {
@@ -155,7 +155,7 @@ func TestProtocolRejectsOutOfEnumValue(t *testing.T) {
 	if !res.IsError {
 		t.Fatalf("want an error result for a value outside the declared enum, got: %+v", res)
 	}
-	if msg := resultText(res); !containsAny(msg, "list", "enum") {
+	if msg := resultText(res); !containsAny(msg, "next", "enum") {
 		t.Fatalf("error should name the allowed values, got: %q", msg)
 	}
 }
