@@ -288,6 +288,7 @@ func (s *Service) resolveLinkableEntityType(id string) (string, error) {
 		typ string
 		get func(string) error
 	}{
+		{EntityChange, func(id string) error { _, err := s.store.GetChange(id); return err }},
 		{EntityTask, func(id string) error { _, err := s.store.GetTask(id); return err }},
 		{EntityGoal, func(id string) error { _, err := s.store.GetGoal(id); return err }},
 		{EntityDecision, func(id string) error { _, err := s.store.GetDecision(id); return err }},
@@ -297,7 +298,6 @@ func (s *Service) resolveLinkableEntityType(id string) (string, error) {
 		{EntityClaim, func(id string) error { _, err := s.store.GetClaim(id); return err }},
 		{EntityEvidence, func(id string) error { _, err := s.store.GetEvidence(id); return err }},
 		{EntityReview, func(id string) error { _, err := s.store.GetReview(id); return err }},
-		{EntityChange, func(id string) error { _, err := s.store.GetChange(id); return err }},
 		{EntityRegression, func(id string) error { _, err := s.store.GetRegression(id); return err }},
 		{EntityScope, func(id string) error { _, err := s.store.GetScope(id); return err }},
 	}

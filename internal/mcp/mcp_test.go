@@ -513,11 +513,11 @@ func TestToolNamesRegistered(t *testing.T) {
 		"trace_why", "trace_context", "trace_add",
 		"trace_link", "trace_transition", "trace_review",
 		"trace_tasks", "trace_capability", "trace_impact", "trace_version",
-		"trace_search", "trace_changes", "trace_regressions", "trace_loop",
+		"trace_search", "trace_regressions", "trace_loop",
 		"trace_plan", "trace_explore",
 	}
-	if len(names) != 18 {
-		t.Fatalf("want 18 tools, got %d: %v", len(names), names)
+	if len(names) != 17 {
+		t.Fatalf("want 17 tools, got %d: %v", len(names), names)
 	}
 	for i, n := range want {
 		if names[i] != n {
@@ -591,7 +591,7 @@ func TestServerInstructionsExploreOptional(t *testing.T) {
 
 func TestServerInstructionsStaleHygiene(t *testing.T) {
 	instr := tracemcp.ServerInstructions()
-	for _, want := range []string{"trace_version", "9/18", "stale", "reload"} {
+	for _, want := range []string{"trace_version", "9/17", "stale", "reload"} {
 		if !strings.Contains(instr, want) {
 			t.Fatalf("instructions missing stale hygiene token %q", want)
 		}
@@ -700,15 +700,6 @@ func TestMCPSearchRegistered(t *testing.T) {
 		st.Close()
 		t.Fatal(err)
 	}
-	chg, err := svc.CreateChange(ctx, domain.ChangeInput{
-		TaskID: task.ID,
-		Reason: "mcp zephyrmcpchange token",
-		Paths:  []domain.ChangePathInput{{Path: "x.go", Status: "M"}},
-	})
-	if err != nil {
-		st.Close()
-		t.Fatal(err)
-	}
 	st.Close()
 
 	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
@@ -724,7 +715,7 @@ func TestMCPSearchRegistered(t *testing.T) {
 		t.Fatalf("trace_search not in catalog: %v", names)
 	}
 
-	res, _, err := callSearch(srv, ctx, tracemcp.SearchInput{Query: "zephyrmcpchange"})
+	res, _, err := callSearch(srv, ctx, tracemcp.SearchInput{Query: "zephyrmcpsearch"})
 	if err != nil {
 		t.Fatalf("trace_search: %v", err)
 	}
@@ -740,68 +731,15 @@ func TestMCPSearchRegistered(t *testing.T) {
 	if !resp.OK || resp.Count < 1 {
 		t.Fatalf("expected hits: %+v", resp)
 	}
-	foundChange := false
+	foundTask := false
 	for _, h := range resp.Hits {
-		if h.EntityType == "change" && h.EntityID == chg.ID {
-			foundChange = true
+		if h.EntityType == "task" && h.EntityID == task.ID {
+			foundTask = true
 			break
 		}
 	}
-	if !foundChange {
-		t.Fatalf("expected change %s in hits: %+v", chg.ID, resp.Hits)
-	}
-}
-
-func TestMCPChangesList(t *testing.T) {
-	dir := t.TempDir()
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	svc := domain.New(st)
-	ctx := context.Background()
-	task, err := svc.CreateTask(ctx, domain.TaskInput{Title: "MCP changes list"})
-	if err != nil {
-		st.Close()
-		t.Fatal(err)
-	}
-	if _, err := svc.CreateChange(ctx, domain.ChangeInput{
-		TaskID: task.ID,
-		Reason: "listed",
-		Paths:  []domain.ChangePathInput{{Path: "a.go", Status: "M"}},
-	}); err != nil {
-		st.Close()
-		t.Fatal(err)
-	}
-	st.Close()
-
-	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
-	res, _, err := callChanges(srv, ctx, tracemcp.ChangesInput{Action: "list", TaskID: task.ID})
-	if err != nil {
-		t.Fatalf("trace_changes list: %v", err)
-	}
-	text := mustText(t, res)
-	var env struct {
-		OK        bool             `json:"ok"`
-		Items     []map[string]any `json:"items"`
-		Count     int              `json:"count"`
-		Truncated bool             `json:"truncated"`
-	}
-	if err := json.Unmarshal([]byte(text), &env); err != nil {
-		t.Fatalf("json: %v\n%s", err, text)
-	}
-	if !env.OK || env.Truncated {
-		t.Fatalf("envelope: %s", text)
-	}
-	rows := env.Items
-	if env.Count != len(rows) {
-		t.Fatalf("count %d must match items %d: %s", env.Count, len(rows), text)
-	}
-	if len(rows) != 1 {
-		t.Fatalf("want 1 row, got %v", rows)
-	}
-	if rows[0]["task_id"] != task.ID {
-		t.Fatalf("row: %v", rows[0])
+	if !foundTask {
+		t.Fatalf("expected task %s in hits: %+v", task.ID, resp.Hits)
 	}
 }
 
@@ -1536,8 +1474,8 @@ func TestTraceVersion(t *testing.T) {
 
 func TestRegisteredToolNames_IncludesTracePlan(t *testing.T) {
 	names := tracemcp.RegisteredToolNames()
-	if len(names) != 18 {
-		t.Fatalf("want 18 tools, got %d", len(names))
+	if len(names) != 17 {
+		t.Fatalf("want 17 tools, got %d", len(names))
 	}
 	if names[len(names)-3] != "trace_explore" {
 		t.Fatalf("third-last tool=%q want trace_explore", names[len(names)-3])
@@ -1817,9 +1755,6 @@ func callImpact(s *tracemcp.Server, ctx context.Context, in tracemcp.ImpactInput
 }
 func callSearch(s *tracemcp.Server, ctx context.Context, in tracemcp.SearchInput) (any, any, error) {
 	return tracemcp.CallSearch(s, ctx, in)
-}
-func callChanges(s *tracemcp.Server, ctx context.Context, in tracemcp.ChangesInput) (any, any, error) {
-	return tracemcp.CallChanges(s, ctx, in)
 }
 func callRegressions(s *tracemcp.Server, ctx context.Context, in tracemcp.RegressionsInput) (any, any, error) {
 	return tracemcp.CallRegressions(s, ctx, in)

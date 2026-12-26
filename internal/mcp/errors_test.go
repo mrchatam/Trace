@@ -67,12 +67,6 @@ func TestToolErrorsNeverLeakDriverText(t *testing.T) {
 			_, _, err := tracemcp.CallWhy(srv, ctx, tracemcp.WhyInput{EntityType: "task", ID: missing})
 			return err
 		}},
-		{"trace_changes show", func() error {
-			_, _, err := tracemcp.CallChanges(srv, ctx, tracemcp.ChangesInput{
-				Action: "show", ChangeID: missing,
-			})
-			return err
-		}},
 		{"trace_review", func() error {
 			_, _, err := tracemcp.CallReview(srv, ctx, tracemcp.ReviewInput{
 				Action: "set", ID: missing, Result: "PASS", Reason: "checking",
@@ -140,12 +134,6 @@ func TestToolErrorsNeverLeakDriverText(t *testing.T) {
 		{"trace_regressions list", func() error {
 			_, _, err := tracemcp.CallRegressions(srv, ctx, tracemcp.RegressionsInput{
 				Action: "list", ChangeID: missing,
-			})
-			return err
-		}},
-		{"trace_changes compare", func() error {
-			_, _, err := tracemcp.CallChanges(srv, ctx, tracemcp.ChangesInput{
-				Action: "compare", From: "0000000000000000000000000000000000000000", To: "0000000000000000000000000000000000000001",
 			})
 			return err
 		}},

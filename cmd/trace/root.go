@@ -73,8 +73,6 @@ func run(args []string) int {
 		return cmdAuth(root, cmdArgs)
 	case "install":
 		return cmdInstall(root, cmdArgs)
-	case "changes":
-		return cmdChanges(root, cmdArgs)
 	case "search":
 		return cmdSearch(root, cmdArgs)
 	case "record":

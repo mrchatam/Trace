@@ -57,8 +57,8 @@ func toolListSchemas(t *testing.T) map[string]map[string]any {
 // must carry real enum/range keywords, not only free-text descriptions.
 func TestToolSchemasCarryEnumsAndRanges(t *testing.T) {
 	schemas := toolListSchemas(t)
-	if len(schemas) != 18 {
-		t.Fatalf("want 18 tools, got %d", len(schemas))
+	if len(schemas) != 17 {
+		t.Fatalf("want 17 tools, got %d", len(schemas))
 	}
 
 	enumCases := []struct {
@@ -161,64 +161,6 @@ func TestServerExposesEveryToolDescription(t *testing.T) {
 	}
 }
 
-// TestChangeShowRowIsSnakeCase is the #161 proof: the same document must not mix
-// snake_case and PascalCase, and RowID must not be on the wire.
-func TestChangeShowRowIsSnakeCase(t *testing.T) {
-	dir, ctx := writeFixture(t)
-	srv := addServer(t, dir)
-	taskID := seedEnvelopeFixture(t, dir)
-
-	recRes, _, err := tracemcp.CallChanges(srv, ctx, tracemcp.ChangesInput{
-		Action: "list", TaskID: taskID,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var listEnv struct {
-		Items []struct {
-			ID string `json:"id"`
-		} `json:"items"`
-	}
-	if err := json.Unmarshal([]byte(tracemcp.ResultText(t, recRes)), &listEnv); err != nil {
-		t.Fatal(err)
-	}
-	if len(listEnv.Items) == 0 {
-		t.Fatal("expected a change row")
-	}
-	changeID := listEnv.Items[0].ID
-
-	showRes, _, err := tracemcp.CallChanges(srv, ctx, tracemcp.ChangesInput{
-		Action: "show", ChangeID: changeID,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw := tracemcp.ResultText(t, showRes)
-
-	var show struct {
-		Change map[string]any   `json:"change"`
-		Paths  []map[string]any `json:"paths"`
-	}
-	if err := json.Unmarshal([]byte(raw), &show); err != nil {
-		t.Fatalf("show json: %v\n%s", err, raw)
-	}
-	for _, want := range []string{"id", "task_id", "git_commit", "status", "created_at", "updated_at"} {
-		if _, ok := show.Change[want]; !ok {
-			t.Fatalf("change row missing snake_case key %q: %v", want, show.Change)
-		}
-	}
-	for key := range show.Change {
-		for _, r := range key {
-			if r >= 'A' && r <= 'Z' {
-				t.Fatalf("PascalCase key %q leaked into change row: %v", key, show.Change)
-			}
-		}
-		if key == "RowID" {
-			t.Fatalf("internal rowid must not be on the wire: %v", show.Change)
-		}
-	}
-}
-
 // TestListEnvelopeIsUniform proves #157: the list-shaped responses all carry
 // ok/items/count/truncated.
 func TestListEnvelopeIsUniform(t *testing.T) {
@@ -230,9 +172,6 @@ func TestListEnvelopeIsUniform(t *testing.T) {
 		name string
 		call func() (any, any, error)
 	}{
-		{"trace_changes list", func() (any, any, error) {
-			return tracemcp.CallChanges(srv, ctx, tracemcp.ChangesInput{Action: "list"})
-		}},
 		{"trace_regressions list", func() (any, any, error) {
 			return tracemcp.CallRegressions(srv, ctx, tracemcp.RegressionsInput{Action: "list"})
 		}},

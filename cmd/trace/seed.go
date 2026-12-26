@@ -40,12 +40,10 @@ var seedImportAllowedKeys = map[string]bool{
 	"scopes": true,
 	// P20 cognition (S01 portable seed)
 	"deliberation_states": true, "uncertainties": true, "hypotheses": true,
-	"decision_reconsiderations": true, "changes": true, "effects": true,
+	"decision_reconsiderations": true, "effects": true,
 	"outcome_results": true, "baselines": true, "regressions": true, "reflections": true,
 	// Keys BuildSeedDocument can emit must be importable (round-trip).
-	"improvements": true, "change_patterns": true,
-	"engineering_knowledge": true, "harness_agents": true,
-	"eval_rules_path": true,
+	"improvements": true, "eval_rules_path": true,
 	// Flight-recorder history (opt-in export).
 	"events": true,
 }

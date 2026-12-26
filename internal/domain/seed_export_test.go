@@ -17,7 +17,6 @@ const (
 	seedBaseline = "44444444-4444-4444-4444-444444444444"
 	seedOutcome  = "55555555-5555-5555-5555-555555555555"
 	seedChange   = "66666666-6666-6666-6666-666666666666"
-	seedEffect   = "77777777-7777-7777-7777-777777777777"
 	seedUncert   = "88888888-8888-8888-8888-888888888888"
 	seedHypo     = "99999999-9999-9999-9999-999999999999"
 	seedRecon    = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa01"
@@ -57,17 +56,6 @@ func seedP20Cognition(t *testing.T, st *store.Store) {
 		ID: seedChange, TaskID: seedTaskID, GitCommit: "abc1234", Status: store.ChangeStatusRecorded,
 	}); err != nil {
 		t.Fatalf("change: %v", err)
-	}
-	if _, err := st.InsertChangePath(store.ChangePath{
-		ChangeID: seedChange, Path: "internal/foo.go", Status: "M",
-	}); err != nil {
-		t.Fatalf("change path: %v", err)
-	}
-	if _, err := st.UpsertEffect(store.Effect{
-		ID: seedEffect, ChangeID: seedChange, Dimension: "latency", Expected: "fast", Actual: "fast",
-		Comparison: store.EffectComparisonSupported,
-	}); err != nil {
-		t.Fatalf("effect: %v", err)
 	}
 	if _, err := st.UpsertUncertainty(store.Uncertainty{
 		ID: seedUncert, Title: "Will it scale?", Severity: store.UncertaintySeverityINFO,
@@ -127,7 +115,7 @@ func TestSeedExportIncludesP20Cognition(t *testing.T) {
 
 	wantKeys := []string{
 		"deliberation_states", "uncertainties", "hypotheses", "decision_reconsiderations",
-		"changes", "effects", "outcome_results", "baselines", "regressions", "reflections",
+		"outcome_results", "baselines", "regressions", "reflections",
 	}
 	for _, key := range wantKeys {
 		v, ok := parsed[key]
@@ -141,14 +129,6 @@ func TestSeedExportIncludesP20Cognition(t *testing.T) {
 		if len(arr) < 1 {
 			t.Fatalf("key %q has no rows", key)
 		}
-	}
-
-	var changes []domain.SeedChange
-	if err := json.Unmarshal(parsed["changes"], &changes); err != nil {
-		t.Fatal(err)
-	}
-	if len(changes[0].Paths) < 1 {
-		t.Fatalf("changes[0] missing nested paths: %+v", changes[0])
 	}
 
 	_ = svc // seeded via store helpers

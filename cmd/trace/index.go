@@ -177,7 +177,6 @@ func cmdIndex(root string, args []string, command string) int {
 			fmt.Fprintf(os.Stderr, "index: graph sync watermark: %v\n", err)
 			return exitFail
 		}
-		promoteVCSCommitsAfterIndex(ctx, domain.New(st))
 	}
 	return exitOK
 }

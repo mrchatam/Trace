@@ -54,10 +54,6 @@ func CallSearch(s *Server, ctx context.Context, in SearchInput) (*sdkmcp.CallToo
 	return s.toolSearch(ctx, nil, in)
 }
 
-func CallChanges(s *Server, ctx context.Context, in ChangesInput) (*sdkmcp.CallToolResult, any, error) {
-	return s.toolChanges(ctx, nil, in)
-}
-
 func CallRegressions(s *Server, ctx context.Context, in RegressionsInput) (*sdkmcp.CallToolResult, any, error) {
 	return s.toolRegressions(ctx, nil, in)
 }
@@ -110,7 +106,6 @@ func ToolDescriptions() map[string]string {
 		"trace_impact":      descImpact,
 		"trace_version":     descVersion,
 		"trace_search":      descSearch,
-		"trace_changes":     descChanges,
 		"trace_regressions": descRegressions,
 		"trace_loop":        descLoop,
 		"trace_plan":        descPlan,

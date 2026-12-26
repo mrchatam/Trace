@@ -92,16 +92,6 @@ func applyCognitiveWrites(ctx context.Context, dom *domain.Service, st *store.St
 			return err
 		}
 	}
-	for _, c := range w.Changes {
-		if err := applyChange(ctx, dom, st, seed, c); err != nil {
-			return err
-		}
-	}
-	for _, e := range w.Effects {
-		if err := applyEffect(ctx, dom, e); err != nil {
-			return err
-		}
-	}
 	for _, tr := range w.TestResults {
 		if err := applyTestResult(ctx, dom, seed, tr); err != nil {
 			return err
@@ -169,75 +159,6 @@ func applyHypothesis(ctx context.Context, dom *domain.Service, h ApplyHypothesis
 		UncertaintyID: h.UncertaintyID,
 	})
 	return err
-}
-
-func applyChange(ctx context.Context, dom *domain.Service, st *store.Store, seed ApplySeed, c ApplyChange) error {
-	if _, err := st.GetChange(c.ID); err == nil {
-		if c.GitCommit != "" {
-			_, err := dom.RecordChangeCommit(ctx, c.ID, c.GitCommit)
-			return err
-		}
-		return nil
-	}
-	if len(c.Paths) < 1 {
-		return fmt.Errorf("loop apply: change %q requires at least one path", c.ID)
-	}
-	status := store.ChangeStatusOpen
-	gitCommit := strings.TrimSpace(c.GitCommit)
-	if gitCommit != "" {
-		status = store.ChangeStatusRecorded
-	}
-	ch, err := st.UpsertChange(store.Change{
-		ID:             c.ID,
-		TaskID:         seed.TaskID,
-		GitCommit:      strings.ToLower(gitCommit),
-		ParentChangeID: strings.TrimSpace(c.ParentChangeID),
-		Actor:          strings.TrimSpace(c.Actor),
-		Reason:         c.Reason,
-		Status:         status,
-	})
-	if err != nil {
-		return err
-	}
-	for _, p := range c.Paths {
-		path := store.NormalizePath(strings.TrimSpace(p))
-		if path == "" {
-			return fmt.Errorf("loop apply: change %q path is required", c.ID)
-		}
-		if _, err := st.InsertChangePath(store.ChangePath{ChangeID: ch.ID, Path: path}); err != nil {
-			return err
-		}
-	}
-	for _, e := range c.Expected {
-		if _, err := dom.RecordExpectedEffect(ctx, ch.ID, domain.ExpectedEffectInput{
-			Dimension: e.Dimension,
-			Expected:  e.Expected,
-		}); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func applyEffect(ctx context.Context, dom *domain.Service, e ApplyEffect) error {
-	if strings.TrimSpace(e.Expected) != "" && strings.TrimSpace(e.Actual) == "" {
-		_, err := dom.RecordExpectedEffect(ctx, e.ChangeID, domain.ExpectedEffectInput{
-			Dimension: e.Dimension,
-			Expected:  e.Expected,
-		})
-		return err
-	}
-	if strings.TrimSpace(e.Actual) != "" {
-		_, _, err := dom.RecordActualEffect(ctx, e.ChangeID, domain.RecordActualEffectInput{
-			Dimension:    e.Dimension,
-			Actual:       e.Actual,
-			Comparison:   e.Comparison,
-			EvidenceIDs:  e.EvidenceIDs,
-			HypothesisID: e.HypothesisID,
-		})
-		return err
-	}
-	return fmt.Errorf("loop apply: effect on change %q requires expected or actual", e.ChangeID)
 }
 
 func applyTestResult(ctx context.Context, dom *domain.Service, seed ApplySeed, tr ApplyTestResult) error {

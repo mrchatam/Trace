@@ -146,19 +146,6 @@ func TestLoopNextIncludesEvidenceForDecisions(t *testing.T) {
 	if _, err := dsvc.RefreshChangePatterns(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := dsvc.UpsertEngineeringKnowledge(ctx, domain.EngineeringKnowledgeInput{
-		Title: "Cache pattern",
-		Body: domain.KnowledgeBody{
-			Summary:          "Use bounded LRU",
-			SourceEntityType: "manual",
-			SourceEntityID:   "note-1",
-		},
-		Topic:      "improvement",
-		SourceType: "USER_ASSERTED",
-	}); err != nil {
-		t.Fatal(err)
-	}
-
 	b, err := dsvc.CreateBaseline(ctx, domain.BaselineInput{
 		GitCommit:  "abc1234",
 		ScoresJSON: `{"correctness": 0.9}`,
@@ -194,20 +181,9 @@ func TestLoopNextIncludesEvidenceForDecisions(t *testing.T) {
 		t.Fatalf("BuildNextPacket: %v", err)
 	}
 
-	if len(pkt.Tendencies.Items) == 0 {
-		t.Fatalf("tendencies empty: %+v", pkt.Tendencies)
-	}
-	if len(pkt.SuccessfulApproaches.Items) == 0 {
-		t.Fatalf("successful_approaches empty: %+v", pkt.SuccessfulApproaches)
-	}
 	if len(pkt.PlanningEvidence.Evaluations) == 0 || len(pkt.PlanningEvidence.PlanningEvidence) == 0 {
 		t.Fatalf("planning_evidence incomplete: %+v", pkt.PlanningEvidence)
 	}
-	if len(pkt.Context.Snapshot.Tendencies) == 0 || len(pkt.Context.Snapshot.SuccessfulApproaches) == 0 {
-		t.Fatalf("context snapshot learning fields: tend=%d sa=%d",
-			len(pkt.Context.Snapshot.Tendencies), len(pkt.Context.Snapshot.SuccessfulApproaches))
-	}
-
 	raw, err := json.Marshal(pkt)
 	if err != nil {
 		t.Fatal(err)
@@ -216,7 +192,7 @@ func TestLoopNextIncludesEvidenceForDecisions(t *testing.T) {
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"tendencies", "successful_approaches", "planning_evidence", "similar_changes"} {
+	for _, key := range []string{"planning_evidence"} {
 		sec, ok := decoded[key].(map[string]any)
 		if !ok {
 			t.Fatalf("section %s: %#v", key, decoded[key])

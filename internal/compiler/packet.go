@@ -100,26 +100,24 @@ type IntentSummary struct {
 
 // Packet is the progressive context packet (JSON canonical).
 type Packet struct {
-	SchemaVersion        string                   `json:"schema_version"`
-	Layer                int                      `json:"layer"` // highest included layer (0..3)
-	TaskID               string                   `json:"task_id"`
-	GeneratedAt          time.Time                `json:"generated_at"`
-	Budget               Budget                   `json:"budget"`
-	Warnings             []string                 `json:"warnings,omitempty"`
-	IntentSummary        *IntentSummary           `json:"intent_summary,omitempty"`
-	IndexHonesty         *IndexHonesty            `json:"index_honesty,omitempty"`
-	GraphSyncHonesty     *GraphSyncHonesty        `json:"graph_sync_honesty,omitempty"`
-	Items                []Item                   `json:"items"`
-	WhyTrace             []WhyTraceStep           `json:"why_trace,omitempty"`
-	RequiredCapabilities []CapabilityRef          `json:"required_capabilities,omitempty"`
-	MissingCapabilities  []CapabilityRef          `json:"missing_capabilities,omitempty"`
-	Impact               []domain.DecisionImpact  `json:"impact,omitempty"`
-	Evaluations          []EvaluationItem         `json:"evaluations"`
-	Reflections          []ReflectionItem         `json:"reflections"`
-	PlanningEvidence     []PlanningEvidenceItem   `json:"planning_evidence"`
-	Tendencies           []TendencyItem           `json:"tendencies"`
-	SuccessfulApproaches []SuccessfulApproachItem `json:"successful_approaches"`
-	markdown             string                   // cached render when requested
+	SchemaVersion        string                  `json:"schema_version"`
+	Layer                int                     `json:"layer"` // highest included layer (0..3)
+	TaskID               string                  `json:"task_id"`
+	GeneratedAt          time.Time               `json:"generated_at"`
+	Budget               Budget                  `json:"budget"`
+	Warnings             []string                `json:"warnings,omitempty"`
+	IntentSummary        *IntentSummary          `json:"intent_summary,omitempty"`
+	IndexHonesty         *IndexHonesty           `json:"index_honesty,omitempty"`
+	GraphSyncHonesty     *GraphSyncHonesty       `json:"graph_sync_honesty,omitempty"`
+	Items                []Item                  `json:"items"`
+	WhyTrace             []WhyTraceStep          `json:"why_trace,omitempty"`
+	RequiredCapabilities []CapabilityRef         `json:"required_capabilities,omitempty"`
+	MissingCapabilities  []CapabilityRef         `json:"missing_capabilities,omitempty"`
+	Impact               []domain.DecisionImpact `json:"impact,omitempty"`
+	Evaluations          []EvaluationItem        `json:"evaluations"`
+	Reflections          []ReflectionItem        `json:"reflections"`
+	PlanningEvidence     []PlanningEvidenceItem  `json:"planning_evidence"`
+	markdown             string                  // cached render when requested
 }
 
 // FormatBothWarning is emitted when callers request format=both (prefer json).
@@ -268,30 +266,6 @@ func RenderMarkdown(p Packet) string {
 			fmt.Fprintf(&b, "- %s `%s` %s created_at=%s\n", pe.EntityType, pe.EntityID, pe.Title, pe.CreatedAt)
 			if pe.Summary != "" {
 				fmt.Fprintf(&b, "  summary: %s\n", pe.Summary)
-			}
-		}
-		b.WriteString("\n")
-	}
-
-	if len(p.Tendencies) > 0 {
-		fmt.Fprintf(&b, "## Tendencies\n\n")
-		for _, td := range p.Tendencies {
-			fmt.Fprintf(&b, "- %s/%s direction=%s pos=%d neg=%d last_seen=%s\n",
-				td.ChangeKind, td.OutcomeKind, td.Direction,
-				td.CountPositive, td.CountNegative, td.LastSeen)
-		}
-		b.WriteString("\n")
-	}
-
-	if len(p.SuccessfulApproaches) > 0 {
-		fmt.Fprintf(&b, "## Successful approaches\n\n")
-		for _, sa := range p.SuccessfulApproaches {
-			fmt.Fprintf(&b, "- `%s` source=%s kind=%s created_at=%s\n", sa.ID, sa.Source, sa.Kind, sa.CreatedAt)
-			if sa.Title != "" {
-				fmt.Fprintf(&b, "  title: %s\n", sa.Title)
-			}
-			if sa.Summary != "" {
-				fmt.Fprintf(&b, "  summary: %s\n", sa.Summary)
 			}
 		}
 		b.WriteString("\n")

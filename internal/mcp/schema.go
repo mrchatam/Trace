@@ -82,7 +82,6 @@ var (
 	capabilityStatus  = []string{"AVAILABLE", "UNAVAILABLE", "UNKNOWN"}
 	reviewActions     = []string{"create", "set"}
 	reviewResults     = []string{"PASS", "FAIL", "UNCERTAIN"}
-	changeActions     = []string{"list", "show", "compare"}
 	regressionAction  = []string{"list"}
 	planActions       = []string{"create-coarse", "set-current", "deep", "show", "bootstrap"}
 	impactActions     = []string{"finding", "alternative", "report", "walk"}

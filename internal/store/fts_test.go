@@ -213,38 +213,6 @@ func TestSanitizeFTSQueryPunctuationClass(t *testing.T) {
 	}
 }
 
-func TestSyncEntityFTSChange(t *testing.T) {
-	s, _ := openTempStore(t)
-
-	task, err := s.UpsertTask(Task{Title: "FTS change task"})
-	if err != nil {
-		t.Fatalf("UpsertTask: %v", err)
-	}
-	chg, err := s.UpsertChange(Change{
-		TaskID: task.ID,
-		Reason: "zephyrftschange token on upsert",
-		Status: ChangeStatusRecorded,
-	})
-	if err != nil {
-		t.Fatalf("UpsertChange: %v", err)
-	}
-
-	hits, err := s.SearchFTS("zephyrftschange", 10)
-	if err != nil {
-		t.Fatalf("SearchFTS: %v", err)
-	}
-	found := false
-	for _, h := range hits {
-		if h.EntityType == "change" && h.EntityID == chg.ID {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("expected change in FTS after upsert, got %+v", hits)
-	}
-}
-
 func TestSyncEntityFTSUncertainty(t *testing.T) {
 	s, _ := openTempStore(t)
 

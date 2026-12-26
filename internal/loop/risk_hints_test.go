@@ -39,25 +39,6 @@ func addChangeWithPaths(t *testing.T, dsvc *domain.Service, taskID string, paths
 	}
 }
 
-func TestRiskHintsManyPaths(t *testing.T) {
-	st, _, dsvc := openLoopTestStore(t)
-	ctx, taskID := seedRiskTask(t, dsvc)
-
-	paths := make([]string, 9)
-	for i := range paths {
-		paths[i] = fmt.Sprintf("internal/pkg/file%d.go", i)
-	}
-	addChangeWithPaths(t, dsvc, taskID, paths...)
-
-	sec, err := loopBuildRiskHints(ctx, dsvc, st, taskID)
-	if err != nil {
-		t.Fatalf("buildRiskHintsSection: %v", err)
-	}
-	if !riskHintContains(sec, "many_paths") {
-		t.Fatalf("expected many_paths hint: %+v", sec.Items)
-	}
-}
-
 func TestRiskHintsBlockingUncertainty(t *testing.T) {
 	st, _, dsvc := openLoopTestStore(t)
 	ctx, taskID := seedRiskTask(t, dsvc)

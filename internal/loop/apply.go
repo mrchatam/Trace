@@ -41,8 +41,6 @@ type ApplyWrites struct {
 	Stop          *ApplyStop          `json:"stop,omitempty"`
 	Uncertainties []ApplyUncertainty  `json:"uncertainties"`
 	Hypotheses    []ApplyHypothesis   `json:"hypotheses"`
-	Changes       []ApplyChange       `json:"changes"`
-	Effects       []ApplyEffect       `json:"effects"`
 	TestResults   []ApplyTestResult   `json:"test_results"`
 	Verifications []ApplyVerification `json:"verifications"`
 	Evaluations   []ApplyEvaluation   `json:"evaluations"`
@@ -68,32 +66,6 @@ type ApplyHypothesis struct {
 	EvidenceIDs   []string    `json:"evidence_ids,omitempty"`
 	UncertaintyID string      `json:"uncertainty_id,omitempty"`
 	Links         []ApplyLink `json:"links,omitempty"`
-}
-
-type ApplyChange struct {
-	ID             string          `json:"id"`
-	GitCommit      string          `json:"git_commit,omitempty"`
-	ParentChangeID string          `json:"parent_change_id,omitempty"`
-	Actor          string          `json:"actor,omitempty"`
-	Reason         string          `json:"reason,omitempty"`
-	Paths          []string        `json:"paths"`
-	Expected       []ApplyExpected `json:"expected,omitempty"`
-	DecisionID     string          `json:"decision_id,omitempty"`
-}
-
-type ApplyExpected struct {
-	Dimension string `json:"dimension"`
-	Expected  string `json:"expected"`
-}
-
-type ApplyEffect struct {
-	ChangeID     string   `json:"change_id"`
-	Dimension    string   `json:"dimension"`
-	Expected     string   `json:"expected,omitempty"`
-	Actual       string   `json:"actual,omitempty"`
-	Comparison   string   `json:"comparison,omitempty"`
-	EvidenceIDs  []string `json:"evidence_ids,omitempty"`
-	HypothesisID string   `json:"hypothesis_id,omitempty"`
 }
 
 type ApplyTestResult struct {
@@ -356,25 +328,6 @@ func ValidateApplyEnvelope(env ApplyEnvelope) error {
 		}
 		if strings.TrimSpace(h.Title) == "" {
 			problems = append(problems, fmt.Sprintf("writes.hypotheses[%d].title is required", i))
-		}
-	}
-	for i, c := range env.Writes.Changes {
-		if err := requireUUID(fmt.Sprintf("writes.changes[%d].id", i), c.ID); err != nil {
-			problems = append(problems, err.Error())
-		}
-		if len(c.Paths) < 1 {
-			problems = append(problems, fmt.Sprintf("writes.changes[%d].paths is required", i))
-		}
-	}
-	for i, e := range env.Writes.Effects {
-		if strings.TrimSpace(e.ChangeID) == "" {
-			problems = append(problems, fmt.Sprintf("writes.effects[%d].change_id is required", i))
-		}
-		if err := requireUUID(fmt.Sprintf("writes.effects[%d].change_id", i), e.ChangeID); err != nil {
-			problems = append(problems, err.Error())
-		}
-		if strings.TrimSpace(e.Dimension) == "" {
-			problems = append(problems, fmt.Sprintf("writes.effects[%d].dimension is required", i))
 		}
 	}
 	for i, tr := range env.Writes.TestResults {

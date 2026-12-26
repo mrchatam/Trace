@@ -202,16 +202,6 @@ func (s *Service) importSeedDocumentBody(ctx context.Context, doc SeedDocument, 
 			return err
 		}
 	}
-	for _, c := range doc.Changes {
-		if _, err := s.ImportSeedChange(ctx, c); err != nil {
-			return err
-		}
-	}
-	for _, e := range doc.Effects {
-		if _, err := s.ImportSeedEffect(ctx, e); err != nil {
-			return err
-		}
-	}
 	for _, u := range doc.Uncertainties {
 		if _, err := s.ImportSeedUncertainty(ctx, u); err != nil {
 			return err
@@ -239,16 +229,6 @@ func (s *Service) importSeedDocumentBody(ctx context.Context, doc SeedDocument, 
 	}
 	for _, r := range doc.Reflections {
 		if _, err := s.ImportSeedReflection(ctx, r); err != nil {
-			return err
-		}
-	}
-	for _, p := range doc.ChangePatterns {
-		if _, err := s.ImportSeedChangePattern(ctx, p); err != nil {
-			return err
-		}
-	}
-	for _, k := range doc.EngineeringKnowledge {
-		if _, err := s.ImportSeedEngineeringKnowledge(ctx, k); err != nil {
 			return err
 		}
 	}
@@ -710,9 +690,6 @@ func (s *Service) validateEntityExists(entityType, id string) error {
 	case EntityEvidence:
 		_, err := s.store.GetEvidence(id)
 		return err
-	case EntityChange:
-		_, err := s.store.GetChange(id)
-		return err
 	case EntityGoal:
 		_, err := s.store.GetGoal(id)
 		return err
@@ -916,38 +893,6 @@ func (s *Service) ImportSeedOutcomeResult(ctx context.Context, in SeedOutcomeRes
 	})
 }
 
-// ImportSeedChange upserts a change and nested paths by id.
-func (s *Service) ImportSeedChange(ctx context.Context, in SeedChange) (store.Change, error) {
-	_ = ctx
-	c, err := s.store.UpsertChange(store.Change{
-		ID: in.ID, TaskID: in.TaskID, GitCommit: in.GitCommit, ParentChangeID: in.ParentChangeID,
-		Actor: in.Actor, Reason: in.Reason, Status: in.Status, SourceType: in.SourceType,
-		Confidence: in.Confidence, CreatedAt: in.CreatedAt, UpdatedAt: in.UpdatedAt,
-		LastVerifiedAt: in.LastVerifiedAt,
-	})
-	if err != nil {
-		return store.Change{}, err
-	}
-	for _, p := range in.Paths {
-		if _, err := s.store.UpsertChangePath(store.ChangePath{
-			ChangeID: c.ID, Path: p.Path, Status: p.Status, SymbolID: p.SymbolID,
-		}); err != nil {
-			return store.Change{}, err
-		}
-	}
-	return c, nil
-}
-
-// ImportSeedEffect upserts an effect by id.
-func (s *Service) ImportSeedEffect(ctx context.Context, in SeedEffect) (store.Effect, error) {
-	_ = ctx
-	return s.store.UpsertEffect(store.Effect{
-		ID: in.ID, ChangeID: in.ChangeID, Dimension: in.Dimension, Expected: in.Expected,
-		Actual: in.Actual, Comparison: in.Comparison, Confidence: in.Confidence,
-		SourceType: in.SourceType, CreatedAt: in.CreatedAt, UpdatedAt: in.UpdatedAt,
-	})
-}
-
 // ImportSeedUncertainty upserts an uncertainty by id.
 func (s *Service) ImportSeedUncertainty(ctx context.Context, in SeedUncertainty) (store.Uncertainty, error) {
 	_ = ctx
@@ -1012,52 +957,6 @@ func (s *Service) ImportSeedReflection(ctx context.Context, in SeedReflection) (
 		NewDependenciesJSON:        in.NewDependenciesJSON, UsefulTestsJSON: in.UsefulTestsJSON,
 		BroadenTestsNote: in.BroadenTestsNote, Actor: in.Actor, SourceType: in.SourceType,
 		Confidence: in.Confidence, CreatedAt: in.CreatedAt, UpdatedAt: in.UpdatedAt,
-	})
-}
-
-// ImportSeedChangePattern upserts one change_patterns row.
-func (s *Service) ImportSeedChangePattern(ctx context.Context, in SeedChangePattern) (store.ChangePattern, error) {
-	_ = ctx
-	if err := s.store.UpsertChangePattern(store.ChangePattern{
-		ChangeKind: in.ChangeKind, OutcomeKind: in.OutcomeKind,
-		CountPositive: in.CountPositive, CountNegative: in.CountNegative, LastSeen: in.LastSeen,
-	}); err != nil {
-		return store.ChangePattern{}, err
-	}
-	rows, err := s.store.ListChangePatternsByKind(in.ChangeKind, 64)
-	if err != nil {
-		return store.ChangePattern{}, err
-	}
-	for _, r := range rows {
-		if r.OutcomeKind == in.OutcomeKind {
-			return r, nil
-		}
-	}
-	return store.ChangePattern{
-		ChangeKind: in.ChangeKind, OutcomeKind: in.OutcomeKind,
-		CountPositive: in.CountPositive, CountNegative: in.CountNegative, LastSeen: in.LastSeen,
-	}, nil
-}
-
-// ImportSeedEngineeringKnowledge upserts an engineering_knowledge row by id.
-func (s *Service) ImportSeedEngineeringKnowledge(ctx context.Context, in SeedEngineeringKnowledge) (store.EngineeringKnowledge, error) {
-	_ = ctx
-	evJSON := in.EvidenceIDsJSON
-	if evJSON == "" {
-		evJSON = "[]"
-	}
-	bodyJSON := in.BodyJSON
-	if bodyJSON == "" {
-		bodyJSON = "{}"
-	}
-	status := in.Status
-	if status == "" {
-		status = store.KnowledgeStatusActive
-	}
-	return s.store.UpsertEngineeringKnowledge(store.EngineeringKnowledge{
-		ID: in.ID, Title: in.Title, BodyJSON: bodyJSON, Topic: in.Topic,
-		EvidenceIDsJSON: evJSON, Confidence: in.Confidence, Status: status,
-		SourceType: in.SourceType, CreatedAt: in.CreatedAt, UpdatedAt: in.UpdatedAt,
 	})
 }
 

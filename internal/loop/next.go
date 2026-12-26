@@ -60,12 +60,8 @@ type NextPacket struct {
 	Deliberation                 DeliberationSection            `json:"deliberation"`
 	OpenUncertainties            OpenUncertaintiesSection       `json:"open_uncertainties"`
 	VerificationDebt             VerificationDebtSection        `json:"verification_debt"`
-	RecentChanges                RecentChangesSection           `json:"recent_changes"`
 	HistoricalRelationships      HistoricalRelationshipsSection `json:"historical_relationships"`
 	PlanningEvidence             PlanningEvidenceSection        `json:"planning_evidence"`
-	Tendencies                   TendenciesSection              `json:"tendencies"`
-	SuccessfulApproaches         SuccessfulApproachesSection    `json:"successful_approaches"`
-	SimilarChanges               SimilarChangesSection          `json:"similar_changes"`
 	RiskHints                    RiskHintsSection               `json:"risk_hints"`
 	WorkConflicts                WorkConflictsSection           `json:"work_conflicts"`
 }
@@ -79,24 +75,6 @@ type PlanningEvidenceSection struct {
 	Evaluations      []compiler.EvaluationItem       `json:"evaluations"`
 	Reflections      []compiler.ReflectionItem       `json:"reflections"`
 	PlanningEvidence []compiler.PlanningEvidenceItem `json:"planning_evidence"`
-}
-
-// TendenciesSection surfaces project-wide help/hurt tendencies from change patterns.
-type TendenciesSection struct {
-	Freshness string                  `json:"freshness"`
-	Items     []compiler.TendencyItem `json:"items"`
-}
-
-// SuccessfulApproachesSection surfaces merged worked outcomes and knowledge rows.
-type SuccessfulApproachesSection struct {
-	Freshness string                            `json:"freshness"`
-	Items     []compiler.SuccessfulApproachItem `json:"items"`
-}
-
-// SimilarChangesSection surfaces prior changes similar to the task's latest change kind.
-type SimilarChangesSection struct {
-	Freshness string                    `json:"freshness"`
-	Items     []domain.SimilarChangeRow `json:"items"`
 }
 
 // WorkConflictsSection surfaces advisory overlaps with other active tasks.
@@ -293,15 +271,6 @@ func BuildNextPacket(ctx context.Context, in BuildNextInput) (NextPacket, error)
 		return NextPacket{}, fmt.Errorf("loop next: verification debt: %w", err)
 	}
 
-	recentCap := profile.RecentChangesCap
-	if recentCap <= 0 {
-		recentCap = maxRecentChangesCap
-	}
-	recent, err := buildRecentChangesSection(in.Store, task.ID, recentCap, seedFreshness)
-	if err != nil {
-		return NextPacket{}, fmt.Errorf("loop next: recent changes: %w", err)
-	}
-
 	historical, err := buildHistoricalRelationshipsSection(in.Store, seedFreshness)
 	if err != nil {
 		return NextPacket{}, fmt.Errorf("loop next: historical relationships: %w", err)
@@ -319,19 +288,6 @@ func BuildNextPacket(ctx context.Context, in BuildNextInput) (NextPacket, error)
 		Reflections:      evidence.Reflections,
 		PlanningEvidence: evidence.PlanningEvidence,
 	}
-	tendencies := TendenciesSection{
-		Freshness: contextFreshness,
-		Items:     evidence.Tendencies,
-	}
-	successfulApproaches := SuccessfulApproachesSection{
-		Freshness: contextFreshness,
-		Items:     evidence.SuccessfulApproaches,
-	}
-	similarChanges, err := buildSimilarChangesSection(ctx, dom, in.Store, task.ID, contextFreshness)
-	if err != nil {
-		return NextPacket{}, fmt.Errorf("loop next: similar changes: %w", err)
-	}
-
 	workConflicts, err := buildWorkConflictsSection(ctx, dom, task.ID, seedFreshness)
 	if err != nil {
 		return NextPacket{}, fmt.Errorf("loop next: work conflicts: %w", err)
@@ -373,12 +329,8 @@ func BuildNextPacket(ctx context.Context, in BuildNextInput) (NextPacket, error)
 		Deliberation:                 delibSec,
 		OpenUncertainties:            openUnc,
 		VerificationDebt:             verifyDebt,
-		RecentChanges:                recent,
 		HistoricalRelationships:      historical,
 		PlanningEvidence:             planningEvidence,
-		Tendencies:                   tendencies,
-		SuccessfulApproaches:         successfulApproaches,
-		SimilarChanges:               similarChanges,
 		RiskHints:                    riskHints,
 		WorkConflicts:                workConflicts,
 		LoopHints: LoopHintsSection{
@@ -515,61 +467,11 @@ func minimalTaskContextPacket(st *store.Store, task store.Task, maxItems int) (c
 		Budget: compiler.Budget{
 			MaxItems: maxItems, ItemsTotal: len(items), ItemsKept: len(items),
 		},
-		Items:                items,
-		Evaluations:          evidence.Evaluations,
-		Reflections:          evidence.Reflections,
-		PlanningEvidence:     evidence.PlanningEvidence,
-		Tendencies:           evidence.Tendencies,
-		SuccessfulApproaches: evidence.SuccessfulApproaches,
+		Items:            items,
+		Evaluations:      evidence.Evaluations,
+		Reflections:      evidence.Reflections,
+		PlanningEvidence: evidence.PlanningEvidence,
 	}, nil
-}
-
-func buildSimilarChangesSection(ctx context.Context, dom *domain.Service, st *store.Store, taskID, freshness string) (SimilarChangesSection, error) {
-	empty := SimilarChangesSection{Freshness: freshness, Items: []domain.SimilarChangeRow{}}
-	changes, err := st.ListChangesByTaskID(taskID)
-	if err != nil {
-		return SimilarChangesSection{}, err
-	}
-	var latest *store.Change
-	for i := range changes {
-		c := changes[i]
-		if c.Status == store.ChangeStatusSuperseded {
-			continue
-		}
-		if latest == nil || c.CreatedAt > latest.CreatedAt {
-			latest = &c
-		}
-	}
-	if latest == nil {
-		return empty, nil
-	}
-	paths, err := st.ListChangePaths(latest.ID)
-	if err != nil {
-		return SimilarChangesSection{}, err
-	}
-	if len(paths) == 0 {
-		return empty, nil
-	}
-	pathStrs := make([]string, 0, len(paths))
-	for _, p := range paths {
-		pathStrs = append(pathStrs, p.Path)
-	}
-	kind := domain.InferChangeKind(pathStrs)
-	result, err := dom.QuerySimilarChanges(ctx, domain.SimilarChangesOpts{
-		ChangeKind: kind,
-		Limit:      8,
-	})
-	if err != nil {
-		return SimilarChangesSection{}, err
-	}
-	items := result.Changes
-	if len(items) > 8 {
-		items = items[:8]
-	}
-	if items == nil {
-		items = []domain.SimilarChangeRow{}
-	}
-	return SimilarChangesSection{Freshness: freshness, Items: items}, nil
 }
 
 func goalKeywordsFromTitle(title string) []string {

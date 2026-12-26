@@ -72,8 +72,6 @@ func assertP20IDs(t *testing.T, st *store.Store) {
 	}{
 		{"baseline", func() error { _, err := st.GetBaseline(seedBaseline); return err }},
 		{"outcome", func() error { _, err := st.GetOutcomeResult(seedOutcome); return err }},
-		{"change", func() error { _, err := st.GetChange(seedChange); return err }},
-		{"effect", func() error { _, err := st.GetEffect(seedEffect); return err }},
 		{"uncertainty", func() error { _, err := st.GetUncertainty(seedUncert); return err }},
 		{"hypothesis", func() error { _, err := st.GetHypothesis(seedHypo); return err }},
 		{"reconsideration", func() error { _, err := st.GetDecisionReconsideration(seedRecon); return err }},
@@ -86,14 +84,11 @@ func assertP20IDs(t *testing.T, st *store.Store) {
 			t.Fatalf("%s id missing: %v", c.name, err)
 		}
 	}
-	paths, err := st.ListChangePaths(seedChange)
-	if err != nil || len(paths) != 1 || paths[0].Path != "internal/foo.go" {
-		t.Fatalf("change paths: %+v err=%v", paths, err)
-	}
+
 }
 
 type p20RowCounts struct {
-	baselines, outcomes, changes, effects, uncertainties, hypotheses,
+	baselines, outcomes, uncertainties, hypotheses,
 	reconsiderations, regressions, reflections, deliberation int
 }
 
@@ -109,16 +104,6 @@ func countP20Rows(st *store.Store) (p20RowCounts, error) {
 		return c, err
 	}
 	c.outcomes = len(o)
-	ch, err := st.ListAllChanges()
-	if err != nil {
-		return c, err
-	}
-	c.changes = len(ch)
-	e, err := st.ListAllEffects()
-	if err != nil {
-		return c, err
-	}
-	c.effects = len(e)
 	u, err := st.ListAllUncertainties()
 	if err != nil {
 		return c, err
@@ -168,7 +153,7 @@ func TestSeedImportP20RoundTripJSON(t *testing.T) {
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		t.Fatal(err)
 	}
-	if len(decoded.DeliberationStates) != 1 || len(decoded.Changes) != 1 {
-		t.Fatalf("decoded P20 slices: ds=%d changes=%d", len(decoded.DeliberationStates), len(decoded.Changes))
+	if len(decoded.DeliberationStates) != 1 {
+		t.Fatalf("decoded P20 slices: ds=%d", len(decoded.DeliberationStates))
 	}
 }

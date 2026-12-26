@@ -33,15 +33,11 @@ type SeedDocument struct {
 	Uncertainties            []SeedUncertainty             `json:"uncertainties,omitempty"`
 	Hypotheses               []SeedHypothesis              `json:"hypotheses,omitempty"`
 	DecisionReconsiderations []SeedDecisionReconsideration `json:"decision_reconsiderations,omitempty"`
-	Changes                  []SeedChange                  `json:"changes,omitempty"`
-	Effects                  []SeedEffect                  `json:"effects,omitempty"`
 	OutcomeResults           []SeedOutcomeResult           `json:"outcome_results,omitempty"`
 	Baselines                []SeedBaseline                `json:"baselines,omitempty"`
 	Regressions              []SeedRegression              `json:"regressions,omitempty"`
 	Improvements             []SeedImprovement             `json:"improvements,omitempty"`
 	Reflections              []SeedReflection              `json:"reflections,omitempty"`
-	ChangePatterns           []SeedChangePattern           `json:"change_patterns,omitempty"`
-	EngineeringKnowledge     []SeedEngineeringKnowledge    `json:"engineering_knowledge,omitempty"`
 	EvalRulesPath            string                        `json:"eval_rules_path,omitempty"`
 	ExportedAtCommit         string                        `json:"exported_at_commit,omitempty"`
 	Transitions              []SeedTransition              `json:"transitions,omitempty"`
@@ -208,41 +204,6 @@ type SeedDecisionReconsideration struct {
 	CreatedAt    string `json:"created_at"`
 }
 
-type SeedChangePath struct {
-	Path     string `json:"path"`
-	Status   string `json:"status"`
-	SymbolID string `json:"symbol_id"`
-}
-
-type SeedChange struct {
-	ID             string           `json:"id"`
-	TaskID         string           `json:"task_id"`
-	GitCommit      string           `json:"git_commit"`
-	ParentChangeID string           `json:"parent_change_id"`
-	Actor          string           `json:"actor"`
-	Reason         string           `json:"reason"`
-	Status         string           `json:"status"`
-	SourceType     string           `json:"source_type"`
-	Confidence     float64          `json:"confidence"`
-	CreatedAt      string           `json:"created_at"`
-	UpdatedAt      string           `json:"updated_at"`
-	LastVerifiedAt *string          `json:"last_verified_at,omitempty"`
-	Paths          []SeedChangePath `json:"paths,omitempty"`
-}
-
-type SeedEffect struct {
-	ID         string  `json:"id"`
-	ChangeID   string  `json:"change_id"`
-	Dimension  string  `json:"dimension"`
-	Expected   string  `json:"expected"`
-	Actual     string  `json:"actual"`
-	Comparison string  `json:"comparison"`
-	Confidence float64 `json:"confidence"`
-	SourceType string  `json:"source_type"`
-	CreatedAt  string  `json:"created_at"`
-	UpdatedAt  string  `json:"updated_at"`
-}
-
 type SeedBaseline struct {
 	ID           string `json:"id"`
 	GitCommit    string `json:"git_commit"`
@@ -316,27 +277,6 @@ type SeedReflection struct {
 	Confidence                 float64 `json:"confidence"`
 	CreatedAt                  string  `json:"created_at"`
 	UpdatedAt                  string  `json:"updated_at"`
-}
-
-type SeedChangePattern struct {
-	ChangeKind    string `json:"change_kind"`
-	OutcomeKind   string `json:"outcome_kind"`
-	CountPositive int    `json:"count_positive"`
-	CountNegative int    `json:"count_negative"`
-	LastSeen      string `json:"last_seen"`
-}
-
-type SeedEngineeringKnowledge struct {
-	ID              string  `json:"id"`
-	Title           string  `json:"title"`
-	BodyJSON        string  `json:"body_json"`
-	Topic           string  `json:"topic"`
-	EvidenceIDsJSON string  `json:"evidence_ids_json"`
-	Confidence      float64 `json:"confidence"`
-	Status          string  `json:"status"`
-	SourceType      string  `json:"source_type"`
-	CreatedAt       string  `json:"created_at"`
-	UpdatedAt       string  `json:"updated_at"`
 }
 
 // ExportOpts controls seed export behavior.
@@ -616,39 +556,6 @@ func BuildSeedDocument(ctx context.Context, st *store.Store, opts ExportOpts) (S
 		})
 	}
 
-	changes, err := st.ListAllChanges()
-	if err != nil {
-		return SeedDocument{}, err
-	}
-	for _, c := range changes {
-		sc := SeedChange{
-			ID: c.ID, TaskID: c.TaskID, GitCommit: c.GitCommit, ParentChangeID: c.ParentChangeID,
-			Actor: c.Actor, Reason: c.Reason, Status: c.Status, SourceType: c.SourceType,
-			Confidence: c.Confidence, CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt,
-			LastVerifiedAt: c.LastVerifiedAt,
-		}
-		paths, err := st.ListChangePaths(c.ID)
-		if err != nil {
-			return SeedDocument{}, err
-		}
-		for _, p := range paths {
-			sc.Paths = append(sc.Paths, SeedChangePath{Path: p.Path, Status: p.Status, SymbolID: p.SymbolID})
-		}
-		doc.Changes = append(doc.Changes, sc)
-	}
-
-	effects, err := st.ListAllEffects()
-	if err != nil {
-		return SeedDocument{}, err
-	}
-	for _, e := range effects {
-		doc.Effects = append(doc.Effects, SeedEffect{
-			ID: e.ID, ChangeID: e.ChangeID, Dimension: e.Dimension, Expected: e.Expected,
-			Actual: e.Actual, Comparison: e.Comparison, Confidence: e.Confidence,
-			SourceType: e.SourceType, CreatedAt: e.CreatedAt, UpdatedAt: e.UpdatedAt,
-		})
-	}
-
 	uncertainties, err := st.ListAllUncertainties()
 	if err != nil {
 		return SeedDocument{}, err
@@ -721,29 +628,6 @@ func BuildSeedDocument(ctx context.Context, st *store.Store, opts ExportOpts) (S
 			NewDependenciesJSON:        r.NewDependenciesJSON, UsefulTestsJSON: r.UsefulTestsJSON,
 			BroadenTestsNote: r.BroadenTestsNote, Actor: r.Actor, SourceType: r.SourceType,
 			Confidence: r.Confidence, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
-		})
-	}
-
-	patterns, err := st.ListAllChangePatterns()
-	if err != nil {
-		return SeedDocument{}, err
-	}
-	for _, p := range patterns {
-		doc.ChangePatterns = append(doc.ChangePatterns, SeedChangePattern{
-			ChangeKind: p.ChangeKind, OutcomeKind: p.OutcomeKind,
-			CountPositive: p.CountPositive, CountNegative: p.CountNegative, LastSeen: p.LastSeen,
-		})
-	}
-
-	knowledge, err := st.ListAllEngineeringKnowledge()
-	if err != nil {
-		return SeedDocument{}, err
-	}
-	for _, k := range knowledge {
-		doc.EngineeringKnowledge = append(doc.EngineeringKnowledge, SeedEngineeringKnowledge{
-			ID: k.ID, Title: k.Title, BodyJSON: k.BodyJSON, Topic: k.Topic,
-			EvidenceIDsJSON: k.EvidenceIDsJSON, Confidence: k.Confidence, Status: k.Status,
-			SourceType: k.SourceType, CreatedAt: k.CreatedAt, UpdatedAt: k.UpdatedAt,
 		})
 	}
 

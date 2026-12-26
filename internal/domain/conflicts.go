@@ -159,47 +159,21 @@ func detectPairConflict(a, b taskConflictProfile) (WorkConflict, bool) {
 }
 
 func (s *Service) taskChangePaths(taskID string) ([]string, error) {
+	// Bridge-backed until B4 removes change dependents.
 	changes, err := s.store.ListChangesByTaskID(taskID)
 	if err != nil {
 		return nil, err
 	}
-	hasOpen := false
-	for _, c := range changes {
-		if c.Status == store.ChangeStatusSuperseded {
-			continue
-		}
-		if c.Status == store.ChangeStatusOpen {
-			hasOpen = true
-			break
-		}
-	}
-
-	seen := map[string]struct{}{}
 	var paths []string
 	for _, c := range changes {
-		if c.Status == store.ChangeStatusSuperseded {
-			continue
-		}
-		if hasOpen && c.Status != store.ChangeStatusOpen {
-			continue
-		}
-		cpaths, err := s.store.ListChangePaths(c.ID)
+		cps, err := s.store.ListChangePaths(c.ID)
 		if err != nil {
 			return nil, err
 		}
-		for _, p := range cpaths {
-			path := store.NormalizePath(strings.TrimSpace(p.Path))
-			if path == "" {
-				continue
-			}
-			if _, ok := seen[path]; ok {
-				continue
-			}
-			seen[path] = struct{}{}
-			paths = append(paths, path)
+		for _, p := range cps {
+			paths = append(paths, p.Path)
 		}
 	}
-	sort.Strings(paths)
 	return paths, nil
 }
 

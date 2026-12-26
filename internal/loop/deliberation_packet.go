@@ -14,9 +14,6 @@ import (
 const (
 	maxOpenUncertaintiesCap       = 16
 	maxVerificationDebtCap        = 8
-	maxRecentChangesCap           = 8
-	maxChangePathsCap             = 16
-	maxChangeEffectsCap           = 8
 	maxOpenRegressionsCap         = 8
 	maxHistoricalRelationshipsCap = 8
 	investigateLookaheadMax       = 256
@@ -29,7 +26,6 @@ type PhaseProfile struct {
 	ContextIncludeMD    bool
 	RelatedDepth        int
 	OpenUncertaintyCap  int
-	RecentChangesCap    int
 	TrimLookahead       bool
 	IncludeOpenRegress  bool
 	EmphasizeVerifyDebt bool
@@ -58,7 +54,6 @@ func PhaseContextProfile(phase deliberation.Phase) PhaseProfile {
 			ContextIncludeMD:   true,
 			RelatedDepth:       2,
 			OpenUncertaintyCap: 4,
-			RecentChangesCap:   8,
 		}
 	case deliberation.PhaseVerify:
 		return PhaseProfile{
@@ -69,7 +64,6 @@ func PhaseContextProfile(phase deliberation.Phase) PhaseProfile {
 		}
 	case deliberation.PhaseTest, deliberation.PhaseEvaluate:
 		return PhaseProfile{
-			RecentChangesCap:   8,
 			OpenUncertaintyCap: 8,
 			RelatedDepth:       2,
 		}
@@ -104,24 +98,6 @@ type VerificationDebtSection struct {
 	Freshness string           `json:"freshness"`
 	Present   bool             `json:"present"`
 	Items     []store.DebtItem `json:"items"`
-}
-
-type RecentChangeEffect struct {
-	Dimension  string `json:"dimension"`
-	Comparison string `json:"comparison"`
-}
-
-type RecentChangeItem struct {
-	ID        string               `json:"id"`
-	GitCommit string               `json:"git_commit,omitempty"`
-	Status    string               `json:"status"`
-	Paths     []string             `json:"paths"`
-	Effects   []RecentChangeEffect `json:"effects"`
-}
-
-type RecentChangesSection struct {
-	Freshness string             `json:"freshness"`
-	Items     []RecentChangeItem `json:"items"`
 }
 
 type HistoricalRelationshipsSection struct {
@@ -239,64 +215,6 @@ func buildVerificationDebtSection(ctx context.Context, dom *domain.Service, task
 		Present:   present,
 		Items:     items,
 	}, nil
-}
-
-func buildRecentChangesSection(st *store.Store, taskID string, cap int, freshness string) (RecentChangesSection, error) {
-	if cap <= 0 {
-		return RecentChangesSection{Freshness: freshness, Items: []RecentChangeItem{}}, nil
-	}
-	if cap > maxRecentChangesCap {
-		cap = maxRecentChangesCap
-	}
-	changes, err := st.ListChangesByTaskID(taskID)
-	if err != nil {
-		return RecentChangesSection{}, err
-	}
-	sort.Slice(changes, func(i, j int) bool {
-		if changes[i].CreatedAt == changes[j].CreatedAt {
-			return changes[i].ID > changes[j].ID
-		}
-		return changes[i].CreatedAt > changes[j].CreatedAt
-	})
-	if len(changes) > cap {
-		changes = changes[:cap]
-	}
-	items := make([]RecentChangeItem, 0, len(changes))
-	for _, ch := range changes {
-		paths, err := st.ListChangePaths(ch.ID)
-		if err != nil {
-			return RecentChangesSection{}, err
-		}
-		pathStrs := make([]string, 0, len(paths))
-		for i, p := range paths {
-			if i >= maxChangePathsCap {
-				break
-			}
-			pathStrs = append(pathStrs, p.Path)
-		}
-		effects, err := st.ListEffectsByChangeID(ch.ID)
-		if err != nil {
-			return RecentChangesSection{}, err
-		}
-		effItems := make([]RecentChangeEffect, 0, len(effects))
-		for i, e := range effects {
-			if i >= maxChangeEffectsCap {
-				break
-			}
-			if e.Comparison == "" {
-				continue
-			}
-			effItems = append(effItems, RecentChangeEffect{
-				Dimension:  e.Dimension,
-				Comparison: e.Comparison,
-			})
-		}
-		items = append(items, RecentChangeItem{
-			ID: ch.ID, GitCommit: ch.GitCommit, Status: ch.Status,
-			Paths: pathStrs, Effects: effItems,
-		})
-	}
-	return RecentChangesSection{Freshness: freshness, Items: items}, nil
 }
 
 func buildHistoricalRelationshipsSection(st *store.Store, freshness string) (HistoricalRelationshipsSection, error) {

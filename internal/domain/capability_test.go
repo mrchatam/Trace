@@ -202,12 +202,12 @@ func TestBuiltinMCPCapabilitySpecs(t *testing.T) {
 		"mcp:trace_why", "mcp:trace_context", "mcp:trace_add",
 		"mcp:trace_link", "mcp:trace_transition", "mcp:trace_review",
 		"mcp:trace_tasks", "mcp:trace_capability", "mcp:trace_impact",
-		"mcp:trace_version", "mcp:trace_search", "mcp:trace_changes", "mcp:trace_regressions",
+		"mcp:trace_version", "mcp:trace_search", "mcp:trace_regressions",
 		"mcp:trace_loop", "mcp:trace_plan", "mcp:trace_explore",
 		"mcp:trace_record", "mcp:trace_timeline",
 	}
-	if len(specs) != 18 {
-		t.Fatalf("want 18 specs, got %d", len(specs))
+	if len(specs) != 17 {
+		t.Fatalf("want 17 specs, got %d", len(specs))
 	}
 	for i, s := range specs {
 		if s.Kind != domain.CapabilityKindMCP || s.Status != domain.CapabilityStatusAvailable {

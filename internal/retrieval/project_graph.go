@@ -22,7 +22,7 @@ type ProjectGraphOpts struct {
 var projectGraphKindOrder = map[string]int{
 	"goal": 0, "task": 1, "decision": 2, "assumption": 3, "discovery": 4,
 	"plan_change": 5, "claim": 6, "evidence": 7, "review": 8, "capability": 9,
-	"change": 10, "regression": 11, "scope": 12,
+	"regression": 11, "scope": 12,
 }
 
 func projectGraphSortLess(nodes []GraphNode) func(i, j int) bool {
@@ -279,7 +279,7 @@ func (e *Engine) collectProjectNodes(maxNodes int) ([]GraphNode, int, error) {
 	total := 0
 	for _, table := range []string{
 		"goals", "tasks", "decisions", "assumptions", "discoveries", "plan_changes",
-		"claims", "evidence", "reviews", "capabilities", "changes", "regressions", "scopes",
+		"claims", "evidence", "reviews", "capabilities", "regressions", "scopes",
 	} {
 		n, err := e.store.CountInTable(table)
 		if err != nil {
@@ -450,24 +450,6 @@ func (e *Engine) collectProjectNodesUnsorted(maxNodes int) ([]GraphNode, error) 
 		}
 		for _, c := range caps {
 			if !appendNode(GraphNode{ID: c.ID, Kind: "capability", Title: c.Title}) {
-				return nodes, nil
-			}
-		}
-	} else {
-		return nodes, nil
-	}
-
-	if rem := remaining(); rem > 0 {
-		changes, err := e.store.ListChangesLimited(rem)
-		if err != nil {
-			return nil, err
-		}
-		for _, c := range changes {
-			title := c.Reason
-			if title == "" {
-				title = c.ID
-			}
-			if !appendNode(GraphNode{ID: c.ID, Kind: "change", Title: title}) {
 				return nodes, nil
 			}
 		}

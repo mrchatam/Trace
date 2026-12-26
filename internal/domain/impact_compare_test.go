@@ -354,3 +354,12 @@ func openTempStoreHelper(t *testing.T) (*store.Store, string) {
 	t.Cleanup(func() { _ = s.Close() })
 	return s, root
 }
+
+func mustChangeTask(t *testing.T, svc *domain.Service) store.Task {
+	t.Helper()
+	task, err := svc.CreateTask(context.Background(), domain.TaskInput{Title: "change task"})
+	if err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+	return task
+}

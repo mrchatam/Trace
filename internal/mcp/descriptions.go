@@ -64,11 +64,6 @@ var (
 			"response carries query_note. Reports graph_sync_honesty. Mirrors `trace search`.",
 		join(matchers))
 
-	descChanges = fmt.Sprintf(
-		"Change history: action=%s. list: optional task_id, limit; show: change_id; compare: from, to. "+
-			"Returns the standard list envelope {ok,items,count,truncated,limit}. Mirrors `trace changes`.",
-		join(changeActions))
-
 	descRegressions = fmt.Sprintf(
 		"Regression history: action=%s. Optional task_id, change_id, limit. Returns the standard list envelope "+
 			"{ok,items,count,truncated}. Mirrors `trace regressions list`.",

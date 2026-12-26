@@ -1,11 +1,9 @@
 package compiler
 
 import (
-	"context"
 	"sort"
 	"strings"
 
-	"github.com/mrchatam/Trace/internal/domain"
 	"github.com/mrchatam/Trace/internal/store"
 )
 
@@ -38,34 +36,11 @@ type PlanningEvidenceItem struct {
 	CreatedAt  string `json:"created_at"`
 }
 
-// TendencyItem is a compact tendency row for context packets.
-type TendencyItem struct {
-	ChangeKind    string `json:"change_kind"`
-	OutcomeKind   string `json:"outcome_kind"`
-	Direction     string `json:"direction"`
-	CountPositive int    `json:"count_positive"`
-	CountNegative int    `json:"count_negative"`
-	LastSeen      string `json:"last_seen"`
-}
-
-// SuccessfulApproachItem is a worked outcome or knowledge row for context packets.
-type SuccessfulApproachItem struct {
-	ID        string `json:"id"`
-	Source    string `json:"source"`
-	Kind      string `json:"kind"`
-	Title     string `json:"title,omitempty"`
-	Summary   string `json:"summary,omitempty"`
-	TaskID    string `json:"task_id,omitempty"`
-	CreatedAt string `json:"created_at"`
-}
-
 // EvidenceBundle holds task-scoped evaluations, reflections, and mixed planning evidence.
 type EvidenceBundle struct {
-	Evaluations          []EvaluationItem
-	Reflections          []ReflectionItem
-	PlanningEvidence     []PlanningEvidenceItem
-	Tendencies           []TendencyItem
-	SuccessfulApproaches []SuccessfulApproachItem
+	Evaluations      []EvaluationItem
+	Reflections      []ReflectionItem
+	PlanningEvidence []PlanningEvidenceItem
 }
 
 func attachEvidenceSections(pkt *Packet, st *store.Store, taskID string) {
@@ -73,8 +48,6 @@ func attachEvidenceSections(pkt *Packet, st *store.Store, taskID string) {
 	pkt.Evaluations = bundle.Evaluations
 	pkt.Reflections = bundle.Reflections
 	pkt.PlanningEvidence = bundle.PlanningEvidence
-	pkt.Tendencies = bundle.Tendencies
-	pkt.SuccessfulApproaches = bundle.SuccessfulApproaches
 }
 
 // BuildEvidenceSections loads capped task-scoped evidence for context and loop next.
@@ -84,11 +57,9 @@ func BuildEvidenceSections(st *store.Store, taskID string) EvidenceBundle {
 
 func buildEvidenceSections(st *store.Store, taskID string) EvidenceBundle {
 	return EvidenceBundle{
-		Evaluations:          buildEvaluations(st, taskID),
-		Reflections:          buildReflections(st, taskID),
-		PlanningEvidence:     buildPlanningEvidence(st, taskID),
-		Tendencies:           buildTendencies(st),
-		SuccessfulApproaches: buildSuccessfulApproaches(st),
+		Evaluations:      buildEvaluations(st, taskID),
+		Reflections:      buildReflections(st, taskID),
+		PlanningEvidence: buildPlanningEvidence(st, taskID),
 	}
 }
 
@@ -197,40 +168,6 @@ func buildPlanningEvidence(st *store.Store, taskID string) []PlanningEvidenceIte
 		merged = merged[:evidenceSectionCap]
 	}
 	return merged
-}
-
-func buildTendencies(st *store.Store) []TendencyItem {
-	svc := domain.New(st)
-	rows, err := svc.ListTendencies(context.Background(), evidenceSectionCap)
-	if err != nil || len(rows) == 0 {
-		return []TendencyItem{}
-	}
-	out := make([]TendencyItem, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, TendencyItem{
-			ChangeKind: r.ChangeKind, OutcomeKind: r.OutcomeKind, Direction: r.Direction,
-			CountPositive: r.CountPositive, CountNegative: r.CountNegative, LastSeen: r.LastSeen,
-		})
-	}
-	return out
-}
-
-func buildSuccessfulApproaches(st *store.Store) []SuccessfulApproachItem {
-	svc := domain.New(st)
-	rows, err := svc.ListSuccessfulApproaches(context.Background(), domain.SuccessfulApproachesOpts{
-		Limit: evidenceSectionCap,
-	})
-	if err != nil || len(rows) == 0 {
-		return []SuccessfulApproachItem{}
-	}
-	out := make([]SuccessfulApproachItem, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, SuccessfulApproachItem{
-			ID: r.ID, Source: r.Source, Kind: r.Kind,
-			Title: r.Title, Summary: r.Summary, TaskID: r.TaskID, CreatedAt: r.CreatedAt,
-		})
-	}
-	return out
 }
 
 func sortOutcomeResultsNewestFirst(rows []store.OutcomeResult) {

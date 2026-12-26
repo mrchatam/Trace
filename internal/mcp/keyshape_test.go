@@ -85,14 +85,6 @@ func TestNoToolResponseKeyContainsUppercase(t *testing.T) {
 				Query: "keyshape OR plan", Matcher: "ops",
 			})
 		}},
-		{"trace_changes list", func() (any, any, error) {
-			return tracemcp.CallChanges(srv, ctx, tracemcp.ChangesInput{Action: "list"})
-		}},
-		{"trace_changes show", func() (any, any, error) {
-			return tracemcp.CallChanges(srv, ctx, tracemcp.ChangesInput{
-				Action: "show", ChangeID: fx.changeID,
-			})
-		}},
 		{"trace_regressions", func() (any, any, error) {
 			return tracemcp.CallRegressions(srv, ctx, tracemcp.RegressionsInput{Action: "list"})
 		}},

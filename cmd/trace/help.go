@@ -121,21 +121,6 @@ Commands:
                         git commit); uninstall <target>. Environment: TRACE_TASK_ID,
                         TRACE_PROJECT_ROOT. Cursor print/--write keeps DF-22 reload tip;
                         confirm with trace_version.
-  changes capture [--since <oid>] [--all]
-                        Promote indexed VCS commits into changes (meaningful paths
-                        only unless --all); JSON array on stdout
-  changes compare --from <oid> --to <oid>
-                        Compare project states; JSON on stdout
-  changes list [--task <uuid>] [--limit N]
-                        List recent changes newest-first; JSON array on stdout
-  changes record --task <id> [--commit <sha>] [--reason <text>] path [path...]
-                        Record a task-scoped change with explicit paths; JSON on stdout.
-                        Paths seed "test run" selection; --commit marks RECORDED,
-                        otherwise the change stays OPEN
-  changes show <change-id>
-                        Show one change and path refs (no file content); JSON on stdout
-  changes similar --path <prefix> | --kind <kind> [--limit N]
-                        Query historical changes similar by path prefix or change kind; JSON on stdout
   record --type <type> (--task <id> | --entity-type <t> --entity-id <id> | --session <id>)
                         Flight recorder: append one agent action (tool.call|
                         command.run|file.edited|session.started|session.ended|
