@@ -179,6 +179,13 @@ func (s *Service) RecordEvent(ctx context.Context, in RecordInput) (RecordedEven
 	if err != nil {
 		return RecordedEvent{}, err
 	}
+	// Observed-affects: a reported file edit auto-links the touched
+	// paths to their governing decisions.
+	if typ == EventFileEdited {
+		if err := s.ObserveTouchedPaths(ctx, payloadPaths(payload), "record", payloadCommit(payload)); err != nil {
+			return RecordedEvent{}, err
+		}
+	}
 	return recordedEvent(ev), nil
 }
 

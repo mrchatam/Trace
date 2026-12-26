@@ -17,6 +17,15 @@ govern via `applies_to` path globs, and changeable only through a
 recorded protocol with explicit authority — some decisions only the
 user may change, others an agent may supersede on its judgement with
 recorded why. Binding, not frozen; silent drift is the failure mode.
+
+This is not only a record of the user's decisions. **Agents record
+their own decisions too** — the choices they make while shaping and
+building the project, with the why and the how — so their decisions
+stay consistent across the whole project even when the agent or the
+session changes. A new session (or a different agent) reads the
+governing rules and their reasons before editing, instead of
+re-deciding, contradicting, or silently undoing what a previous
+agent settled.
 It is deliberately **not** another general knowledge graph or
 agent-memory system: a registry plus a compiler, not retrieval.
 
@@ -145,6 +154,7 @@ trace rules --for app/admin/signup/page.tsx
 trace record --type tool.call --task <task-id> --actor my-agent --session s1 \
   --summary "read auth/session.go" --payload '{"tool":"read","path":"auth/session.go"}'
 trace timeline --task <task-id>
+trace impact report --decision <decision-id>  # declared applies_to vs observed files
 
 trace gate --task <task-id> --for edit --path auth/session.go
 trace index
@@ -152,6 +162,15 @@ trace search cookie
 trace context <task-id>
 trace why task <task-id>
 ```
+
+**Observed affects:** when a `file.edited` record carries
+`path`/`paths` (plus optional `commit`), or an edit gate passes for
+paths, Trace auto-logs those files against every governing decision
+(deduped, first/last seen + touch count). `trace impact report`
+shows declared `applies_to` next to observed files/count, and
+supersede/propose output warns with the observed blast radius.
+Limit: only reported/gated touches are observed — silent edits stay
+invisible, so observed is a floor, not the full blast radius.
 
 Capture defaults (`.trace/config.json`, local to the checkout — not
 part of the seed graph) so recording does not mean repeating

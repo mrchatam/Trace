@@ -64,6 +64,11 @@ type ImpactReportResult struct {
 	OverallUncertainty string
 	HasUnknown         bool
 	Incomplete         bool
+	// DeclaredAppliesTo is intent; ObservedFiles is what was actually
+	// touched under this decision (reported/gated touches only).
+	DeclaredAppliesTo []string
+	ObservedFiles     []store.DecisionObservedFile
+	ObservedCount     int
 }
 
 // NormalizeImpactClass returns a valid impact class. Empty and unknown fail closed.
@@ -331,8 +336,19 @@ func (s *Service) ImpactReport(ctx context.Context, decisionID string) (ImpactRe
 		affects = []store.EntityLink{}
 	}
 
+	declared, err := s.store.DecisionScopesFor(decisionID)
+	if err != nil {
+		return ImpactReportResult{}, err
+	}
+	observed, err := s.store.ListDecisionObservedFiles(decisionID)
+	if err != nil {
+		return ImpactReportResult{}, err
+	}
 	return ImpactReportResult{
 		Decision:           dec,
+		DeclaredAppliesTo:  declared,
+		ObservedFiles:      observed,
+		ObservedCount:      len(observed),
 		AffectedTaskIDs:    taskIDs,
 		AffectsTaskLinks:   affects,
 		Findings:           findings,
