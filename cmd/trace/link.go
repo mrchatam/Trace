@@ -41,12 +41,23 @@ func cmdLink(root string, args []string) int {
 		return exitFail
 	}
 	defer st.Close()
+	switch rel {
+	case "goal-task", "decision-task", "discovery-plan-change", "discovery-mentions-task",
+		"claim-evidence", "scope-member", "scope_member", "api-contract", "api_contract",
+		"implements", "blocks":
+	default:
+		fmt.Fprintf(os.Stderr, "link: unknown rel %q\n", rel)
+		return exitUsage
+	}
 	svc := domain.New(st)
 	ctx := context.Background()
-	if code := failCLIDenied(svc, "link", "link"); code != exitOK {
-		return code
-	}
 	meta := domain.LinkMeta{SourceType: *sourceType}
+	fromID, toID, err := svc.ResolveLinkEndpoints(rel, *from, *to)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "link: %v\n", err)
+		return exitFail
+	}
+	*from, *to = fromID, toID
 
 	switch rel {
 	case "goal-task":

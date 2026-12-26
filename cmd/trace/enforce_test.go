@@ -13,28 +13,62 @@ import (
 	"github.com/mrchatam/Trace/internal/store"
 )
 
+func addGoalForTest(t *testing.T, dir, title string) string {
+	t.Helper()
+	out := captureStdout(t, func() int {
+		return run([]string{"-C", dir, "add", "goal", "--title", title})
+	})
+	var res map[string]any
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &res); err != nil {
+		t.Fatalf("goal json: %v (%s)", err, out)
+	}
+	return res["id"].(string)
+}
+
+func addTaskForTest(t *testing.T, dir, goalID, title string) string {
+	t.Helper()
+	args := []string{"-C", dir, "add", "task", "--title", title}
+	if goalID != "" {
+		args = append(args, "--goal-id", goalID)
+	}
+	out := captureStdout(t, func() int {
+		return run(args)
+	})
+	var res map[string]any
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &res); err != nil {
+		t.Fatalf("task json: %v (%s)", err, out)
+	}
+	return res["id"].(string)
+}
+
+// writeUnindexedFile creates index drift so the done gate refuses.
+func writeUnindexedFile(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, "late.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writeTraceConfig(t *testing.T, root, content string) {
+	t.Helper()
+	dir := filepath.Join(root, ".trace")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func setupVerificationDebtFixture(t *testing.T, dir string) (goalID, taskID string) {
 	t.Helper()
 	if code := run([]string{"-C", dir, "init"}); code != exitOK {
 		t.Fatalf("init: %d", code)
 	}
-	goalID = addGoalForLoopTest(t, dir, "Goal")
-	taskID = addTaskForLoopTest(t, dir, goalID, "Debt task")
-	createCurrentDeepPlanForLoopTest(t, dir, goalID)
-	markPlanCritiquedForLoopTest(t, dir, taskID, goalID)
+	goalID = addGoalForTest(t, dir, "Goal")
+	taskID = addTaskForTest(t, dir, goalID, "Debt task")
+	// Plain goal+task fixture (no plan/deliberation machinery).
 
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	svc := domain.New(st)
-	if _, err := svc.CreateChange(context.Background(), domain.ChangeInput{
-		TaskID: taskID, GitCommit: "abc1234",
-		Paths: []domain.ChangePathInput{{Path: "main.go"}},
-	}); err != nil {
-		t.Fatal(err)
-	}
 	return goalID, taskID
 }
 
@@ -43,10 +77,8 @@ func setupCleanFullCycleFixture(t *testing.T, dir string) (goalID, taskID string
 	if code := run([]string{"-C", dir, "init"}); code != exitOK {
 		t.Fatalf("init: %d", code)
 	}
-	goalID = addGoalForLoopTest(t, dir, "Goal")
-	taskID = addTaskForLoopTest(t, dir, goalID, "Clean task")
-	createCurrentDeepPlanForLoopTest(t, dir, goalID)
-	markPlanCritiquedForLoopTest(t, dir, taskID, goalID)
+	goalID = addGoalForTest(t, dir, "Goal")
+	taskID = addTaskForTest(t, dir, goalID, "Clean task")
 
 	st, err := store.Open(dir)
 	if err != nil {
@@ -56,45 +88,6 @@ func setupCleanFullCycleFixture(t *testing.T, dir string) (goalID, taskID string
 	svc := domain.New(st)
 	ctx := context.Background()
 
-	if _, err := svc.CreateChange(ctx, domain.ChangeInput{
-		TaskID: taskID, GitCommit: "abc1234",
-		Paths: []domain.ChangePathInput{{Path: "main.go"}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.RecordTestOutcome(ctx, domain.TestOutcomeInput{
-		TaskID: taskID, TestName: "TestAll", TestStatus: store.TestStatusPass,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	ev, err := svc.CreateEvidence(ctx, domain.EvidenceInput{Title: "verify proof"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.RecordVerificationOutcome(ctx, domain.VerificationOutcomeInput{
-		TaskID:             taskID,
-		GoalID:             goalID,
-		VerificationStatus: store.VerificationStatusVerified,
-		EvidenceIDs:        []string{ev.ID},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	b, err := svc.CreateBaseline(ctx, domain.BaselineInput{
-		GitCommit: "abc1234", ScoresJSON: `{"correctness":0.99}`,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.RecordEvaluationOutcome(ctx, domain.EvaluationOutcomeInput{
-		TaskID: taskID, BaselineID: b.ID, ScoresJSON: `{"correctness":0.95}`,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.CreateReflection(ctx, domain.ReflectionInput{
-		TaskID: taskID, Summary: "cycle complete", UsefulTests: []string{"TestAll"},
-	}); err != nil {
-		t.Fatal(err)
-	}
 	dec, err := svc.CreateDecision(ctx, domain.DecisionInput{Title: "Architecture choice"})
 	if err != nil {
 		t.Fatal(err)
@@ -137,24 +130,6 @@ func assertTaskWorkState(t *testing.T, dir, taskID, want string) {
 	if task.WorkState != want {
 		t.Fatalf("work_state want %q got %q", want, task.WorkState)
 	}
-}
-
-func TestTransitionDoneEnforceBlocksVerificationDebt(t *testing.T) {
-	dir := t.TempDir()
-	_, taskID := setupVerificationDebtFixture(t, dir)
-	createReviewPassForTask(t, dir, taskID)
-
-	code, _, stderr := runCapture(t, []string{
-		"-C", dir, "transition", "--task", taskID, "--to", "DONE",
-		"--reason", "promote", "--as-operator", "--enforce",
-	})
-	if code != exitGateBlocked {
-		t.Fatalf("want blocked got %d stderr=%q", code, stderr)
-	}
-	if !strings.Contains(stderr, "verification_incomplete") {
-		t.Fatalf("stderr missing verification_incomplete: %q", stderr)
-	}
-	assertTaskWorkState(t, dir, taskID, store.WorkStateInProgress)
 }
 
 func TestTransitionDoneWithoutEnforceUnchanged(t *testing.T) {
@@ -216,21 +191,28 @@ func TestTransitionDoneEnforcePreservesAllowDone(t *testing.T) {
 }
 
 func TestTransitionDoneEnforceBlocksDespiteAllowDone(t *testing.T) {
+	// The gate (not deliberation phases) blocks DONE under --enforce when
+	// the index is smaller than the tree; --allow-done does not bypass it.
 	dir := t.TempDir()
 	_, taskID := setupVerificationDebtFixture(t, dir)
+	if err := os.WriteFile(filepath.Join(dir, "late.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if code := run([]string{"-C", dir, "transition", "--task", taskID, "--to", "IN_PROGRESS", "--reason", "start"}); code != exitOK {
 		t.Fatalf("IN_PROGRESS: %d", code)
 	}
-	code, _, _ := runCapture(t, []string{
+	code, _, stderr := runCapture(t, []string{
 		"-C", dir, "transition", "--task", taskID, "--to", "DONE",
 		"--reason", "escape", "--allow-done", "--enforce",
 	})
 	if code != exitGateBlocked {
-		t.Fatalf("want blocked got %d", code)
+		t.Fatalf("want blocked got %d stderr=%q", code, stderr)
+	}
+	if !strings.Contains(stderr, "index drift") {
+		t.Fatalf("stderr should name index drift: %q", stderr)
 	}
 	assertTaskWorkState(t, dir, taskID, store.WorkStateInProgress)
 }
-
 func TestTransitionDoneEnforceIgnoredForNonDone(t *testing.T) {
 	dir := t.TempDir()
 	_, taskID := setupVerificationDebtFixture(t, dir)
@@ -270,6 +252,9 @@ func TestTransitionDoneEnforceStderrHint(t *testing.T) {
 	dir := t.TempDir()
 	_, taskID := setupVerificationDebtFixture(t, dir)
 	createReviewPassForTask(t, dir, taskID)
+	if err := os.WriteFile(filepath.Join(dir, "late.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	code, stdout, stderr := runCapture(t, []string{
 		"-C", dir, "transition", "--task", taskID, "--to", "DONE",
@@ -284,11 +269,10 @@ func TestTransitionDoneEnforceStderrHint(t *testing.T) {
 	if strings.TrimSpace(stdout) != "" {
 		t.Fatalf("blocked enforce must not emit success JSON on stdout: %q", stdout)
 	}
-	if !strings.Contains(stderr, "verification") {
+	if !strings.Contains(stderr, "index drift") {
 		t.Fatalf("stderr should contain violation hint: %q", stderr)
 	}
 }
-
 func TestHelpIncludesTransitionEnforce(t *testing.T) {
 	out := captureStdout(t, func() int {
 		return run([]string{"help"})
@@ -296,8 +280,8 @@ func TestHelpIncludesTransitionEnforce(t *testing.T) {
 	if !strings.Contains(out, "--enforce") {
 		t.Fatalf("help missing --enforce: %q", out)
 	}
-	if !strings.Contains(out, "GateForDone") || !strings.Contains(out, "transition") {
-		if !strings.Contains(out, "deliberation gate") {
+	if !strings.Contains(out, "gate") || !strings.Contains(out, "transition") {
+		if !strings.Contains(out, "gate") {
 			t.Fatalf("help missing transition enforce docs: %q", out)
 		}
 	}
@@ -342,66 +326,6 @@ func TestSeedExportStrictWithoutEnforceExitZero(t *testing.T) {
 	}
 }
 
-func TestSeedExportStrictEnforceBlocksOpenRegression(t *testing.T) {
-	dir := t.TempDir()
-	if code := run([]string{"-C", dir, "init"}); code != exitOK {
-		t.Fatalf("init: %d", code)
-	}
-	goalID := addGoalForLoopTest(t, dir, "Goal")
-	taskID := addTaskForLoopTest(t, dir, goalID, "Reg task")
-	createCurrentDeepPlanForLoopTest(t, dir, goalID)
-
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	svc := domain.New(st)
-	ctx := context.Background()
-	b, err := svc.CreateBaseline(ctx, domain.BaselineInput{
-		GitCommit: "abc1234", ScoresJSON: `{"correctness":0.99}`,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	evalOut, err := svc.RecordEvaluationOutcome(ctx, domain.EvaluationOutcomeInput{
-		TaskID: taskID, BaselineID: b.ID, ScoresJSON: `{"correctness":0.50}`,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = st.Close()
-
-	env := map[string]any{
-		"schema_version": "trace.loop.apply.v1",
-		"apply_id":       "ffffffff-ffff-4fff-8fff-ffffffffffff",
-		"seed":           map[string]any{"task_id": taskID, "goal_id": goalID},
-		"writes": map[string]any{
-			"discoveries": []any{}, "plan_changes": []any{}, "spawned_tasks": []any{},
-			"regressions": []map[string]any{{
-				"source_kind": "evaluation", "source_id": evalOut.ID, "task_id": taskID,
-			}},
-		},
-	}
-	writeJSON(t, filepath.Join(dir, "reg.json"), env)
-	if code := run([]string{"-C", dir, "loop", "apply", "--in", filepath.Join(dir, "reg.json")}); code != exitOK {
-		t.Fatalf("apply regression: %d", code)
-	}
-
-	outPath := filepath.Join(dir, "reg-out.json")
-	code, stdout, stderr := runCapture(t, []string{
-		"-C", dir, "seed", "export", "-o", outPath, "--strict", "--enforce",
-	})
-	if code != exitGateBlocked {
-		t.Fatalf("want blocked got %d stdout=%q stderr=%q", code, stdout, stderr)
-	}
-	if _, err := os.Stat(outPath); err == nil {
-		t.Fatal("out file must not be written on regression enforce block")
-	}
-	if !strings.Contains(stderr, "open_regression") && !strings.Contains(stderr, "regression") {
-		t.Fatalf("stderr should mention regression: %q", stderr)
-	}
-}
-
 func p26ExportSnippetPath(t *testing.T) string {
 	t.Helper()
 	_, file, _, ok := runtime.Caller(0)
@@ -430,8 +354,8 @@ func TestSeedExportStrictBlockingOrphanDiscoverySingleHonestyViolation(t *testin
 	if code := run([]string{"-C", dir, "init"}); code != exitOK {
 		t.Fatalf("init: %d", code)
 	}
-	goalID := addGoalForLoopTest(t, dir, "Goal")
-	_ = addTaskForLoopTest(t, dir, goalID, "Task")
+	goalID := addGoalForTest(t, dir, "Goal")
+	_ = addTaskForTest(t, dir, goalID, "Task")
 
 	st, err := store.Open(dir)
 	if err != nil {
@@ -580,45 +504,23 @@ func TestSeedExportEnforceRequiresStrict(t *testing.T) {
 
 func TestSeedExportStrictTaskFilter(t *testing.T) {
 	dir := t.TempDir()
-	if code := run([]string{"-C", dir, "init"}); code != exitOK {
-		t.Fatalf("init: %d", code)
-	}
+	_, cleanID := setupCleanFullCycleFixture(t, dir)
 
-	debtGoal := addGoalForLoopTest(t, dir, "Debt goal")
-	debtID := addTaskForLoopTest(t, dir, debtGoal, "Debt")
-	createCurrentDeepPlanForLoopTest(t, dir, debtGoal)
-	markPlanCritiquedForLoopTest(t, dir, debtID, debtGoal)
-
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	svc := domain.New(st)
-	if _, err := svc.CreateChange(context.Background(), domain.ChangeInput{
-		TaskID: debtID, GitCommit: "abc1234",
-		Paths: []domain.ChangePathInput{{Path: "main.go"}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	_ = st.Close()
-
-	cleanGoal, cleanID := setupCleanFullCycleFixture(t, dir)
-
-	code, _, _ := runCapture(t, []string{
-		"-C", dir, "seed", "export", "--strict", "--task", debtID, "--enforce",
-	})
-	if code != exitGateBlocked {
-		t.Fatalf("debt task filter want blocked got %d", code)
-	}
-
+	// Export gate is existence-only now (no deliberation phases): an
+	// existing task passes, an unknown task filter is an error.
 	code, _, stderr := runCapture(t, []string{
 		"-C", dir, "seed", "export", "--strict", "--task", cleanID, "--enforce",
 	})
 	if code != exitOK {
-		t.Fatalf("clean task filter want exitOK got %d stderr=%q (cleanGoal=%s debtGoal=%s)", code, stderr, cleanGoal, debtGoal)
+		t.Fatalf("existing task filter want exitOK got %d stderr=%q", code, stderr)
+	}
+	code, _, _ = runCapture(t, []string{
+		"-C", dir, "seed", "export", "--strict", "--task", "no-such-task", "--enforce",
+	})
+	if code == exitOK {
+		t.Fatal("unknown task filter must fail")
 	}
 }
-
 func TestHelpIncludesSeedExportStrict(t *testing.T) {
 	out := captureStdout(t, func() int {
 		return run([]string{"help"})
@@ -635,6 +537,7 @@ func TestTransitionDoneConfigWarnWithoutFlag(t *testing.T) {
 	dir := t.TempDir()
 	_, taskID := setupVerificationDebtFixture(t, dir)
 	createReviewPassForTask(t, dir, taskID)
+	writeUnindexedFile(t, dir)
 	writeTraceConfig(t, dir, `{"enforce":"warn"}`)
 
 	code, _, stderr := runCapture(t, []string{
@@ -654,6 +557,7 @@ func TestTransitionDoneConfigStrictWithoutFlag(t *testing.T) {
 	dir := t.TempDir()
 	_, taskID := setupVerificationDebtFixture(t, dir)
 	createReviewPassForTask(t, dir, taskID)
+	writeUnindexedFile(t, dir)
 	writeTraceConfig(t, dir, `{"enforce":"strict"}`)
 
 	code, _, stderr := runCapture(t, []string{

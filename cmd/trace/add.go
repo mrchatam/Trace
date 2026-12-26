@@ -26,9 +26,18 @@ func cmdAdd(root string, args []string) int {
 	sourceType := fs.String("source-type", "", "provenance source_type")
 	confidence := fs.Float64("confidence", 0, "provenance confidence")
 	status := fs.String("status", "", "provenance status")
-	goalID := fs.String("goal-id", "", "goal id (task only)")
+	goalID := fs.String("goal-id", "", "goal ref: short id G<n>, UUID/prefix, or exact title (task only)")
 	fromDiscovery := fs.String("from-discovery", "", "promote BLOCKING discovery id into a linked task (task only)")
 	severity := fs.String("severity", "", "discovery severity: INFO|PLAN_AFFECTING|BLOCKING (default INFO)")
+	// Decision governance flags (decision only; delegates to Decide).
+	rule := fs.String("rule", "", "enforceable rule statement (decision only, required)")
+	why := fs.String("why", "", "rationale (decision only; default: --body)")
+	parent := fs.String("parent", "", "parent decision ref: short id D<n>, UUID/prefix, or exact title (decision only)")
+	layer := fs.Int("layer", -1, "layer (decision only; default parent+1 or 0)")
+	authority := fs.String("authority", "", "user|agent|provisional (decision only)")
+	by := fs.String("by", "", "claimed actor: user[:name]|agent[:name] (decision only)")
+	var appliesTo stringListFlag
+	fs.Var(&appliesTo, "applies-to", "path glob this decision governs (decision only, repeatable)")
 	if err := fs.Parse(args[1:]); err != nil {
 		return exitUsage
 	}
@@ -48,13 +57,14 @@ func cmdAdd(root string, args []string) int {
 		return exitFail
 	}
 	defer st.Close()
-	svc := domain.New(st)
-	ctx := context.Background()
-	if code := failCLIDenied(svc, "add", "add"); code != exitOK {
-		return code
+	svc, err := domain.NewForProject(st, abs)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "add: %v\n", err)
+		return exitFail
 	}
+	ctx := context.Background()
 
-	var outID, outType string
+	var outID, outType, outShortID string
 	switch kind {
 	case "goal":
 		g, err := svc.CreateGoal(ctx, domain.GoalInput{
@@ -65,7 +75,7 @@ func cmdAdd(root string, args []string) int {
 			fmt.Fprintf(os.Stderr, "add: %v\n", err)
 			return exitFail
 		}
-		outID, outType = g.ID, domain.EntityGoal
+		outID, outType, outShortID = g.ID, domain.EntityGoal, g.ShortID
 	case "task":
 		if strings.TrimSpace(*fromDiscovery) != "" {
 			taskID, _, err := svc.PromoteBlockingDiscovery(ctx, *fromDiscovery, *goalID)
@@ -74,6 +84,9 @@ func cmdAdd(root string, args []string) int {
 				return exitFail
 			}
 			outID, outType = taskID, domain.EntityTask
+			if t, err := svc.GetTask(ctx, taskID); err == nil {
+				outShortID = t.ShortID
+			}
 			break
 		}
 		var gid *string
@@ -81,26 +94,56 @@ func cmdAdd(root string, args []string) int {
 			g := *goalID
 			gid = &g
 		}
+		actor := *by
+		if actor == "" {
+			if cfg, code := loadCaptureConfig(root, "add task"); code == exitOK {
+				actor = cfg.Actor
+			}
+		}
 		t, err := svc.CreateTask(ctx, domain.TaskInput{
 			ID: *id, GoalID: gid, Title: *title, Body: *body,
 			SourceType: *sourceType, Confidence: *confidence, Status: *status,
+			Actor: actor,
 			// WorkState omitted → PENDING; use transition for DONE
 		})
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "add: %v\n", err)
 			return exitFail
 		}
-		outID, outType = t.ID, domain.EntityTask
+		outID, outType, outShortID = t.ID, domain.EntityTask, t.ShortID
 	case "decision":
-		d, err := svc.CreateDecision(ctx, domain.DecisionInput{
-			ID: *id, Title: *title, Body: *body,
-			SourceType: *sourceType, Confidence: *confidence, Status: *status,
+		// Decisions are governed rules, not bare entities: route through
+		// Decide so authority/lifecycle/scopes are always recorded.
+		if strings.TrimSpace(*rule) == "" {
+			fmt.Fprintf(os.Stderr, "add decision: --rule is required; decisions are governed rules — use `trace decide \"<title>\" --rule \"…\" --why \"…\" --by user|agent` (or add decision with --rule/--why/--parent/--layer/--authority/--applies-to/--by)\n")
+			return exitUsage
+		}
+		rationale := *why
+		if rationale == "" {
+			rationale = *body
+		}
+		in := domain.DecideInput{
+			ID: *id, Title: *title, Rule: *rule, Why: rationale,
+			ParentID: *parent, Authority: *authority,
+			AppliesTo: appliesTo, Actor: *by,
+		}
+		if *layer >= 0 {
+			in.Layer = layer
+		}
+		cfg, code := loadCaptureConfig(root, "add decision")
+		if code != exitOK {
+			return code
+		}
+		in.Actor, in.Authority, in.AppliesTo = cfg.ApplyDecisionDefaults(in.Actor, in.Authority, in.AppliesTo)
+		in.Proof = signUserAction(root, domain.UserAction{
+			Action: "decide", Actor: in.Actor, Title: in.Title, Rule: in.Rule, Why: in.Why,
 		})
+		d, err := svc.Decide(ctx, in)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "add: %v\n", err)
 			return exitFail
 		}
-		outID, outType = d.ID, domain.EntityDecision
+		outID, outType, outShortID = d.ID, domain.EntityDecision, d.ShortID
 	case "assumption":
 		a, err := svc.CreateAssumption(ctx, domain.AssumptionInput{
 			ID: *id, Title: *title, Body: *body,
@@ -161,7 +204,11 @@ func cmdAdd(root string, args []string) int {
 		return exitUsage
 	}
 
+	out := map[string]any{"ok": true, "type": outType, "id": outID}
+	if outShortID != "" {
+		out["short_id"] = outShortID
+	}
 	enc := json.NewEncoder(os.Stdout)
-	_ = enc.Encode(map[string]any{"ok": true, "type": outType, "id": outID})
+	_ = enc.Encode(out)
 	return exitOK
 }

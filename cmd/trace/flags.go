@@ -96,3 +96,24 @@ func mergeServeProjectRoot(projectRoot *string, globalRoot, override string) err
 	}
 	return fmt.Errorf("conflicting project roots %q and %q (use one of -C, --project, or --root)", absCur, absOver)
 }
+
+// stripJSONFlag removes --json/-json (incl. =true/=false) for commands
+// whose output is already JSON by default, so --json is accepted
+// uniformly across the CLI. Governance commands and timeline define
+// their own --json (it switches human -> JSON) and are exempt in run().
+// A literal "--" terminator stops stripping.
+func stripJSONFlag(args []string) []string {
+	out := args[:0:0]
+	for i, a := range args {
+		if a == "--" {
+			out = append(out, args[i:]...)
+			break
+		}
+		if a == "--json" || a == "-json" ||
+			strings.HasPrefix(a, "--json=") || strings.HasPrefix(a, "-json=") {
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
+}

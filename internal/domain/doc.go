@@ -15,7 +15,6 @@
 //   - decision_affects_task
 //   - discovery_causes_plan_change
 //   - review_judges_task (Review → Task; DONE requires linked PASS unless escape hatch)
-//   - review_judges_scope (Review → plan_scope; recording only, does not gate DONE)
 //
 // Optional documented rels: claim_has_evidence, review_cites_evidence,
 // discovery_mentions_task (DF-42; discovery→task attribution for multi-goal DPC).
@@ -27,9 +26,9 @@
 //   - implements (task/decision → task; ≠ change_implements_decision)
 //   - blocks (task → task; ≠ uncertainty_blocks_task)
 //
-// Thin scope records live in scopes (not plan_scopes).//
+// Thin scope records live in scopes.
 // Events (DR-EVT): entity.created, entity.linked, task.transition, review.result,
-// deliberation.transition (Phase 20 S01; payload on seed task).
+// assumption.invalidated, decision.reconsider, plus recorder events.
 // Residuals are structured tracking hooks on reviews (not VerifiedFact).
 //
 // Decision impact (manual/planted; DR-NOIMP): findings + alternatives tables via
@@ -41,6 +40,5 @@
 // do not. Hatch bypasses FAIL+PASS+operator. Actor string is never auth;
 // --as-operator / AllowOperatorDone is a conscious flag ≠ verified identity
 // (DF-44). Leaving DONE invalidates linked PASS reviews → UNCERTAIN.
-// MissingCapabilities nonempty blocks any transition unless
-// AllowMissingCapabilities. EvidenceIDs alone do not authorize DONE.
+// EvidenceIDs alone do not authorize DONE.
 package domain

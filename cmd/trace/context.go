@@ -7,7 +7,6 @@ import (
 	"os"
 
 	"github.com/mrchatam/Trace/internal/compiler"
-	"github.com/mrchatam/Trace/internal/domain"
 	"github.com/mrchatam/Trace/internal/retrieval"
 	"github.com/mrchatam/Trace/internal/store"
 )
@@ -15,7 +14,7 @@ import (
 func cmdContext(root string, args []string) int {
 	fs := flag.NewFlagSet("context", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	depth := fs.Int("depth", 1, "expand depth (1=TaskContext, 2=ExpandContext; max 2)")
+	depth := fs.Int("depth", 1, "provenance hops (1=direct links, 2=two hops; max 2)")
 	maxLayer := fs.Int("max-layer", 1, "progressive layer ceiling 1=L0–L1 (default), 2|3=opt-in deeper layers")
 	format := fs.String("format", "json", "json|markdown|both")
 	includeWhy := fs.Bool("include-why", false, "include why_trace")
@@ -58,9 +57,6 @@ func cmdContext(root string, args []string) int {
 		return exitFail
 	}
 	defer st.Close()
-	if code := failCLIDenied(domain.New(st), "context", "context"); code != exitOK {
-		return code
-	}
 
 	eng := retrieval.New(st)
 	if repo, rerr := tryOpenGit(abs, st); rerr == nil {

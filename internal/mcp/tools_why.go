@@ -16,7 +16,7 @@ import (
 type WhyInput struct {
 	Project    string `json:"project,omitempty" jsonschema:"optional project root override (else server -C / cwd)"`
 	EntityType string `json:"entity_type" jsonschema:"entity type (same vocabulary as trace why <type> <id>)"`
-	ID         string `json:"id" jsonschema:"entity UUID"`
+	ID         string `json:"id" jsonschema:"entity ref: short id D<n>/T<n>/G<n>, UUID, UUID prefix >=6 chars, or exact title"`
 }
 
 func (s *Server) toolWhy(ctx context.Context, _ *sdkmcp.CallToolRequest, in WhyInput) (*sdkmcp.CallToolResult, any, error) {
@@ -28,9 +28,6 @@ func (s *Server) toolWhy(ctx context.Context, _ *sdkmcp.CallToolRequest, in WhyI
 		return nil, nil, err
 	}
 	defer st.Close()
-	if err := assertMCPToolAllowed(ctx, st, "trace_why"); err != nil {
-		return nil, nil, err
-	}
 
 	eng := retrieval.New(st)
 	if repo, rerr := tryOpenGit(abs, st); rerr == nil {
@@ -42,7 +39,7 @@ func (s *Server) toolWhy(ctx context.Context, _ *sdkmcp.CallToolRequest, in WhyI
 	if err != nil {
 		return nil, nil, wrapToolErr("trace_why", err)
 	}
-	impact, err := domain.New(st).ImpactSummariesForWhySeed(ctx, retrieval.NormalizeEntityType(in.EntityType), in.ID)
+	impact, err := domain.New(st).ImpactSummariesForWhySeed(ctx, res.SeedType, res.SeedID)
 	if err != nil {
 		return nil, nil, wrapToolErr("trace_why", err)
 	}

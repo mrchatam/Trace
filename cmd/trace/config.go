@@ -1,0 +1,131 @@
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+	"strings"
+
+	"github.com/mrchatam/Trace/internal/config"
+)
+
+// trace config [--json]           show effective config + path
+// trace config set <field> <value>  write one field (empty clears)
+//
+// Capture defaults live in .trace/config.json so recording a decision
+// does not mean repeating --by/--applies-to/--authority every time:
+// explicit flag > config > built-in default.
+func cmdConfig(root string, args []string) int {
+	abs, err := resolveRoot(root)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "config: %v\n", err)
+		return exitFail
+	}
+	if len(args) > 0 && args[0] == "set" {
+		return cmdConfigSet(abs, args[1:])
+	}
+	fs := flag.NewFlagSet("config", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	asJSON := fs.Bool("json", false, "JSON output")
+	if err := fs.Parse(args); err != nil {
+		return exitUsage
+	}
+	if fs.NArg() != 0 {
+		fmt.Fprintf(os.Stderr, "usage: trace config [--json] | trace config set <field> <value> (see trace config --help)\n")
+		return exitUsage
+	}
+	cfg, exists, err := config.Load(abs)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%v\n", err)
+		return exitFail
+	}
+	return printConfig(abs, cfg, exists, *asJSON)
+}
+
+func cmdConfigSet(abs string, args []string) int {
+	// --json may trail the value: trace config set actor agent:x --json
+	asJSON := false
+	rest := args[:0:0]
+	for _, a := range args {
+		if a == "--json" || a == "-json" {
+			asJSON = true
+			continue
+		}
+		rest = append(rest, a)
+	}
+	if len(rest) != 2 {
+		fmt.Fprintf(os.Stderr, "usage: trace config set <actor|default_applies_to|default_authority|enforce> <value> (empty value '' clears; see trace config --help)\n")
+		return exitUsage
+	}
+	cfg, err := config.SetField(abs, rest[0], rest[1])
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%v\n", err)
+		// Unknown field / bad list is usage; invalid existing file or
+		// invalid value names the file/field and is operational.
+		if strings.Contains(err.Error(), "unknown field") || strings.Contains(err.Error(), "empty entry") {
+			return exitUsage
+		}
+		return exitFail
+	}
+	return printConfig(abs, cfg, true, asJSON)
+}
+
+func printConfig(abs string, cfg config.Config, exists, asJSON bool) int {
+	path := config.Path(abs)
+	if asJSON {
+		out := map[string]any{"ok": true, "path": path, "exists": exists, "config": cfg}
+		if err := json.NewEncoder(os.Stdout).Encode(out); err != nil {
+			fmt.Fprintf(os.Stderr, "config: %v\n", err)
+			return exitFail
+		}
+		return exitOK
+	}
+	fmt.Printf("path: %s\n", path)
+	if !exists {
+		fmt.Println("(no config file yet — set one with: trace config set actor agent:<name>)")
+	}
+	actor := cfg.Actor
+	if actor == "" {
+		actor = "(unset)"
+	}
+	applies := strings.Join(cfg.DefaultAppliesTo, ", ")
+	if applies == "" {
+		applies = "(unset)"
+	}
+	authority := cfg.DefaultAuthority
+	if authority == "" {
+		authority = "(unset — built-in: user decider=user; agent layer 0=user, deeper=agent)"
+	}
+	enforce := cfg.Enforce
+	if enforce == "" {
+		enforce = "off (default)"
+	}
+	fmt.Printf("actor: %s\n", actor)
+	fmt.Printf("default_applies_to: %s\n", applies)
+	fmt.Printf("default_authority: %s\n", authority)
+	fmt.Printf("enforce: %s\n", enforce)
+	identity := "claim mode (no user_public_key)"
+	if cfg.UserPublicKey != "" {
+		identity = "enforced (user_public_key set)"
+	}
+	fmt.Printf("user_identity: %s\n", identity)
+	return exitOK
+}
+
+// loadCaptureConfig reads config defaults for a capture command.
+// Invalid config is a hard error (printed here, exitFail): never
+// silently record under the wrong actor/authority.
+func loadCaptureConfig(root, cmd string) (config.Config, int) {
+	abs, err := resolveRoot(root)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: %v\n", cmd, err)
+		return config.Config{}, exitFail
+	}
+	cfg, _, err := config.Load(abs)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: %v\n", cmd, err)
+		return config.Config{}, exitFail
+	}
+	return cfg, exitOK
+}

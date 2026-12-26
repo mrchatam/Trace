@@ -97,7 +97,7 @@ func TestWarnIfTraceDirWithoutConfig(t *testing.T) {
 	var buf strings.Builder
 	config.WarnIfTraceDirWithoutConfig(dir, &buf)
 	out := buf.String()
-	if !strings.Contains(out, "config.json") || !strings.Contains(out, `"enforce": "warn"`) {
+	if !strings.Contains(out, "config.json") || !strings.Contains(out, "trace config set actor") {
 		t.Fatalf("stderr nudge missing expected substring: %q", out)
 	}
 }

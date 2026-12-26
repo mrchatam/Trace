@@ -131,37 +131,6 @@ func TestSearchResponseCarriesGraphSyncHonesty(t *testing.T) {
 	}
 }
 
-// TestExploreRejectsOutOfRange mirrors the trace_context validation model that
-// #158 asks trace_explore to copy.
-func TestExploreRejectsOutOfRange(t *testing.T) {
-	dir, ctx := searchFixture(t)
-	svc := domain.New(mustOpenStore(t, dir))
-	task, err := svc.CreateTask(ctx, domain.TaskInput{Title: "explore bounds task"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
-
-	for _, tc := range []struct {
-		name string
-		in   tracemcp.ExploreInput
-		want string
-	}{
-		{"negative limit", tracemcp.ExploreInput{TaskID: task.ID, Limit: -1}, "limit must be 1..64"},
-		{"negative max_nodes", tracemcp.ExploreInput{TaskID: task.ID, MaxNodes: -5}, "max_nodes must be 1.."},
-		{"negative depth", tracemcp.ExploreInput{TaskID: task.ID, Depth: -2}, "depth must be 1..8"},
-		{"unknown matcher", tracemcp.ExploreInput{TaskID: task.ID, Matcher: "regex"}, "matcher must be and or ops"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			tc.in.Project = dir
-			_, _, err := tracemcp.CallExplore(srv, ctx, tc.in)
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("want %q, got %v", tc.want, err)
-			}
-		})
-	}
-}
-
 func mustOpenStore(t *testing.T, dir string) *store.Store {
 	t.Helper()
 	st, err := store.Open(dir)

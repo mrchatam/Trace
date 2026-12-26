@@ -1,6 +1,7 @@
 package retrieval
 
 import (
+	"fmt"
 	"strings"
 	"time"
 
@@ -13,17 +14,14 @@ const (
 	ReasonExactPath              = "exact_path"
 	ReasonExactSymbol            = "exact_symbol"
 	ReasonFTSMatch               = "fts_match"
-	ReasonGraphLabelMatch        = "graph_label_match"
 	ReasonDirectTaskScope        = "direct_task_scope"
 	ReasonGoalHasTask            = "goal_has_task"
 	ReasonDecisionAffectsTask    = "decision_affects_task"
 	ReasonDiscoveryCausesPlanChg = "discovery_causes_plan_change"
 	ReasonClaimHasEvidence       = "claim_has_evidence"
 	ReasonReviewJudgesTask       = "review_judges_task"
-	ReasonReviewJudgesScope      = "review_judges_scope"
 	ReasonGraphNeighbor          = "graph_neighbor"
 	ReasonRecentEvent            = "recent_event"
-	ReasonDeliberationTransition = "deliberation_transition"
 	ReasonHistoricalVCS          = "historical_vcs"
 	ReasonBudgetDropped          = "budget_dropped" // debug/drops only — never on included items
 )
@@ -32,6 +30,7 @@ const (
 type Hit struct {
 	EntityType     string  `json:"entity_type"`
 	EntityID       string  `json:"entity_id"`
+	ShortID        string  `json:"short_id,omitempty"`
 	Title          string  `json:"title,omitempty"`
 	Excerpt        string  `json:"excerpt,omitempty"`
 	Path           string  `json:"path,omitempty"`
@@ -45,6 +44,7 @@ type Hit struct {
 type WhyStep struct {
 	EntityType     string `json:"entity_type"`
 	EntityID       string `json:"entity_id"`
+	ShortID        string `json:"short_id,omitempty"`
 	Title          string `json:"title,omitempty"`
 	ReasonCode     string `json:"reason_code"`
 	Detail         string `json:"detail,omitempty"`
@@ -67,6 +67,47 @@ type SearchOptions struct {
 	Limit   int
 	Intent  *IntentInput
 	Matcher store.MatchMode // zero value = MatchAnd (safe literal AND-join)
+	// Kind restricts hits: ""/all (default), decision, task, or symbol.
+	// Default (all) ranking is decisions-first: decision hits rank above
+	// other governance entities, which rank above file/symbol code hits
+	// (bm25 within a tier). Use Kind=symbol for code-symbol lookup.
+	Kind string
+}
+
+// Search kinds (wire vocabulary for CLI --kind / MCP kind).
+const (
+	SearchKindAll      = "all"
+	SearchKindDecision = "decision"
+	SearchKindTask     = "task"
+	SearchKindSymbol   = "symbol"
+)
+
+// ParseSearchKind validates a kind value; "" means all.
+func ParseSearchKind(s string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "", SearchKindAll:
+		return SearchKindAll, nil
+	case SearchKindDecision, SearchKindTask, SearchKindSymbol:
+		return strings.ToLower(strings.TrimSpace(s)), nil
+	default:
+		return "", fmt.Errorf("kind must be decision, task, symbol, or all, got %q", s)
+	}
+}
+
+type searchKindError struct{ s string }
+
+func (e *searchKindError) Error() string {
+	return "kind must be decision, task, symbol, or all, got \"" + e.s + "\""
+}
+
+// kindEntityTypes maps a parsed kind to FTS entity_type filter (nil = all).
+func kindEntityTypes(kind string) []string {
+	switch kind {
+	case SearchKindDecision, SearchKindTask, SearchKindSymbol:
+		return []string{kind}
+	default:
+		return nil
+	}
 }
 
 // MaxWhySteps is the hard cap on Why explanation steps (seed + expand + events).

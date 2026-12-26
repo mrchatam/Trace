@@ -213,6 +213,12 @@ func DefaultImpactDepth() int { return defaultImpactDepth }
 // table — and redirects a pasted path to the file: prefix — but resolution
 // itself never changes with the message.
 func (e *Engine) resolveSeed(typ, value string) (Hit, error) {
+	// UUID prefix / exact title (file path, symbol name) refs resolve too.
+	if resolved, err := e.store.ResolveRef(typ, value); err == nil {
+		value = resolved
+	} else if store.IsAmbiguousRef(err) {
+		return Hit{}, fmt.Errorf("retrieval: ImpactWalk: seed %s:%s: %w", typ, value, err)
+	}
 	h, err := e.lookupEntity(typ, value, ReasonExactID, 0, 1.0)
 	if err == nil {
 		return h, nil

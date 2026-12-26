@@ -1,61 +1,247 @@
 # Trace
 
-Local-first project knowledge graph and progressive planning for AI coding agents.
+Decision record + flight recorder for AI coding agents, local-first.
 
-Trace sits beside Git and your coding agent. It records **why** work exists, what the project currently believes, and how discoveries should change the next plan — then serves that back as bounded context (CLI, MCP, optional local GUI).
+Trace records **what was decided and what happened**: goals, tasks,
+decisions, assumptions, discoveries, claims, evidence and reviews in a
+versioned SQLite store under `.trace/`, plus an append-only event
+history. Agents report consequential actions as they happen
+(`trace record` / MCP `trace_record`); `trace timeline` reads the
+history back in insertion order. Trace does not capture transcripts or
+tool calls by itself — an action nobody reports is an action the
+recorder never saw.
 
-## Why Trace
+Decisions bind future agent work like rules: layered (skeleton →
+pages → contents → styles/architecture), scoped to the code they
+govern via `applies_to` path globs, and changeable only through a
+recorded protocol with explicit authority — some decisions only the
+user may change, others an agent may supersede on its judgement with
+recorded why. Binding, not frozen; silent drift is the failure mode.
 
-Coding agents see files and diffs. They usually do not see:
+This is not only a record of the user's decisions. **Agents record
+their own decisions too** — the choices they make while shaping and
+building the project, with the why and the how — so their decisions
+stay consistent across the whole project even when the agent or the
+session changes. A new session (or a different agent) reads the
+governing rules and their reasons before editing, instead of
+re-deciding, contradicting, or silently undoing what a previous
+agent settled.
+It is deliberately **not** another general knowledge graph or
+agent-memory system: a registry plus a compiler, not retrieval.
 
-- which goal or decision caused a change;
-- what assumptions are still load-bearing;
-- what evidence supports a “done” claim;
-- how a discovery should replan affected work;
-- which skills/tools/MCP servers a task actually needs.
+```bash
+trace decide "Unified auth, all hierarchies" \
+  --rule "one signup/login; roles are permissions, never separate auth flows" \
+  --why "one identity system" --authority user --by user:ali \
+  --applies-to 'auth/**' --applies-to 'app/**/signup*'
+trace rules --for app/admin/signup/page.tsx   # governing rules, ancestors first
+trace rules --core --write                    # always-on core rules into AGENTS.md
+trace decisions                               # skeleton tree by layer
+trace propose <decision-id> --why "enterprise client requires SAML" --by agent:claude
+trace accept <proposal-id> --by user:ali      # or reject, with reason recorded
+```
 
-Trace is that missing layer: a versioned SQLite graph under `.trace/`, with Git remaining the source-of-truth for history and content.
+Decisions, tasks and goals get human short ids at creation (`D1`, `T1`,
+`G1`, …), shown alongside their UUIDs in the tree/rules/tasks output.
+Everywhere an id is accepted — CLI flags/args and MCP tool fields — a
+short id, a UUID prefix of at least 6 chars, or an exact title also
+works; ambiguous refs error listing the candidates. Seed export/import
+preserves short ids (a collision with a different UUID in the target
+store assigns a fresh one and reports the remap in the import summary).
+
+An agent cannot directly supersede a user-authority decision, and
+cannot mint one either (it gets a proposal). When a decision changes,
+its descendants are flagged `needs_review` and the gate blocks edits
+under them until re-confirmed. A decision that no longer applies is
+retired (`trace decisions retire --why …`: leaves rules/core/gate,
+history kept); a mis-filed layer moves with the audited
+`trace decisions relayer`.
+
+Actor (`--by`) is a claimed string by default (`user`/`user:<name>`
+claims the user) — claim mode, fine for a solo checkout. Run
+`trace auth keygen` to enforce identity: it creates an ed25519
+keypair (private key at `~/.config/trace/user.key`, 0600, never in
+the repo; public key in `.trace/config.json` — commit the config so
+clones enforce it). From then on, user-authority actions (minting,
+superseding, retiring, re-layering, accepting/rejecting proposals
+that touch one) require a signature, signed transparently by the
+CLI/MCP when the key is available (`TRACE_USER_KEY` points at it);
+an unsigned `--by user` is rejected and agents propose instead.
+Whoever holds the private key is the user — harness identity, not
+PKI.
 
 ## Install
 
-**Requirements:** Go matching [`go.mod`](go.mod) (currently **1.26+**), plus a C toolchain for the full CLI (`CGO_ENABLED=1` — tree-sitter analyzers).
+CGO, honestly: the **`trace` binary requires CGO** (`CGO_ENABLED=1` plus a
+C compiler) because it links the tree-sitter analyzers — it does not build
+with `CGO_ENABLED=0`. **`trace-mcp` and the SQLite store are pure Go**
+(modernc.org/sqlite) and build with `CGO_ENABLED=0`. Release archives and
+`go install` below handle this for you; building from source needs the C
+compiler only for `trace`.
 
-The module is **not** published to the Go module proxy yet, so `go install …@latest` fails until a version is tagged. Build from a checkout:
+### Binary download
+
+Tagged releases publish archives at
+<https://github.com/mrchatam/Trace/releases> — one archive per platform
+containing both `trace` and `trace-mcp`, plus `checksums.txt`:
+
+```bash
+# example: linux/amd64, version 0.1.0 — adjust os/arch/version
+curl -LO https://github.com/mrchatam/Trace/releases/download/v0.1.0/trace_0.1.0_linux_amd64.tar.gz
+curl -LO https://github.com/mrchatam/Trace/releases/download/v0.1.0/checksums.txt
+sha256sum --check --ignore-missing checksums.txt
+tar -xzf trace_0.1.0_linux_amd64.tar.gz
+cp -f trace trace-mcp ~/.local/bin/   # or any dir on PATH
+trace version                          # → v0.1.0
+```
+
+Platforms: linux and darwin on amd64/arm64, windows on amd64 only
+(`.zip`, no windows/arm64). Each OS archive is built on a native runner.
+
+
+### go install
+
+Requires Go matching [`go.mod`](go.mod) (currently **1.26+**) and, for
+`trace`, a C compiler:
+
+```bash
+CGO_ENABLED=1 go install github.com/mrchatam/Trace/cmd/trace@latest
+CGO_ENABLED=0 go install github.com/mrchatam/Trace/cmd/trace-mcp@latest
+trace version   # → the installed module version, e.g. v0.1.0
+```
+
+`@latest` only resolves once a version tag exists; before that it fails
+with "no matching versions". A branch can be installed the same way once
+pushed, e.g. `…/cmd/trace@strip/decision-core` (branch installs report
+`0.0.0-dev`; only tagged installs report a release version).
+
+### Build from source
 
 ```bash
 git clone https://github.com/mrchatam/Trace.git
 cd Trace
-CGO_ENABLED=1 go build -o bin/trace ./cmd/trace
-CGO_ENABLED=1 go build -o bin/trace-mcp ./cmd/trace-mcp
+CGO_ENABLED=1 go build -o bin/trace ./cmd/trace        # needs a C compiler
+CGO_ENABLED=0 go build -o bin/trace-mcp ./cmd/trace-mcp # pure Go
 cp -f bin/trace bin/trace-mcp ~/.local/bin/   # or any dir on PATH
-./bin/trace version
+./bin/trace version   # → 0.0.0-dev+<short-commit> for a checkout build
 ```
 
-- Both `trace` and `trace-mcp` need **`CGO_ENABLED=1`** on tip (tree-sitter / analyzers). `CGO_ENABLED=0` fails to link language bindings.
-- Library packages that do not import analyzers remain buildable with `CGO_ENABLED=0`: `internal/store`, `internal/vcs`, `internal/gitcli`, `internal/deliberation`, `internal/langdetect`, `internal/indexwalk`, `internal/domain`.
-- No GitHub Releases yet — use the build above. See also [`docs/gui-quickstart.md`](docs/gui-quickstart.md) for PATH notes.
+`trace install …` configures agent/MCP/hook snippets; it does not put
+binaries on PATH.
 
-`trace install …` configures agent/MCP/hook snippets; it does **not** put binaries on PATH.
+### Cutting a release (maintainers)
+
+Create a semver tag/release; [`.github/workflows/release.yml`](.github/workflows/release.yml)
+builds each archive on a native runner for its OS (the CGO `trace` binary
+cannot cross-compile to darwin from Linux — no macOS SDK headers) and
+publishes archives + `checksums.txt` with the tag stamped into both
+binaries.
 
 ## 60-second quickstart
-
-From any project directory (Git optional but recommended):
 
 ```bash
 trace init
 # → creates .trace/trace.db (never project-root trace.db)
 
 trace add goal --title "Harden auth" --body "Close session gaps"
-# → {"id":"<goal-id>","ok":true,"type":"goal"}
-
 trace add task --title "Audit cookie flags" --goal-id <goal-id>
-# → {"id":"<task-id>","ok":true,"type":"task"}
+trace decide "Unified auth for all hierarchies" \
+  --rule "One signup/login flow; role differences are permissions." \
+  --why "One identity system" --authority user --by user:me \
+  --applies-to 'auth/**' --applies-to 'app/**/signup*'
+trace rules --for app/admin/signup/page.tsx
 
+trace record --type tool.call --task <task-id> --actor my-agent --session s1 \
+  --summary "read auth/session.go" --payload '{"tool":"read","path":"auth/session.go"}'
+trace timeline --task <task-id>
+trace impact report --decision <decision-id>  # declared applies_to vs observed files
+
+trace gate --task <task-id> --for edit --path auth/session.go
 trace index
 trace search cookie
 trace context <task-id>
-trace loop status --task <task-id>
+trace why task <task-id>
 ```
+
+**Observed affects:** when a `file.edited` record carries
+`path`/`paths` (plus optional `commit`), or an edit gate passes for
+paths, Trace auto-logs those files against every governing decision
+(deduped, first/last seen + touch count). `trace impact report`
+shows declared `applies_to` next to observed files/count, and
+supersede/propose output warns with the observed blast radius.
+Limit: only reported/gated touches are observed — silent edits stay
+invisible, so observed is a floor, not the full blast radius.
+
+Capture defaults (`.trace/config.json`, local to the checkout — not
+part of the seed graph) so recording does not mean repeating
+`--by`/`--applies-to`/`--authority` every time. Explicit flags win
+over config; config wins over built-in defaults. The same defaults
+apply to MCP `trace_decide` (action=decide), `trace_add`
+kind=decision and `trace_record` when fields are omitted. Invalid
+config is an error naming the file/field, never silently ignored.
+
+```bash
+trace config set actor agent:claude
+trace config set default_applies_to 'cmd/**,internal/**'
+trace config set default_authority agent   # user|agent|provisional
+trace config                               # effective config + path
+trace decide "Unified auth" --rule "one signup/login" --why "one identity"
+# ↑ actor/authority/applies_to from config; any flag overrides it.
+# Empty value clears a field: trace config set default_authority ''
+```
+
+Batch capture — a whole skeleton in one file, one command,
+all-or-nothing (validated first, one transaction; any error aborts
+with line/heading context and writes nothing):
+
+```bash
+trace decide --from-file decisions.md --dry-run   # validate + preview
+trace decide --from-file decisions.md             # → created D1, D2, …
+```
+
+```markdown
+## Unified auth, all hierarchies
+- rule: one signup/login; roles are permissions, never separate flows
+- why: one identity system
+- layer: 0
+- authority: user
+- applies-to: auth/**, app/**/signup*
+- by: user:ali
+
+## Admin is a role, not a realm
+- rule: admin screens check the admin role on the unified session
+- parent: Unified auth, all hierarchies
+- rel: constrains:Unified auth, all hierarchies
+```
+
+Fields: `rule` (required), `why`, `layer`, `authority`,
+`applies-to` (comma list, repeatable), `parent`, `rel` (`kind:ref`,
+repeatable), `by`, `propose`. `parent`/`rel` refs are short ids,
+UUID/prefix, exact titles of existing decisions, or the title of an
+earlier heading in the same file. Prose under a heading appends to
+`why`. Config defaults apply per entry (entry field > `--by`/
+`--authority`/`--applies-to` batch flags > config > built-in), and
+the agent→proposal rule applies as usual: an agent recording a
+user-authority decision gets a proposal, shown as such in dry-run.
+
+Capture extraction — mine candidates from artifacts that already
+exist, review them, then batch-import. Deterministic heuristics
+only (no LLM); `extract` never writes decisions:
+
+```bash
+trace extract --from-git HEAD~30..HEAD > decisions.md  # commits + diff stats
+trace extract --from-file AGENTS.md >> decisions.md    # markdown / ADR
+cat transcript.txt | trace extract --stdin --json      # or structured
+# edit/delete noise in decisions.md, then:
+trace decide --from-file decisions.md --dry-run
+```
+
+Signals: explicit choices (`decided`, `chose`, `use X instead of
+Y`), must/never/always rules, ADR Decision/Consequences sections,
+and feat/fix commits with a body. Each candidate carries an HTML
+comment with its source ref and confidence (high/medium/low);
+layer is a guess and authority defaults to `agent`, so an
+unreviewed import cannot mint a user-authority rule.
 
 Clone of a repo that commits `trace/graph.json`:
 
@@ -63,26 +249,68 @@ Clone of a repo that commits `trace/graph.json`:
 trace init
 trace seed import trace/graph.json
 trace index
-trace plan show
 trace why goal <id>
 trace context <task-id>
 ```
 
-After `seed import`, tasks are **PENDING** (default export omits reviews, transitions, and task `work_state`).
+After `seed import`, tasks are **PENDING** (default export omits
+reviews, transitions, and task `work_state`). Recorder history (events) is exported by default — a clone without
+it loses why decisions changed; opt out with
+`seed export --no-events` when payloads carry sensitive summaries.
+
+Plain `seed import` upserts: a record whose UUID already exists
+replaces the stored row. To union a seed into a store that has its own
+work — e.g. regenerating `trace/graph.json` from two diverged graphs —
+use `trace seed import --merge <file>`: identical records skip, new
+records insert (short ids preserved, collision remaps reported),
+links/relations/scopes/`applies_to` union, events are idempotent by
+id, and a same-UUID record with differing content is reported as a
+conflict (kind, id, short id, differing fields) with the stored row
+left unchanged. Non-conflicting records still apply, the summary JSON
+carries per-kind inserted/skipped/conflicts/remaps counts, and the
+exit code is nonzero when any conflict was reported.
+
+For reviewable diffs of the decision layer itself, export one
+markdown file per decision (ADR-style):
+
+```bash
+trace decisions export-files trace/decisions   # D1-unified-auth.md, …
+trace decisions import-files trace/decisions --dry-run
+trace decisions import-files trace/decisions --by user:ali
+```
+
+Each file carries frontmatter (`short_id`, `uuid`, `title`, `layer`,
+`authority`, `lifecycle`, `parent`, `applies_to`, `relations`,
+`needs_review`, `decided_by`, `created_at`, `superseded_by`) plus
+`## Rule` / `## Why` / `## Status` sections. Export is deterministic
+(sorted keys/lists, no export timestamp): re-exporting an unchanged
+store is byte-identical, and stale decision files in the directory
+are removed. Import merges like `seed import --merge`, never
+overwriting: match by uuid, then short id; identical files skip; a
+differing file is a reported conflict (stored row unchanged, exit
+nonzero — change decisions via `propose`/`supersede`, not by editing
+the file); new records insert preserving uuid/short id. Governance
+applies on create: restoring an accepted user-authority decision
+requires a user actor (`--by`, else the config actor), so an agent
+cannot mint a user-locked rule by importing a file. Hand-written
+files may omit uuid/short id/lifecycle and get `decide` defaults
+(agent + user authority → proposal).
+
+Decision files are a projection, not the canonical store: they carry
+decisions only — no tasks/goals/links, discoveries,
+findings/alternatives, reconsiderations, or flight-recorder events.
+`trace/graph.json` (seed export, events included) remains the
+canonical portable form; commit decision files alongside it when the
+reviewable per-decision diff is worth it.
 
 ## Surfaces
 
 | Surface | Binary / command | Role |
 |---------|------------------|------|
-| **CLI** | `trace` | Canonical operator interface (`init`, `add`, `index`, `search`, `context`, `loop`, `plan`, …) |
-| **MCP** | `trace-mcp` (stdio) | Same graph for **any MCP-capable coding agent** — tools `trace_why`, `trace_context`, `trace_search`, `trace_loop`, `trace_plan`, `trace_explore`, … (17 tools; confirm with `trace_version`) |
-| **HTTP / GUI** | `trace serve` / `trace gui` | **Opt-in** loopback API + embedded Explore SPA (default `127.0.0.1:7432`; not a daemon) |
+| **CLI** | `trace` | Canonical operator interface (`init`, `add`, `link`, `transition`, `review`, `gate`, `record`, `timeline`, `index`, `search`, `context`, `why`, `seed`, …) |
+| **MCP** | `trace-mcp` (stdio) | Same store for any MCP-capable coding agent — 15 tools (`trace_rules`, `trace_decide`, `trace_tasks`, `trace_context`, `trace_gate`, `trace_record`, `trace_timeline`, …; confirm with `trace_version`) |
 
 ### Wire Trace into your coding agent (MCP)
-
-Trace’s agent integration is **stdio MCP**, not a Cursor-only plugin. Any host that can launch an MCP server with a command + args can use `trace-mcp` the same way (Cursor, Claude Code, and other MCP clients).
-
-Universal config shape (print adapters emit this):
 
 ```json
 {
@@ -96,104 +324,72 @@ Universal config shape (print adapters emit this):
 }
 ```
 
-Prefer an **absolute** path to `trace-mcp`. After install or rebuild, **restart/reload the MCP connection** in your agent so you are not talking to a stale stdio process. Then call `trace_version` and confirm the identity matches your build.
+Prefer an absolute path to `trace-mcp`. After install or rebuild,
+restart/reload the MCP connection so you are not talking to a stale
+stdio process, then call `trace_version`.
 
-Shipped install adapters (helpers — same MCP server underneath):
+Install adapters (helpers — same MCP server underneath):
 
 ```bash
-# Detect what Trace can configure in this environment / project
 trace install detect
-
-# Cursor — prints snippet; --write merges into ~/.cursor/mcp.json (or --mcp-json)
-trace install cursor
-trace install cursor --write --bin /abs/path/to/trace-mcp
-
-# Claude Code — requires project marker (.claude/ or CLAUDE.md); --write → .claude/trace-mcp.json
-trace install claude
-trace install claude --write --bin /abs/path/to/trace-mcp
-
-# Optional: git post-commit / Cursor hook helpers
-trace install git-hook
-trace install cursor-hook
+trace install cursor [--write]
+trace install claude [--write]
+trace install cursor-hook   # preToolUse hook → trace gate --for edit
+trace install git-hook      # post-commit index/export fragments
 ```
 
-Other MCP hosts: paste the JSON above into that product’s MCP settings (or generate it with `trace install cursor` / `claude` and adapt the path). The protocol and tool names do not change.
+## The gate
 
-GUI (any project with `.trace/` — agent-agnostic):
+`trace gate --task <id> --for edit|done|export [--path <p>]` (MCP
+`trace_gate`) is the single enforcement entry point. It checks task
+existence, terminal state on edit, and index drift on done; review
+PASS / operator claim / `--allow-done` are enforced by
+`trace transition`. It also resolves the governing accepted decisions
+for the touched paths and returns them as `rules[]`, blocks when a
+governing decision is flagged `needs_review` (stale governance), and
+warns on pending proposals. It cannot judge semantic conflict from a
+path list — it surfaces the rules; following them is the agent's job,
+proposing changes is the escape hatch.
 
-```bash
-cd your-project && trace gui
-# headless twin: trace serve
-```
-
-Details: [`docs/gui-quickstart.md`](docs/gui-quickstart.md). See also `trace install --help` and `trace install detect`.
-
-## What it is / isn’t
+## What it is / isn't
 
 **Is**
 
-- Local-first knowledge + planning substrate for one project root (`-C` / cwd; no parent walk-up).
-- Hybrid retrieval: exact lookup, lexical **FTS**, graph-label traversal, temporal/history — **not** embedding/vector semantic search (deferred — **DR-NOSSEM**; do not expect `semantic_match`).
-- Progressive planning: coarse → deep near execution → replan from discoveries.
-- Evidence and independent review before DONE; provenance on inferred vs verified facts.
-- Portable causal graph via committed `trace/graph.json` (`.trace/` stays local/gitignored).
+- A local-first decision-governance record for one project root:
+  layered decisions as binding rules, change authority, proposal
+  protocol, `rules --for` compilation.
+- Explicit flight recorder: domain writes append events; agents
+  report their own actions.
+- Bounded context delivery (`context`, `why`, `search` — decisions-first; `explore` was removed, compose context+search+why)
+  over FTS + links — no embeddings.
+- Portable seed graph via committed `trace/graph.json`
+  (`.trace/` stays local/gitignored).
 
-**Isn’t**
+**Isn't**
 
-- A Git replacement, IDE, or coding-agent runtime.
-- Cloud SaaS, multi-tenant hosting, or always-on network daemon (HTTP/GUI is opt-in loopback).
-- Embedding/RAG semantic search (not shipped).
-- A claim that Jev or other external integrations are productized here.
+- A general knowledge graph / agent-memory product.
+- A planner, deliberation loop, or task orchestrator (removed).
+- A Git replacement, IDE, coding-agent runtime, cloud SaaS, or
+  always-on daemon. There is no HTTP/GUI surface.
 
-## Design principles (condensed)
+## Feature map
 
-- Progressive planning; discovery is normal and feeds the plan.
-- Evidence over assertions; implementation ≠ review identity.
-- Context minimization — smallest high-value packet first, expand on demand.
-- Hybrid FTS/graph/temporal retrieval (no embeddings yet — DR-NOSSEM).
-- Provenance everywhere; forward progression; human authority.
-- Capability-aware tasks; Git for history; incremental index updates.
+| Area | Surface |
+|------|---------|
+| Decisions | `decide`, `rules`, `decisions` (incl. `export-files`/`import-files`), `propose`, `supersede`, `accept`, `reject` / MCP `trace_decide`, `trace_rules` |
+| Recorder | `record`, `timeline` / MCP `trace_record`, `trace_timeline` |
+| Entities | `add`, `link`, `transition`, `review`, `tasks`, `graph infer` |
+| Gate | `gate` / MCP `trace_gate`; `--enforce` on transition + seed export |
+| Retrieval | `search` (decisions-first, `--kind`), `why`, `context` |
+| Index | `index` / `index status` / `index watch` |
+| Portable seed | `seed import\|export` → `trace/graph.json` |
+| Decision impact | `impact` (findings, alternatives, report, walk) |
+| Install | `install detect\|cursor\|claude\|cursor-hook\|git-hook` |
 
-## Feature map (shipped vs deeper docs)
-
-| Area | Shipped surface (examples) |
-|------|----------------------------|
-| Graph CRUD | `trace add`, `link`, `transition`, `review`, `tasks` |
-| Retrieval | `search`, `why`, `context`, `explore` / MCP `trace_explore` |
-| Loop / gates | `loop next\|apply\|status\|gate`, optional `--enforce` |
-| Planning | `plan create-coarse\|deep\|show\|bootstrap\|…` |
-| Index | `index` / `index status` / `index watch` (file-local incremental) |
-| Portable graph | `seed import\|export` → `trace/graph.json` |
-| Impact / caps | `impact`, `capability`, `agents recommend` |
-| Install adapters | `install detect\|cursor\|claude\|cursor-hook\|git-hook\|agents` (MCP helpers for multiple agents) |
-| Local HTTP/GUI | `serve`, `gui` (embedded SPA) |
-
-For command truth, prefer `trace --help` and MCP `Instructions` / `trace_version` over older blog-style docs.
-
-## Documentation map
-
-| Doc | What |
-|-----|------|
-| [`docs/TODO.md`](docs/TODO.md) | Execution board index (phase tables under `docs/TODO/`) |
-| [`docs/gui-quickstart.md`](docs/gui-quickstart.md) | Opt-in GUI / serve |
-| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Component boundaries |
-| [`docs/SECURITY.md`](docs/SECURITY.md) | Trust boundaries |
-| [`docs/PROJECT_MODEL.md`](docs/PROJECT_MODEL.md) | Entities, relations, provenance |
-| [`docs/RETRIEVAL_AND_CONTEXT.md`](docs/RETRIEVAL_AND_CONTEXT.md) | Retrieval strategy (incl. DR-NOSSEM) |
-| [`docs/ROADMAP.md`](docs/ROADMAP.md) | Roadmap / milestone gates |
-| [`PROJECT_DOCS_INDEX.md`](PROJECT_DOCS_INDEX.md) | Full doc index |
-| [`CONTRIBUTING.md`](CONTRIBUTING.md) | Dev rules, portable-graph export, dual-stack notes |
-| [`AGENTS.md`](AGENTS.md) | Agent entrypoint / phase focus |
-| [`LICENSE`](LICENSE) | Apache-2.0 |
-
-## Status
-
-Active research/engineering codebase: foundational graph, CLI, MCP, and opt-in local GUI are in use and under rapid iteration (multi-phase boards; see `AGENTS.md`). The validation bar is not “orchestrate many agents,” but:
-
-> Can an agent understand an unfamiliar repo, plan a bounded task, adapt when implementation discovers something new, and decide better with the project graph than with raw files alone?
-
-Expect sharp edges, evolving commands, and honest gaps. Read `trace --help` and the active phase board before assuming a feature exists.
+For command truth, prefer `trace --help` and MCP instructions /
+`trace_version` over older docs. Historical phase docs under `docs/`
+describe removed machinery and are kept as history, not spec.
 
 ## License
 
-Apache-2.0. Hosted/enterprise offerings may appear later without restricting the open-source core.
+Apache-2.0.

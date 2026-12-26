@@ -116,10 +116,11 @@ func (s *Service) LinkClaimEvidence(ctx context.Context, claimID, evidenceID str
 	if claimID == "" || evidenceID == "" {
 		return &ErrValidation{Msg: "claimID and evidenceID are required"}
 	}
-	if _, err := s.store.GetClaim(claimID); err != nil {
+	var err error
+	if claimID, err = s.resolve(EntityClaim, claimID); err != nil {
 		return err
 	}
-	if _, err := s.store.GetEvidence(evidenceID); err != nil {
+	if evidenceID, err = s.resolve(EntityEvidence, evidenceID); err != nil {
 		return err
 	}
 	meta = meta.withDefaults()
@@ -149,10 +150,18 @@ func (s *Service) LinkClaimEvidence(ctx context.Context, claimID, evidenceID str
 
 func (s *Service) GetClaim(ctx context.Context, id string) (store.Claim, error) {
 	_ = ctx
-	return s.store.GetClaim(id)
+	resolved, err := s.resolve(EntityClaim, id)
+	if err != nil {
+		return store.Claim{}, err
+	}
+	return s.store.GetClaim(resolved)
 }
 
 func (s *Service) GetEvidence(ctx context.Context, id string) (store.Evidence, error) {
 	_ = ctx
-	return s.store.GetEvidence(id)
+	resolved, err := s.resolve(EntityEvidence, id)
+	if err != nil {
+		return store.Evidence{}, err
+	}
+	return s.store.GetEvidence(resolved)
 }

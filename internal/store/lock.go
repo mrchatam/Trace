@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"time"
-
-	"golang.org/x/sys/unix"
 )
 
 // ErrLocked is returned when another process or open Store already holds
@@ -54,11 +52,11 @@ func acquireTraceLock(traceDir string) (*flockHandle, error) {
 	}
 	deadline := time.Now().Add(lockWaitBudget())
 	for {
-		err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB)
-		if err == nil {
+		locked, err := tryLock(f)
+		if locked {
 			return &flockHandle{f: f}, nil
 		}
-		if !errors.Is(err, unix.EWOULDBLOCK) && !errors.Is(err, unix.EAGAIN) {
+		if err != nil {
 			_ = f.Close()
 			return nil, fmt.Errorf("store: flock: %w", err)
 		}
@@ -80,7 +78,7 @@ func (h *flockHandle) release() error {
 	if h == nil || h.f == nil {
 		return nil
 	}
-	_ = unix.Flock(int(h.f.Fd()), unix.LOCK_UN)
+	unlock(h.f)
 	err := h.f.Close()
 	h.f = nil
 	return err

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -12,8 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrchatam/Trace/internal/domain"
-	"github.com/mrchatam/Trace/internal/retrieval"
 	"github.com/mrchatam/Trace/internal/store"
 )
 
@@ -187,25 +184,6 @@ func TestInitCreatesDB(t *testing.T) {
 	}
 }
 
-// TestInitWithAgentDefaults covers #103: one-shot init must not self-deadlock
-// on the exclusive store lock when seeding the harness catalog.
-func TestInitWithAgentDefaults(t *testing.T) {
-	dir := t.TempDir()
-	if code := run([]string{"-C", dir, "init", "--with-agent-defaults"}); code != exitOK {
-		t.Fatalf("init --with-agent-defaults exit %d want %d", code, exitOK)
-	}
-	listOut := captureStdout(t, func() int {
-		return run([]string{"-C", dir, "agents", "list"})
-	})
-	var items []any
-	if err := json.Unmarshal([]byte(listOut), &items); err != nil {
-		t.Fatalf("agents list json: %v\n%s", err, listOut)
-	}
-	if len(items) == 0 {
-		t.Fatalf("agents catalog empty after init --with-agent-defaults: %s", listOut)
-	}
-}
-
 func TestInitSucceedsOnUnbornGitHead(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not on PATH")
@@ -248,7 +226,7 @@ func TestCausalWhyContextRoundTrip(t *testing.T) {
 	taskID := taskRes["id"].(string)
 
 	decOut := captureStdout(t, func() int {
-		return run([]string{"-C", dir, "add", "decision", "--title", "Stdlib argv", "--id", "33333333-3333-3333-3333-333333333333"})
+		return run([]string{"-C", dir, "add", "decision", "--title", "Stdlib argv", "--rule", "stdlib argv only", "--by", "user", "--id", "33333333-3333-3333-3333-333333333333"})
 	})
 	var decRes map[string]any
 	_ = json.Unmarshal([]byte(strings.TrimSpace(decOut)), &decRes)
@@ -1009,7 +987,7 @@ func TestMigrateBackupAuthCLI(t *testing.T) {
 	out := captureStdout(t, func() int {
 		return run([]string{"-C", dir, "migrate", "status"})
 	})
-	if !strings.Contains(out, "embed_expected=29") || !strings.Contains(out, "max_applied=29") {
+	if !strings.Contains(out, "embed_expected=33") || !strings.Contains(out, "max_applied=33") {
 		t.Fatalf("migrate status: %q", out)
 	}
 
@@ -1126,11 +1104,10 @@ func TestTasksListAfterSeed(t *testing.T) {
 	if len(filt) != 1 || filt[0]["id"] != taskID {
 		t.Fatalf("filtered: %v", filt)
 	}
-	other := captureStdout(t, func() int {
-		return run([]string{"-C", dir, "tasks", "--goal", "cccccccc-cccc-cccc-cccc-cccccccccccc"})
-	})
-	if !tasksPageEmpty(other) {
-		t.Fatalf("unknown goal filter: %q", other)
+	// Unknown goal ref errors clearly (short-id resolver), not an
+	// authoritative empty list.
+	if code := run([]string{"-C", dir, "tasks", "--goal", "cccccccc-cccc-cccc-cccc-cccccccccccc"}); code == exitOK {
+		t.Fatalf("unknown goal filter: want failure")
 	}
 }
 
@@ -1237,35 +1214,6 @@ func TestAllowDoneWarnsOnStderr(t *testing.T) {
 	})
 	if !strings.Contains(stderr, "WARNING") || !strings.Contains(stderr, "allow-done") {
 		t.Fatalf("expected loud allow-done WARNING, got %q", stderr)
-	}
-	if !strings.Contains(stderr, "allow-missing-caps") && !strings.Contains(stderr, "missing capabilities") {
-		t.Fatalf("WARNING must mention missing-caps independence, got %q", stderr)
-	}
-}
-
-func TestCapabilityMissingRequiresTaskHint(t *testing.T) {
-	dir := t.TempDir()
-	if code := run([]string{"-C", dir, "init"}); code != exitOK {
-		t.Fatalf("init: %d", code)
-	}
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	old := os.Stderr
-	os.Stderr = w
-	code := run([]string{"-C", dir, "capability", "missing"})
-	_ = w.Close()
-	os.Stderr = old
-	if code != exitUsage {
-		t.Fatalf("want exitUsage, got %d", code)
-	}
-	buf := make([]byte, 1<<16)
-	n, _ := r.Read(buf)
-	_ = r.Close()
-	stderr := string(buf[:n])
-	if !strings.Contains(stderr, "usage:") || !strings.Contains(stderr, "trace tasks") {
-		t.Fatalf("expected usage + tasks hint, got %q", stderr)
 	}
 }
 
@@ -1375,102 +1323,6 @@ func TestSeedImportMissingEndpointsMessage(t *testing.T) {
 }
 
 // TestPlanShowSnakeCaseAndEmptyPhases locks DF-30/46: phases [] + tasks + snake_case.
-func TestPlanShowSnakeCaseAndEmptyPhases(t *testing.T) {
-	dir := t.TempDir()
-	if code := run([]string{"-C", dir, "init"}); code != exitOK {
-		t.Fatalf("init: %d", code)
-	}
-	goalID := "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
-	taskID := "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
-	if code := run([]string{"-C", dir, "add", "goal", "--title", "G", "--id", goalID}); code != exitOK {
-		t.Fatalf("add goal: %d", code)
-	}
-	if code := run([]string{"-C", dir, "add", "task", "--title", "T", "--id", taskID, "--goal-id", goalID}); code != exitOK {
-		t.Fatalf("add task: %d", code)
-	}
-	out := captureStdout(t, func() int {
-		return run([]string{"-C", dir, "plan", "show", "--goal", goalID})
-	})
-	if strings.Contains(out, `"GoalID"`) || strings.Contains(out, `"Phases"`) {
-		t.Fatalf("PascalCase keys leaked: %s", out)
-	}
-	var view map[string]any
-	if err := json.Unmarshal([]byte(out), &view); err != nil {
-		t.Fatalf("json: %v (%s)", err, out)
-	}
-	if view["goal_id"] != goalID {
-		t.Fatalf("goal_id: %v", view["goal_id"])
-	}
-	phases, ok := view["phases"].([]any)
-	if !ok {
-		t.Fatalf("phases must be array, got %T %v", view["phases"], view["phases"])
-	}
-	if phases == nil || len(phases) != 0 {
-		t.Fatalf("want empty phases [], got %#v", phases)
-	}
-	tasks, ok := view["tasks"].([]any)
-	if !ok || len(tasks) == 0 {
-		t.Fatalf("want nonempty tasks, got %#v", view["tasks"])
-	}
-	row, _ := tasks[0].(map[string]any)
-	if row["id"] != taskID || row["work_state"] == nil {
-		t.Fatalf("task row shape: %#v", row)
-	}
-}
-
-// TestPlanShowWithPhasesSnakeCase locks DF-46 nested phase/scope snake_case.
-func TestPlanShowWithPhasesSnakeCase(t *testing.T) {
-	dir := t.TempDir()
-	if code := run([]string{"-C", dir, "init"}); code != exitOK {
-		t.Fatalf("init: %d", code)
-	}
-	goalOut := captureStdout(t, func() int {
-		return run([]string{"-C", dir, "add", "goal", "--title", "G"})
-	})
-	var goalRes map[string]any
-	if err := json.Unmarshal([]byte(strings.TrimSpace(goalOut)), &goalRes); err != nil {
-		t.Fatalf("goal json: %v", err)
-	}
-	goalID := goalRes["id"].(string)
-	if code := run([]string{
-		"-C", dir, "plan", "create-coarse", "--goal", goalID,
-		"--phase", "P1", "--scope", "S1",
-	}); code != exitOK {
-		t.Fatalf("create-coarse: %d", code)
-	}
-	out := captureStdout(t, func() int {
-		return run([]string{"-C", dir, "plan", "show", "--goal", goalID})
-	})
-	var view map[string]any
-	if err := json.Unmarshal([]byte(out), &view); err != nil {
-		t.Fatalf("json: %v (%s)", err, out)
-	}
-	phases, ok := view["phases"].([]any)
-	if !ok || len(phases) != 1 {
-		t.Fatalf("phases: %#v", view["phases"])
-	}
-	ph, _ := phases[0].(map[string]any)
-	for _, key := range []string{"id", "title", "body", "ord", "status", "scopes"} {
-		if _, ok := ph[key]; !ok {
-			t.Fatalf("phase missing %q: %#v", key, ph)
-		}
-	}
-	scopes, _ := ph["scopes"].([]any)
-	if len(scopes) != 1 {
-		t.Fatalf("scopes: %#v", ph["scopes"])
-	}
-	sc, _ := scopes[0].(map[string]any)
-	for _, key := range []string{"id", "phase_id", "title", "ord", "status", "auto_replan_count"} {
-		if _, ok := sc[key]; !ok {
-			t.Fatalf("scope missing %q: %#v", key, sc)
-		}
-	}
-	if strings.Contains(out, `"PhaseID"`) || strings.Contains(out, `"AutoReplanCount"`) {
-		t.Fatalf("PascalCase nested keys: %s", out)
-	}
-}
-
-// TestReviewGetShowList locks DF-45 review get|show|list.
 func TestReviewGetShowList(t *testing.T) {
 	dir := t.TempDir()
 	if code := run([]string{"-C", dir, "init"}); code != exitOK {
@@ -1672,9 +1524,6 @@ func TestImpactWalkCLI(t *testing.T) {
 	if !strings.Contains(help, "walk") {
 		t.Fatalf("help missing walk: %q", help)
 	}
-	if !strings.Contains(help, "predict") || !strings.Contains(help, "compare") {
-		t.Fatalf("help missing predict/compare: %q", help)
-	}
 }
 
 // captureStderrAllowFail captures stderr without enforcing the exit code
@@ -1801,83 +1650,6 @@ func TestImpactWalkCLIPathSeed(t *testing.T) {
 		if resShape["ok"] != true {
 			t.Fatalf("shape %s must resolve: %#v", shape, resShape)
 		}
-	}
-}
-
-// TestImpactPredictCompareCLI covers C08 thin adapters.
-func TestImpactPredictCompareCLI(t *testing.T) {
-	dir := t.TempDir()
-	if code := run([]string{"-C", dir, "init"}); code != exitOK {
-		t.Fatalf("init: %d", code)
-	}
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	svc := domain.New(st)
-	lib, err := st.UpsertFile("lib.go", "hlib", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	imp, err := st.UpsertFile("imp.go", "himp", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.ReplaceFileImports("imp.go", []store.Import{{ImportedPath: "lib.go"}}); err != nil {
-		t.Fatal(err)
-	}
-	task, err := svc.CreateTask(context.Background(), domain.TaskInput{Title: "impact-cli"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	retrieval.WireDomainImpactWalker(svc, retrieval.New(st))
-	change, err := svc.CreateChange(context.Background(), domain.ChangeInput{
-		TaskID: task.ID,
-		Reason: "touch lib",
-		Paths:  []domain.ChangePathInput{{Path: "lib.go"}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = st.Close()
-
-	predictOut := captureStdout(t, func() int {
-		return run([]string{"-C", dir, "impact", "predict", "--change", change.ID, "--depth", "1"})
-	})
-	var predict map[string]any
-	if err := json.Unmarshal([]byte(strings.TrimSpace(predictOut)), &predict); err != nil {
-		t.Fatalf("predict json: %v (%s)", err, predictOut)
-	}
-	if predict["ok"] != true {
-		t.Fatalf("predict ok: %#v", predict)
-	}
-	blastKeys, _ := predict["blast_keys"].([]any)
-	if len(blastKeys) != 1 {
-		t.Fatalf("predict blast_keys: %#v", blastKeys)
-	}
-	if blastKeys[0].(string) != "file:"+imp.ID {
-		t.Fatalf("predict blast key: %#v", blastKeys[0])
-	}
-	_ = lib
-
-	compareOut := captureStdout(t, func() int {
-		return run([]string{"-C", dir, "impact", "compare", "--change", change.ID})
-	})
-	var compare map[string]any
-	if err := json.Unmarshal([]byte(strings.TrimSpace(compareOut)), &compare); err != nil {
-		t.Fatalf("compare json: %v (%s)", err, compareOut)
-	}
-	if compare["ok"] != true || compare["compared_at"] == "" {
-		t.Fatalf("compare: %#v", compare)
-	}
-	matched, _ := compare["matched"].([]any)
-	if len(matched) != 1 || matched[0].(string) != "file:"+imp.ID {
-		t.Fatalf("compare matched: %#v", matched)
-	}
-
-	failCode := run([]string{"-C", dir, "impact", "compare", "--change", "00000000-0000-0000-0000-000000000099"})
-	if failCode == exitOK {
-		t.Fatal("compare without prediction must fail")
 	}
 }
 
@@ -2051,7 +1823,7 @@ func TestImpactReportJSONSnakeCase(t *testing.T) {
 		t.Fatalf("init: %d", code)
 	}
 	decOut := captureStdout(t, func() int {
-		return run([]string{"-C", dir, "add", "decision", "--title", "Ship"})
+		return run([]string{"-C", dir, "add", "decision", "--title", "Ship", "--rule", "ship it", "--by", "user"})
 	})
 	var decRes map[string]any
 	if err := json.Unmarshal([]byte(strings.TrimSpace(decOut)), &decRes); err != nil {
@@ -2196,42 +1968,7 @@ func TestSeedExportRoundTrip(t *testing.T) {
     "kind":"AFFECTED_WORK",
     "body":"watch"
   }],
-  "alternatives": [],
-  "plan_phases": [{
-    "id":"` + phaseID + `",
-    "goal_id":"` + goalID + `",
-    "title":"Phase 1",
-    "body":"",
-    "ord": 0,
-    "status":"ACTIVE"
-  }],
-  "plan_scopes": [{
-    "id":"` + scopeID + `",
-    "phase_id":"` + phaseID + `",
-    "title":"Scope 1",
-    "body":"",
-    "ord": 0,
-    "status":"ACTIVE",
-    "auto_replan_count": 2
-  }],
-  "scope_deep_plans": [
-    {
-      "id":"` + deepOldID + `",
-      "scope_id":"` + scopeID + `",
-      "content_json":"{\"rev\":1}",
-      "status":"SUPERSEDED"
-    },
-    {
-      "id":"` + deepID + `",
-      "scope_id":"` + scopeID + `",
-      "content_json":"{\"rev\":2}",
-      "status":"ACTIVE"
-    }
-  ],
-  "goal_plan_state": [{
-    "goal_id":"` + goalID + `",
-    "current_scope_id":"` + scopeID + `"
-  }]
+  "alternatives": []
 }`
 	if err := os.WriteFile(seedPath, []byte(seed), 0o644); err != nil {
 		t.Fatal(err)
@@ -2240,9 +1977,21 @@ func TestSeedExportRoundTrip(t *testing.T) {
 		t.Fatalf("seed import: %d", code)
 	}
 
-	exported := captureStdout(t, func() int {
+	// Events travel by default now; denied-surface assertions run
+	// against --no-events (event payloads legitimately mention
+	// history such as review links).
+	withEvents := captureStdout(t, func() int {
 		return run([]string{"-C", dir, "seed", "export"})
 	})
+	if !strings.Contains(withEvents, `"events"`) {
+		t.Fatalf("default export must include events: %s", withEvents)
+	}
+	exported := captureStdout(t, func() int {
+		return run([]string{"-C", dir, "seed", "export", "--no-events"})
+	})
+	if strings.Contains(exported, `"events"`) {
+		t.Fatalf("--no-events export leaked events: %s", exported)
+	}
 
 	dir2 := t.TempDir()
 	if code := run([]string{"-C", dir2, "init"}); code != exitOK {
@@ -2275,26 +2024,6 @@ func TestSeedExportRoundTrip(t *testing.T) {
 	findings, err := st.ListDecisionImpactFindingsByDecisionID(decID)
 	if err != nil || len(findings) != 1 || findings[0].ID != findID {
 		t.Fatalf("findings: %+v err=%v", findings, err)
-	}
-	ph, err := st.GetPlanPhase(phaseID)
-	if err != nil || ph.GoalID != goalID || ph.Title != "Phase 1" {
-		t.Fatalf("plan phase: %+v err=%v", ph, err)
-	}
-	sc, err := st.GetPlanScope(scopeID)
-	if err != nil || sc.PhaseID != phaseID || sc.AutoReplanCount != 2 {
-		t.Fatalf("plan scope: %+v err=%v", sc, err)
-	}
-	d1, err := st.GetScopeDeepPlan(deepID)
-	if err != nil || d1.Status != store.StatusActive {
-		t.Fatalf("active deep plan: %+v err=%v", d1, err)
-	}
-	d0, err := st.GetScopeDeepPlan(deepOldID)
-	if err != nil || d0.Status != store.StatusSuperseded {
-		t.Fatalf("superseded deep plan: %+v err=%v", d0, err)
-	}
-	gps, err := st.GetGoalPlanState(goalID)
-	if err != nil || gps.CurrentScopeID == nil || *gps.CurrentScopeID != scopeID {
-		t.Fatalf("goal plan state: %+v err=%v", gps, err)
 	}
 }
 
@@ -2329,16 +2058,22 @@ func TestSeedExportOmitsDeniedSurfaces(t *testing.T) {
 		t.Fatalf("auth set: %d", code)
 	}
 	t.Setenv(store.AccessTokenEnv, "secret-token")
-	if code := run([]string{"-C", dir, "capability", "decide", "--slug", "cli:add", "--decision", "DENIED"}); code != exitOK {
-		t.Fatalf("capability decide: %d", code)
-	}
 	if code := run([]string{"-C", dir, "review", "create", "--title", "R", "--task", taskID}); code != exitOK {
 		t.Fatalf("review create: %d", code)
 	}
 
-	exported := captureStdout(t, func() int {
+	withEvents := captureStdout(t, func() int {
 		return run([]string{"-C", dir, "seed", "export"})
 	})
+	if !strings.Contains(withEvents, `"events"`) {
+		t.Fatalf("default export must include events: %s", withEvents)
+	}
+	exported := captureStdout(t, func() int {
+		return run([]string{"-C", dir, "seed", "export", "--no-events"})
+	})
+	if strings.Contains(exported, `"events"`) {
+		t.Fatalf("--no-events export leaked events: %s", exported)
+	}
 	if strings.Contains(exported, `"transitions"`) {
 		t.Fatalf("export must omit transitions key: %s", exported)
 	}
@@ -2494,42 +2229,7 @@ func seedImportRoundTripFixture() string {
     "kind":"AFFECTED_WORK",
     "body":"watch"
   }],
-  "alternatives": [],
-  "plan_phases": [{
-    "id":"` + phaseID + `",
-    "goal_id":"` + goalID + `",
-    "title":"Phase 1",
-    "body":"",
-    "ord": 0,
-    "status":"ACTIVE"
-  }],
-  "plan_scopes": [{
-    "id":"` + scopeID + `",
-    "phase_id":"` + phaseID + `",
-    "title":"Scope 1",
-    "body":"",
-    "ord": 0,
-    "status":"ACTIVE",
-    "auto_replan_count": 2
-  }],
-  "scope_deep_plans": [
-    {
-      "id":"` + deepOldID + `",
-      "scope_id":"` + scopeID + `",
-      "content_json":"{\"rev\":1}",
-      "status":"SUPERSEDED"
-    },
-    {
-      "id":"` + deepID + `",
-      "scope_id":"` + scopeID + `",
-      "content_json":"{\"rev\":2}",
-      "status":"ACTIVE"
-    }
-  ],
-  "goal_plan_state": [{
-    "goal_id":"` + goalID + `",
-    "current_scope_id":"` + scopeID + `"
-  }]
+  "alternatives": []
 }`
 }
 
@@ -2554,10 +2254,6 @@ func TestSeedImportIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	phases1, err := st.ListAllPlanPhases()
-	if err != nil {
-		t.Fatal(err)
-	}
 	findings1, err := st.ListAllDecisionImpactFindings()
 	if err != nil {
 		t.Fatal(err)
@@ -2579,13 +2275,6 @@ func TestSeedImportIdempotent(t *testing.T) {
 	}
 	if len(links2) != len(links1) || len(links2) != 1 {
 		t.Fatalf("link count changed: before=%d after=%d", len(links1), len(links2))
-	}
-	phases2, err := st.ListAllPlanPhases()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(phases2) != len(phases1) {
-		t.Fatalf("plan phase count changed: before=%d after=%d", len(phases1), len(phases2))
 	}
 	findings2, err := st.ListAllDecisionImpactFindings()
 	if err != nil {
@@ -2633,7 +2322,7 @@ func TestSeedImportDuplicateLinksNoOp(t *testing.T) {
 	}
 }
 
-// TestSeedImportSameIdLastWins locks DF-83: later import overwrites body/title/plan fields for same UUID.
+// TestSeedImportSameIdLastWins locks DF-83: later import overwrites body/title fields for same UUID.
 func TestSeedImportSameIdLastWins(t *testing.T) {
 	const (
 		goalID  = "11111111-1111-1111-1111-111111111111"
@@ -2647,27 +2336,11 @@ func TestSeedImportSameIdLastWins(t *testing.T) {
 	seedB := filepath.Join(dir, "b.json")
 	fileA := `{
   "version": 1,
-  "goals": [{"id":"` + goalID + `","title":"Title A","body":"body A"}],
-  "plan_phases": [{
-    "id":"` + phaseID + `",
-    "goal_id":"` + goalID + `",
-    "title":"Phase A",
-    "body":"phase body A",
-    "ord": 0,
-    "status":"ACTIVE"
-  }]
+  "goals": [{"id":"` + goalID + `","title":"Title A","body":"body A"}]
 }`
 	fileB := `{
   "version": 1,
-  "goals": [{"id":"` + goalID + `","title":"Title B","body":"body B"}],
-  "plan_phases": [{
-    "id":"` + phaseID + `",
-    "goal_id":"` + goalID + `",
-    "title":"Phase B",
-    "body":"phase body B",
-    "ord": 1,
-    "status":"ACTIVE"
-  }]
+  "goals": [{"id":"` + goalID + `","title":"Title B","body":"body B"}]
 }`
 	if err := os.WriteFile(seedA, []byte(fileA), 0o644); err != nil {
 		t.Fatal(err)
@@ -2690,86 +2363,9 @@ func TestSeedImportSameIdLastWins(t *testing.T) {
 	if err != nil || g.Title != "Title B" || g.Body != "body B" {
 		t.Fatalf("goal last-wins: %+v err=%v", g, err)
 	}
-	ph, err := st.GetPlanPhase(phaseID)
-	if err != nil || ph.Title != "Phase B" || ph.Body != "phase body B" || ph.Ord != 1 {
-		t.Fatalf("plan phase last-wins: %+v err=%v", ph, err)
-	}
 }
 
-// TestSeedImportPlanTreeIdempotent locks DF-84: plan tree re-import preserves ids without PK errors.
-func TestSeedImportPlanTreeIdempotent(t *testing.T) {
-	const (
-		goalID  = "11111111-1111-1111-1111-111111111111"
-		phaseID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa01"
-		scopeID = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb1"
-		deepID  = "cccccccc-cccc-cccc-cccc-cccccccccc01"
-	)
-	dir := t.TempDir()
-	if code := run([]string{"-C", dir, "init"}); code != exitOK {
-		t.Fatalf("init: %d", code)
-	}
-	seedPath := filepath.Join(dir, "plan.json")
-	seed := `{
-  "version": 1,
-  "goals": [{"id":"` + goalID + `","title":"G","body":""}],
-  "plan_phases": [{
-    "id":"` + phaseID + `",
-    "goal_id":"` + goalID + `",
-    "title":"Phase 1",
-    "body":"",
-    "ord": 0,
-    "status":"ACTIVE"
-  }],
-  "plan_scopes": [{
-    "id":"` + scopeID + `",
-    "phase_id":"` + phaseID + `",
-    "title":"Scope 1",
-    "body":"",
-    "ord": 0,
-    "status":"ACTIVE",
-    "auto_replan_count": 1
-  }],
-  "scope_deep_plans": [{
-    "id":"` + deepID + `",
-    "scope_id":"` + scopeID + `",
-    "content_json":"{\"k\":1}",
-    "status":"ACTIVE"
-  }],
-  "goal_plan_state": [{
-    "goal_id":"` + goalID + `",
-    "current_scope_id":"` + scopeID + `"
-  }]
-}`
-	if err := os.WriteFile(seedPath, []byte(seed), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if code := run([]string{"-C", dir, "seed", "import", seedPath}); code != exitOK {
-		t.Fatalf("first import: %d", code)
-	}
-	if code := run([]string{"-C", dir, "seed", "import", seedPath}); code != exitOK {
-		t.Fatalf("second import: %d", code)
-	}
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	if ph, err := st.GetPlanPhase(phaseID); err != nil || ph.ID != phaseID {
-		t.Fatalf("plan phase: %+v err=%v", ph, err)
-	}
-	if sc, err := st.GetPlanScope(scopeID); err != nil || sc.ID != scopeID || sc.AutoReplanCount != 1 {
-		t.Fatalf("plan scope: %+v err=%v", sc, err)
-	}
-	if dp, err := st.GetScopeDeepPlan(deepID); err != nil || dp.ContentJSON != `{"k":1}` {
-		t.Fatalf("deep plan: %+v err=%v", dp, err)
-	}
-	gps, err := st.GetGoalPlanState(goalID)
-	if err != nil || gps.CurrentScopeID == nil || *gps.CurrentScopeID != scopeID {
-		t.Fatalf("goal plan state: %+v err=%v", gps, err)
-	}
-}
-
-// portableGraphSeedJSON is a committed-shape seed for trace/graph.json (plan tree + causal links).
+// portableGraphSeedJSON is a committed-shape seed for trace/graph.json (causal links).
 func portableGraphSeedJSON() string {
 	const (
 		goalID  = "11111111-1111-1111-1111-111111111111"
@@ -2791,40 +2387,13 @@ func portableGraphSeedJSON() string {
   "evidence": [],
   "links": [{"rel":"decision_affects_task","from":"` + decID + `","to":"` + taskID + `"}],
   "findings": [],
-  "alternatives": [],
-  "plan_phases": [{
-    "id":"` + phaseID + `",
-    "goal_id":"` + goalID + `",
-    "title":"Phase 1",
-    "body":"",
-    "ord": 0,
-    "status":"ACTIVE"
-  }],
-  "plan_scopes": [{
-    "id":"` + scopeID + `",
-    "phase_id":"` + phaseID + `",
-    "title":"Scope 1",
-    "body":"",
-    "ord": 0,
-    "status":"ACTIVE",
-    "auto_replan_count": 0
-  }],
-  "scope_deep_plans": [{
-    "id":"` + deepID + `",
-    "scope_id":"` + scopeID + `",
-    "content_json":"{\"rev\":1}",
-    "status":"ACTIVE"
-  }],
-  "goal_plan_state": [{
-    "goal_id":"` + goalID + `",
-    "current_scope_id":"` + scopeID + `"
-  }]
+  "alternatives": []
 }`
 }
 
 // TestPortableGraphTwoCloneWhyContextPlan locks Phase 17 two-clone git-JSON recipe:
 // two independent dirs, no shared .trace/; init → import trace/graph.json → index → why + context + plan show.
-func TestPortableGraphTwoCloneWhyContextPlan(t *testing.T) {
+func TestPortableGraphTwoCloneWhyContext(t *testing.T) {
 	const (
 		goalID = "11111111-1111-1111-1111-111111111111"
 		taskID = "22222222-2222-2222-2222-222222222222"
@@ -2883,12 +2452,6 @@ func TestPortableGraphTwoCloneWhyContextPlan(t *testing.T) {
 		if code := run([]string{"-C", clone, "index", "sample.js"}); code != exitOK {
 			t.Fatalf("%s index: %d", name, code)
 		}
-		planOut := captureStdout(t, func() int {
-			return run([]string{"-C", clone, "plan", "show", "--goal", goalID})
-		})
-		if !strings.Contains(planOut, goalID) || !strings.Contains(planOut, "Phase 1") {
-			t.Fatalf("%s plan show: %s", name, planOut)
-		}
 		whyOut := captureStdout(t, func() int {
 			return run([]string{"-C", clone, "why", "decision", decID})
 		})
@@ -2924,113 +2487,98 @@ func TestPortableGraphTwoCloneWhyContextPlan(t *testing.T) {
 	}
 }
 
-func TestCLIWhyUncertainty(t *testing.T) {
+func runCapture(t *testing.T, args []string) (code int, stdout, stderr string) {
+	t.Helper()
+	rOut, wOut, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rErr, wErr, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldOut, oldErr := os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = wOut, wErr
+	code = run(args)
+	_ = wOut.Close()
+	_ = wErr.Close()
+	os.Stdout, os.Stderr = oldOut, oldErr
+	buf := make([]byte, 1<<20)
+	n, _ := rOut.Read(buf)
+	_ = rOut.Close()
+	stdout = string(buf[:n])
+	buf2 := make([]byte, 1<<20)
+	n2, _ := rErr.Read(buf2)
+	_ = rErr.Close()
+	stderr = string(buf2[:n2])
+	return
+}
+
+func TestAddDecisionRequiresRule(t *testing.T) {
 	dir := t.TempDir()
 	if code := run([]string{"-C", dir, "init"}); code != exitOK {
 		t.Fatalf("init: %d", code)
 	}
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
+	code, _, stderr := runCapture(t, []string{"-C", dir, "add", "decision", "--title", "Bare"})
+	if code != exitUsage || !strings.Contains(stderr, "trace decide") {
+		t.Fatalf("bare add decision: code=%d stderr=%q, want usage + remedy", code, stderr)
 	}
-	svc := domain.New(st)
-	ctx := context.Background()
-	task, err := svc.CreateTask(ctx, domain.TaskInput{Title: "blocked work"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	u, err := svc.CreateUncertainty(ctx, domain.UncertaintyInput{
-		Title:    "API shape unknown",
-		Severity: store.UncertaintySeverityBlocking,
-		TaskID:   task.ID,
+	out := captureStdout(t, func() int {
+		return run([]string{"-C", dir, "add", "decision", "--title", "Governed", "--rule", "one flow", "--by", "user", "--applies-to", "auth/**"})
 	})
-	if err != nil {
-		t.Fatal(err)
+	var res map[string]any
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &res); err != nil || res["id"] == "" {
+		t.Fatalf("governed add decision: %v %q", err, out)
 	}
-	if err := st.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	whyOut := captureStdout(t, func() int {
-		return run([]string{"-C", dir, "why", "uncertainty", u.ID})
+	rules := captureStdout(t, func() int {
+		return run([]string{"-C", dir, "rules", "--for", "auth/session.ts"})
 	})
-	var why map[string]any
-	if err := json.Unmarshal([]byte(whyOut), &why); err != nil {
-		t.Fatalf("why json: %v\n%s", err, whyOut)
-	}
-	steps, ok := why["steps"].([]any)
-	if !ok || len(steps) == 0 {
-		t.Fatalf("why missing steps: %v", why)
-	}
-	step0, ok := steps[0].(map[string]any)
-	if !ok {
-		t.Fatalf("steps[0] shape: %#v", steps[0])
-	}
-	if step0["reason_code"] != retrieval.ReasonExactID {
-		t.Fatalf("steps[0] reason_code: %#v", step0)
-	}
-	if step0["entity_type"] != domain.EntityUncertainty || step0["entity_id"] != u.ID {
-		t.Fatalf("steps[0] seed: %#v", step0)
+	if !strings.Contains(rules, "one flow") {
+		t.Fatalf("rules missing governed decision: %q", rules)
 	}
 }
 
-func TestCLIWhyRegression(t *testing.T) {
+func TestJSONFlagAcceptedEverywhereAndTimelineHuman(t *testing.T) {
 	dir := t.TempDir()
-	if code := run([]string{"-C", dir, "init"}); code != exitOK {
-		t.Fatalf("init: %d", code)
+	if code := run([]string{"-C", dir, "init", "--json"}); code != exitOK {
+		t.Fatalf("init --json: %d", code)
 	}
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	svc := domain.New(st)
-	ctx := context.Background()
-	task, err := svc.CreateTask(ctx, domain.TaskInput{Title: "eval task"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := svc.CreateBaseline(ctx, domain.BaselineInput{
-		GitCommit: "abc1234", ScoresJSON: `{"correctness":0.99}`,
+	goalOut := captureStdout(t, func() int {
+		return run([]string{"-C", dir, "add", "goal", "--title", "G", "--json"})
 	})
-	if err != nil {
-		t.Fatal(err)
+	var goalRes map[string]any
+	if err := json.Unmarshal([]byte(strings.TrimSpace(goalOut)), &goalRes); err != nil {
+		t.Fatalf("add --json output not JSON: %v %q", err, goalOut)
 	}
-	out, err := svc.RecordEvaluationOutcome(ctx, domain.EvaluationOutcomeInput{
-		TaskID: task.ID, BaselineID: b.ID, ScoresJSON: `{"correctness":0.50}`,
+	taskOut := captureStdout(t, func() int {
+		return run([]string{"-C", dir, "add", "task", "--title", "T", "--goal-id", goalRes["id"].(string), "--json"})
 	})
-	if err != nil {
-		t.Fatal(err)
+	var taskRes map[string]any
+	_ = json.Unmarshal([]byte(strings.TrimSpace(taskOut)), &taskRes)
+	taskID := taskRes["id"].(string)
+	if code := run([]string{"-C", dir, "gate", "--task", taskID, "--for", "edit", "--json"}); code != exitOK {
+		t.Fatalf("gate --json: %d", code)
 	}
-	reg, err := svc.RecordRegressionFromEvaluation(ctx, domain.EvaluationRegressionInput{
-		OutcomeID: out.ID, TaskID: task.ID, Summary: "correctness dropped",
+	if code := run([]string{"-C", dir, "record", "--type", "tool.call", "--task", taskID, "--actor", "agent:x", "--summary", "ran tests", "--json"}); code != exitOK {
+		t.Fatalf("record --json: %d", code)
+	}
+	if code := run([]string{"-C", dir, "search", "G", "--json"}); code != exitOK {
+		t.Fatalf("search --json: %d", code)
+	}
+	human := captureStdout(t, func() int {
+		return run([]string{"-C", dir, "timeline", "--task", taskID})
 	})
-	if err != nil {
-		t.Fatal(err)
+	if !strings.Contains(human, "tool.call") || !strings.Contains(human, "agent:x") || !strings.Contains(human, "ran tests") {
+		t.Fatalf("timeline human output: %q", human)
 	}
-	if err := st.Close(); err != nil {
-		t.Fatal(err)
+	if strings.HasPrefix(strings.TrimSpace(human), "{") {
+		t.Fatalf("timeline default should be human lines, got JSON: %q", human)
 	}
-
-	whyOut := captureStdout(t, func() int {
-		return run([]string{"-C", dir, "why", "regression", reg.ID})
+	blob := captureStdout(t, func() int {
+		return run([]string{"-C", dir, "timeline", "--task", taskID, "--json"})
 	})
-	var why map[string]any
-	if err := json.Unmarshal([]byte(whyOut), &why); err != nil {
-		t.Fatalf("why json: %v\n%s", err, whyOut)
-	}
-	steps, ok := why["steps"].([]any)
-	if !ok || len(steps) == 0 {
-		t.Fatalf("why missing steps: %v", why)
-	}
-	foundSource := false
-	for _, s := range steps {
-		step := s.(map[string]any)
-		if step["entity_type"] == domain.EntityOutcomeResult && step["entity_id"] == out.ID {
-			foundSource = true
-			break
-		}
-	}
-	if !foundSource {
-		t.Fatalf("why missing linked outcome_result step: %#v", steps)
+	var tl map[string]any
+	if err := json.Unmarshal([]byte(strings.TrimSpace(blob)), &tl); err != nil || tl["count"] == nil {
+		t.Fatalf("timeline --json: %v %q", err, blob)
 	}
 }

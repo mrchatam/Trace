@@ -503,56 +503,14 @@ func TestClaimEvidenceStub(t *testing.T) {
 	}
 }
 
-func seedPlanScope(t *testing.T, st *store.Store, goalID string) store.PlanScope {
-	t.Helper()
-	ph, err := st.InsertPlanPhase(store.PlanPhase{GoalID: goalID, Title: "P1", Ord: 0})
-	if err != nil {
-		t.Fatalf("InsertPlanPhase: %v", err)
-	}
-	sc, err := st.InsertPlanScope(store.PlanScope{PhaseID: ph.ID, Title: "S1", Ord: 0})
-	if err != nil {
-		t.Fatalf("InsertPlanScope: %v", err)
-	}
-	return sc
-}
-
-func TestLinkReviewScopeAndResiduals(t *testing.T) {
-	svc, st := openDomain(t)
+func TestReviewResiduals(t *testing.T) {
+	svc, _ := openDomain(t)
 	ctx := context.Background()
-
-	g, err := svc.CreateGoal(ctx, domain.GoalInput{Title: "Scope review goal"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	sc := seedPlanScope(t, st, g.ID)
 
 	rev, err := svc.CreateReview(ctx, domain.ReviewInput{Title: "Scope check"})
 	if err != nil {
 		t.Fatalf("CreateReview: %v", err)
 	}
-
-	if err := svc.LinkReviewScope(ctx, rev.ID, "missing-scope", domain.LinkMeta{}); err == nil {
-		t.Fatal("LinkReviewScope missing scope must fail")
-	}
-	if err := svc.LinkReviewScope(ctx, "missing-review", sc.ID, domain.LinkMeta{}); err == nil {
-		t.Fatal("LinkReviewScope missing review must fail")
-	}
-
-	if err := svc.LinkReviewScope(ctx, rev.ID, sc.ID, domain.LinkMeta{}); err != nil {
-		t.Fatalf("LinkReviewScope: %v", err)
-	}
-	links, err := svc.ListLinksFrom(ctx, domain.EntityReview, rev.ID)
-	if err != nil || len(links) != 1 || links[0].Rel != domain.RelReviewJudgesScope ||
-		links[0].ToType != domain.EntityPlanScope || links[0].ToID != sc.ID {
-		t.Fatalf("review_judges_scope links: %+v err=%v", links, err)
-	}
-
-	// Scope status must not change from linking.
-	gotSc, err := st.GetPlanScope(sc.ID)
-	if err != nil || gotSc.Status != sc.Status {
-		t.Fatalf("plan_scopes.status mutated: before=%q after=%+v err=%v", sc.Status, gotSc, err)
-	}
-
 	if _, err := svc.AddResidual(ctx, rev.ID, domain.ResidualInput{Code: ""}); err == nil {
 		t.Fatal("empty residual code must fail")
 	}
@@ -561,7 +519,6 @@ func TestLinkReviewScopeAndResiduals(t *testing.T) {
 	}); err == nil {
 		t.Fatal("bad residual severity must fail")
 	}
-
 	res, err := svc.AddResidual(ctx, rev.ID, domain.ResidualInput{
 		Code: domain.ResidualCodeMissingEvidence, Body: "need logs",
 	})
@@ -571,20 +528,10 @@ func TestLinkReviewScopeAndResiduals(t *testing.T) {
 	if res.Severity != domain.ResidualSeverityINFO || res.Status != domain.ResidualStatusOpen {
 		t.Fatalf("defaults: %+v", res)
 	}
-
 	byRev, err := svc.ListResidualsByReview(ctx, rev.ID)
 	if err != nil || len(byRev) != 1 || byRev[0].ID != res.ID {
 		t.Fatalf("ListResidualsByReview: %+v err=%v", byRev, err)
 	}
-	byScope, err := svc.ListResidualsByScope(ctx, sc.ID)
-	if err != nil || len(byScope) != 1 || byScope[0].Code != domain.ResidualCodeMissingEvidence {
-		t.Fatalf("ListResidualsByScope: %+v err=%v", byScope, err)
-	}
-	n, err := svc.CountOpenResidualsByScope(ctx, sc.ID)
-	if err != nil || n != 1 {
-		t.Fatalf("CountOpenResidualsByScope: n=%d err=%v", n, err)
-	}
-
 	if err := svc.SetResidualStatus(ctx, res.ID, domain.ResidualStatusAcked, domain.ResidualStatusOptions{}); err == nil {
 		t.Fatal("SetResidualStatus without actor/reason must fail")
 	}
@@ -598,26 +545,10 @@ func TestLinkReviewScopeAndResiduals(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("SetResidualStatus ACKED: %v", err)
 	}
-	n, err = svc.CountOpenResidualsByScope(ctx, sc.ID)
-	if err != nil || n != 0 {
-		t.Fatalf("after ACKED open count want 0, got %d err=%v", n, err)
-	}
-	if err := svc.SetResidualStatus(ctx, res.ID, domain.ResidualStatusResolved, domain.ResidualStatusOptions{
-		Actor: "reviewer", Reason: "closed",
-	}); err != nil {
-		t.Fatalf("SetResidualStatus RESOLVED: %v", err)
-	}
 }
-
-func TestScopeReviewDoesNotWeakenDoneGate(t *testing.T) {
-	svc, st := openDomain(t)
+func TestUnlinkedReviewDoesNotWeakenDoneGate(t *testing.T) {
+	svc, _ := openDomain(t)
 	ctx := context.Background()
-
-	g, err := svc.CreateGoal(ctx, domain.GoalInput{Title: "DONE gate"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	sc := seedPlanScope(t, st, g.ID)
 
 	task, err := svc.CreateTask(ctx, domain.TaskInput{Title: "impl"})
 	if err != nil {
@@ -636,23 +567,20 @@ func TestScopeReviewDoesNotWeakenDoneGate(t *testing.T) {
 		t.Fatal("EvidenceIDs alone must still fail DONE")
 	}
 
-	// Scope review PASS alone must not authorize task DONE.
-	scopeRev, err := svc.CreateReview(ctx, domain.ReviewInput{Title: "scope only"})
+	// Unlinked review PASS alone must not authorize task DONE.
+	scopeRev, err := svc.CreateReview(ctx, domain.ReviewInput{Title: "unlinked only"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.LinkReviewScope(ctx, scopeRev.ID, sc.ID, domain.LinkMeta{}); err != nil {
-		t.Fatal(err)
-	}
 	if err := svc.SetReviewResult(ctx, scopeRev.ID, store.ReviewResultPass, domain.ReviewResultOptions{
-		Actor: "r", Reason: "scope ok",
+		Actor: "r", Reason: "unlinked ok",
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.TransitionTask(ctx, task.ID, store.WorkStateDone, domain.TransitionOptions{
-		Actor: "a", Reason: "try via scope",
+		Actor: "a", Reason: "try via unlinked",
 	}); err == nil {
-		t.Fatal("scope PASS must not authorize task DONE")
+		t.Fatal("unlinked PASS must not authorize task DONE")
 	}
 
 	// Task PASS review_judges_task still works.

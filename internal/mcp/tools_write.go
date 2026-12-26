@@ -10,8 +10,7 @@ import (
 
 	"github.com/mrchatam/Trace/internal/config"
 	"github.com/mrchatam/Trace/internal/domain"
-	"github.com/mrchatam/Trace/internal/loop"
-	"github.com/mrchatam/Trace/internal/planner"
+	"github.com/mrchatam/Trace/internal/gate"
 	"github.com/mrchatam/Trace/internal/store"
 )
 
@@ -26,30 +25,38 @@ type AddInput struct {
 	SourceType string  `json:"source_type,omitempty" jsonschema:"provenance source_type"`
 	Confidence float64 `json:"confidence,omitempty" jsonschema:"provenance confidence"`
 	Status     string  `json:"status,omitempty" jsonschema:"provenance status"`
-	GoalID     string  `json:"goal_id,omitempty" jsonschema:"goal id (task only); must resolve to an existing goal"`
+	GoalID     string  `json:"goal_id,omitempty" jsonschema:"goal ref (task only): short id G<n>, UUID, UUID prefix >=6 chars, or exact title; must resolve to an existing goal"`
+	// Decision governance (kind=decision only; delegates to Decide).
+	Rule      string   `json:"rule,omitempty" jsonschema:"enforceable rule statement (decision only, required — or use trace_decide)"`
+	Why       string   `json:"why,omitempty" jsonschema:"rationale (decision only; default: body)"`
+	ParentID  string   `json:"parent_id,omitempty" jsonschema:"parent decision ref (decision only): short id D<n>, UUID, UUID prefix >=6 chars, or exact title"`
+	Layer     *int     `json:"layer,omitempty" jsonschema:"layer (decision only; default parent+1 or 0)"`
+	Authority string   `json:"authority,omitempty" jsonschema:"user|agent|provisional (decision only)"`
+	AppliesTo []string `json:"applies_to,omitempty" jsonschema:"path globs this decision governs (decision only)"`
+	Actor     string   `json:"actor,omitempty" jsonschema:"claimed actor user[:name]|agent[:name] (decision only)"`
+	Proof     string   `json:"proof,omitempty" jsonschema:"base64 ed25519 user signature (decision only, when identity enforced)"`
 }
 
 // LinkInput mirrors `trace link <rel> --from --to`.
 type LinkInput struct {
 	Project    string `json:"project,omitempty" jsonschema:"optional project root override"`
 	Rel        string `json:"rel" jsonschema:"goal-task|decision-task|discovery-plan-change|discovery-mentions-task|claim-evidence|scope-member|scope_member|api-contract|api_contract|implements|blocks"`
-	From       string `json:"from" jsonschema:"from entity UUID"`
-	To         string `json:"to" jsonschema:"to entity UUID"`
+	From       string `json:"from" jsonschema:"from entity ref: short id D<n>/T<n>/G<n>, UUID, UUID prefix >=6 chars, or exact title"`
+	To         string `json:"to" jsonschema:"to entity ref: short id D<n>/T<n>/G<n>, UUID, UUID prefix >=6 chars, or exact title"`
 	SourceType string `json:"source_type,omitempty" jsonschema:"optional source_type"`
 }
 
 // TransitionInput mirrors `trace transition --task --to --reason`.
 type TransitionInput struct {
-	Project          string   `json:"project,omitempty" jsonschema:"optional project root override"`
-	TaskID           string   `json:"task_id" jsonschema:"task UUID"`
-	ToState          string   `json:"to_state" jsonschema:"target work_state"`
-	Actor            string   `json:"actor,omitempty" jsonschema:"actor; default mcp (not authorization)"`
-	Reason           string   `json:"reason" jsonschema:"reason (required non-empty)"`
-	AllowDone        bool     `json:"allow_done,omitempty" jsonschema:"AllowDoneWithoutReview escape hatch (emits warning); does not bypass missing caps (use allow_missing_caps)"`
-	AsOperator       bool     `json:"as_operator,omitempty" jsonschema:"AllowOperatorDone; conscious claim flag≠identity / not verified operator identity; required with Review PASS; Actor ≠ auth"`
-	AllowMissingCaps bool     `json:"allow_missing_caps,omitempty" jsonschema:"AllowMissingCapabilities override"`
-	EvidenceIDs      []string `json:"evidence_ids,omitempty" jsonschema:"evidence ids (do not alone authorize DONE)"`
-	Enforce          bool     `json:"enforce,omitempty" jsonschema:"run GateForDone before DONE (also honored via .trace/config.json enforce warn|strict)"`
+	Project     string   `json:"project,omitempty" jsonschema:"optional project root override"`
+	TaskID      string   `json:"task_id" jsonschema:"task ref: short id T<n>, UUID, UUID prefix >=6 chars, or exact title"`
+	ToState     string   `json:"to_state" jsonschema:"target work_state"`
+	Actor       string   `json:"actor,omitempty" jsonschema:"actor; default mcp (not authorization)"`
+	Reason      string   `json:"reason" jsonschema:"reason (required non-empty)"`
+	AllowDone   bool     `json:"allow_done,omitempty" jsonschema:"AllowDoneWithoutReview escape hatch (emits warning); does not bypass missing caps (use allow_missing_caps)"`
+	AsOperator  bool     `json:"as_operator,omitempty" jsonschema:"AllowOperatorDone; conscious claim flag≠identity / not verified operator identity; required with Review PASS; Actor ≠ auth"`
+	EvidenceIDs []string `json:"evidence_ids,omitempty" jsonschema:"evidence refs (UUID/prefix/title; free-form labels kept; do not alone authorize DONE)"`
+	Enforce     bool     `json:"enforce,omitempty" jsonschema:"run GateForDone before DONE (also honored via .trace/config.json enforce warn|strict)"`
 }
 
 // ReviewInput mirrors `trace review create|set`.
@@ -58,8 +65,8 @@ type ReviewInput struct {
 	Action     string  `json:"action" jsonschema:"create|set"`
 	Title      string  `json:"title,omitempty" jsonschema:"review title (create)"`
 	Body       string  `json:"body,omitempty" jsonschema:"review body (create)"`
-	ID         string  `json:"id,omitempty" jsonschema:"review UUID (create optional / set required)"`
-	TaskID     string  `json:"task_id,omitempty" jsonschema:"optional task to link on create (review_judges_task)"`
+	ID         string  `json:"id,omitempty" jsonschema:"review ref (set: UUID/prefix/title; create: optional UUID)"`
+	TaskID     string  `json:"task_id,omitempty" jsonschema:"optional task ref to link on create (review_judges_task): short id T<n>, UUID, UUID prefix >=6 chars, or exact title"`
 	SourceType string  `json:"source_type,omitempty" jsonschema:"provenance source_type (create)"`
 	Confidence float64 `json:"confidence,omitempty" jsonschema:"provenance confidence (create)"`
 	Result     string  `json:"result,omitempty" jsonschema:"PASS|FAIL|UNCERTAIN (set)"`
@@ -80,15 +87,15 @@ func (s *Server) toolAdd(ctx context.Context, _ *sdkmcp.CallToolRequest, in AddI
 		return nil, nil, fmt.Errorf("trace_add: %w", err)
 	}
 
-	_, st, err := s.openStore(in.Project)
+	abs, st, err := s.openStore(in.Project)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer st.Close()
-	if err := assertMCPToolAllowed(ctx, st, "trace_add"); err != nil {
-		return nil, nil, err
+	svc, err := domain.NewForProject(st, abs)
+	if err != nil {
+		return nil, nil, fmt.Errorf("trace_add: %w", err)
 	}
-	svc := domain.New(st)
 
 	// Fail closed on an existing id: an explicit id is a claim about identity,
 	// and the upsert underneath would silently destroy the row (#150).
@@ -111,15 +118,14 @@ func (s *Server) toolAdd(ctx context.Context, _ *sdkmcp.CallToolRequest, in AddI
 	// A task's goal_id has no FK, so it must be resolved before the write (#151).
 	goalID := strings.TrimSpace(in.GoalID)
 	if kind == domain.AddKindTask && goalID != "" {
-		if _, err := domain.ValidateEntityID("goal_id", goalID); err != nil {
-			return nil, nil, fmt.Errorf("trace_add: %w", err)
-		}
-		if _, err := svc.GetGoal(ctx, goalID); err != nil {
+		resolved, err := svc.ResolveRef(ctx, domain.EntityGoal, goalID)
+		if err != nil {
 			return nil, nil, fmt.Errorf("trace_add: goal_id %q: %w", goalID, err)
 		}
+		goalID = resolved
 	}
 
-	var outID, outType string
+	var outID, outType, outShortID string
 	switch kind {
 	case domain.AddKindGoal:
 		g, err := svc.CreateGoal(ctx, domain.GoalInput{
@@ -129,30 +135,57 @@ func (s *Server) toolAdd(ctx context.Context, _ *sdkmcp.CallToolRequest, in AddI
 		if err != nil {
 			return nil, nil, fmt.Errorf("trace_add: %w", err)
 		}
-		outID, outType = g.ID, domain.EntityGoal
+		outID, outType, outShortID = g.ID, domain.EntityGoal, g.ShortID
 	case domain.AddKindTask:
 		var gid *string
 		if goalID != "" {
 			g := goalID
 			gid = &g
 		}
+		actor := in.Actor
+		if actor == "" {
+			if cfg, _, err := config.Load(abs); err == nil {
+				actor = cfg.Actor
+			}
+		}
 		t, err := svc.CreateTask(ctx, domain.TaskInput{
 			ID: entityID, GoalID: gid, Title: in.Title, Body: in.Body,
 			SourceType: in.SourceType, Confidence: in.Confidence, Status: in.Status,
+			Actor: actor,
 		})
 		if err != nil {
 			return nil, nil, fmt.Errorf("trace_add: %w", err)
 		}
-		outID, outType = t.ID, domain.EntityTask
+		outID, outType, outShortID = t.ID, domain.EntityTask, t.ShortID
 	case domain.AddKindDecision:
-		d, err := svc.CreateDecision(ctx, domain.DecisionInput{
-			ID: in.ID, Title: in.Title, Body: in.Body,
-			SourceType: in.SourceType, Confidence: in.Confidence, Status: in.Status,
+		// Decisions are governed rules: route through Decide, never bare.
+		if strings.TrimSpace(in.Rule) == "" {
+			return nil, nil, fmt.Errorf("trace_add: kind=decision requires rule; decisions are governed rules — use trace_decide action=decide with rule/why/applies_to/authority/actor")
+		}
+		rationale := in.Why
+		if rationale == "" {
+			rationale = in.Body
+		}
+		cfg, _, err := config.Load(abs)
+		if err != nil {
+			return nil, nil, fmt.Errorf("trace_add: %w", err)
+		}
+		in.Actor, in.Authority, in.AppliesTo = cfg.ApplyDecisionDefaults(in.Actor, in.Authority, in.AppliesTo)
+		proof := in.Proof
+		if proof == "" {
+			proof, _ = domain.SignIfKeyAvailable(cfg.UserKeyPath, domain.UserAction{
+				Action: "decide", Actor: in.Actor, Title: in.Title, Rule: in.Rule, Why: rationale,
+			})
+		}
+		d, err := svc.Decide(ctx, domain.DecideInput{
+			ID: entityID, Title: in.Title, Rule: in.Rule, Why: rationale,
+			ParentID: in.ParentID, Layer: in.Layer, Authority: in.Authority,
+			AppliesTo: in.AppliesTo, Actor: in.Actor, Proof: proof,
 		})
 		if err != nil {
 			return nil, nil, fmt.Errorf("trace_add: %w", err)
 		}
-		outID, outType = d.ID, domain.EntityDecision
+		outID, outType, outShortID = d.ID, domain.EntityDecision, d.ShortID
 	case domain.AddKindAssumption:
 		a, err := svc.CreateAssumption(ctx, domain.AssumptionInput{
 			ID: entityID, Title: in.Title, Body: in.Body,
@@ -202,7 +235,11 @@ func (s *Server) toolAdd(ctx context.Context, _ *sdkmcp.CallToolRequest, in AddI
 		return nil, nil, fmt.Errorf("trace_add: unknown kind %q", in.Kind)
 	}
 
-	b, err := json.Marshal(map[string]any{"ok": true, "type": outType, "id": outID, "created": created})
+	out := map[string]any{"ok": true, "type": outType, "id": outID, "created": created}
+	if outShortID != "" {
+		out["short_id"] = outShortID
+	}
+	b, err := json.Marshal(out)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -213,22 +250,32 @@ func (s *Server) toolLink(ctx context.Context, _ *sdkmcp.CallToolRequest, in Lin
 	if in.Rel == "" || in.From == "" || in.To == "" {
 		return nil, nil, fmt.Errorf("trace_link: rel, from, and to are required")
 	}
-	// A self-link is never meaningful and silently produces a cycle in every
-	// rel that is read back as a graph edge (#162).
-	if strings.TrimSpace(in.From) == strings.TrimSpace(in.To) {
-		return nil, nil, fmt.Errorf(
-			"trace_link: rel %s cannot link an entity to itself (from == to == %q)", in.Rel, strings.TrimSpace(in.From))
+	switch in.Rel {
+	case "goal-task", "decision-task", "discovery-plan-change", "discovery-mentions-task",
+		"claim-evidence", "scope-member", "scope_member", "api-contract", "api_contract",
+		"implements", "blocks":
+	default:
+		return nil, nil, fmt.Errorf("trace_link: unknown rel %q", in.Rel)
 	}
 	_, st, err := s.openStore(in.Project)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer st.Close()
-	if err := assertMCPToolAllowed(ctx, st, "trace_link"); err != nil {
-		return nil, nil, err
-	}
 	svc := domain.New(st)
 	meta := domain.LinkMeta{SourceType: in.SourceType}
+	fromID, toID, err := svc.ResolveLinkEndpoints(in.Rel, in.From, in.To)
+	if err != nil {
+		return nil, nil, wrapLinkErr(in.Rel, in.From, in.To, err)
+	}
+	// A self-link is never meaningful and silently produces a cycle in every
+	// rel that is read back as a graph edge (#162). Checked on resolved
+	// UUIDs so T1 -> <same task UUID> is also refused.
+	if fromID == toID {
+		return nil, nil, fmt.Errorf(
+			"trace_link: rel %s cannot link an entity to itself (from == to == %q)", in.Rel, fromID)
+	}
+	in.From, in.To = fromID, toID
 
 	switch in.Rel {
 	case "goal-task":
@@ -275,10 +322,10 @@ func (s *Server) toolTransition(ctx context.Context, _ *sdkmcp.CallToolRequest, 
 		return nil, nil, err
 	}
 	defer st.Close()
-	if err := assertMCPToolAllowed(ctx, st, "trace_transition"); err != nil {
-		return nil, nil, err
-	}
 	svc := domain.New(st)
+	if resolved, err := svc.ResolveRef(ctx, domain.EntityTask, in.TaskID); err == nil {
+		in.TaskID = resolved
+	} // unknown/ambiguous: gate/transition below reports it clearly
 
 	load := config.LoadEnforceModeDetail(abs)
 	var warnings []string
@@ -288,8 +335,8 @@ func (s *Server) toolTransition(ctx context.Context, _ *sdkmcp.CallToolRequest, 
 	toDone := strings.EqualFold(strings.TrimSpace(in.ToState), store.WorkStateDone)
 	runGate, rejectOnFail := config.DoneGateAction(in.Enforce, load.Mode)
 	if toDone && runGate {
-		plan := planner.New(st)
-		allowed, violations, gateErr := loop.EvaluateGate(ctx, svc, plan, st, in.TaskID, loop.GateForDone)
+		res, gateErr := gate.Evaluate(ctx, st, gate.Input{TaskID: in.TaskID, For: gate.ForDone})
+		allowed, violations := res.Allowed, res.Violations
 		if gateErr != nil {
 			return nil, nil, fmt.Errorf("trace_transition: gate: %w", gateErr)
 		}
@@ -308,19 +355,18 @@ func (s *Server) toolTransition(ctx context.Context, _ *sdkmcp.CallToolRequest, 
 	}
 
 	err = svc.TransitionTask(ctx, in.TaskID, in.ToState, domain.TransitionOptions{
-		Actor:                    actor,
-		Reason:                   in.Reason,
-		EvidenceIDs:              in.EvidenceIDs,
-		AllowDoneWithoutReview:   in.AllowDone,
-		AllowOperatorDone:        in.AsOperator,
-		AllowMissingCapabilities: in.AllowMissingCaps,
+		Actor:                  actor,
+		Reason:                 in.Reason,
+		EvidenceIDs:            in.EvidenceIDs,
+		AllowDoneWithoutReview: in.AllowDone,
+		AllowOperatorDone:      in.AsOperator,
 	})
 	if err != nil {
 		return nil, nil, wrapToolErr("trace_transition", err)
 	}
 	out := map[string]any{"ok": true, "task": in.TaskID, "to": in.ToState}
 	if in.AllowDone {
-		out["warning"] = "allow_done escape hatch used; Review PASS and as_operator were bypassed; missing capabilities still need allow_missing_caps"
+		out["warning"] = "allow_done escape hatch used; Review PASS and as_operator were bypassed"
 	}
 	if len(warnings) > 0 {
 		out["warnings"] = warnings
@@ -335,10 +381,6 @@ func (s *Server) toolTransition(ctx context.Context, _ *sdkmcp.CallToolRequest, 
 func (s *Server) toolReview(ctx context.Context, _ *sdkmcp.CallToolRequest, in ReviewInput) (*sdkmcp.CallToolResult, any, error) {
 	_, st, err := s.openStore(in.Project)
 	if err != nil {
-		return nil, nil, err
-	}
-	if err := assertMCPToolAllowed(ctx, st, "trace_review"); err != nil {
-		_ = st.Close()
 		return nil, nil, err
 	}
 	if err := st.Close(); err != nil {
@@ -387,6 +429,9 @@ func (s *Server) reviewCreate(ctx context.Context, in ReviewInput) (*sdkmcp.Call
 	}
 	out := map[string]any{"ok": true, "id": r.ID, "type": domain.EntityReview, "result": r.Result}
 	if in.TaskID != "" {
+		if resolved, err := svc.ResolveRef(ctx, domain.EntityTask, in.TaskID); err == nil {
+			in.TaskID = resolved
+		}
 		out["task"] = in.TaskID
 		out["rel"] = domain.RelReviewJudgesTask
 	}
@@ -411,6 +456,9 @@ func (s *Server) reviewSet(ctx context.Context, in ReviewInput) (*sdkmcp.CallToo
 	}
 	defer st.Close()
 	svc := domain.New(st)
+	if resolved, err := svc.ResolveRef(ctx, domain.EntityReview, in.ID); err == nil {
+		in.ID = resolved
+	}
 	result := strings.ToUpper(in.Result)
 	err = svc.SetReviewResult(ctx, in.ID, result, domain.ReviewResultOptions{
 		Actor: actor, Reason: in.Reason,

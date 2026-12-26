@@ -57,23 +57,23 @@ func toolListSchemas(t *testing.T) map[string]map[string]any {
 // must carry real enum/range keywords, not only free-text descriptions.
 func TestToolSchemasCarryEnumsAndRanges(t *testing.T) {
 	schemas := toolListSchemas(t)
-	if len(schemas) != 17 {
-		t.Fatalf("want 17 tools, got %d", len(schemas))
+	if len(schemas) != 15 {
+		t.Fatalf("want 15 tools, got %d", len(schemas))
 	}
 
 	enumCases := []struct {
 		tool, prop string
 		want       []string
 	}{
-		{"trace_loop", "action", []string{"next", "apply", "status", "gate"}},
-		{"trace_capability", "kind", []string{"SKILL", "RULE", "MCP", "TOOL", "HOOK", "AGENT"}},
-		{"trace_capability", "action", []string{"declare", "list", "require", "unrequire", "missing"}},
+		{"trace_gate", "for", []string{"edit", "done", "export"}},
 		{"trace_review", "result", []string{"PASS", "FAIL", "UNCERTAIN"}},
 		{"trace_search", "matcher", []string{"and", "ops"}},
-		{"trace_explore", "matcher", []string{"and", "ops"}},
+		{"trace_search", "kind", []string{"all", "decision", "task", "symbol"}},
 		{"trace_tasks", "work_state", []string{"PENDING", "IN_PROGRESS", "AWAITING_REVIEW", "BLOCKED", "FAILED", "DONE", "STALE", "SKIPPED"}},
 		{"trace_transition", "to_state", []string{"DONE", "BLOCKED", "FAILED"}},
 		{"trace_context", "format", []string{"json", "markdown", "both"}},
+		{"trace_decide", "action", []string{"decide", "propose", "supersede", "accept", "reject", "reconfirm", "retire", "relayer", "relate", "tree"}},
+		{"trace_decide", "authority", []string{"user", "agent", "provisional"}},
 	}
 	for _, tc := range enumCases {
 		t.Run(tc.tool+"."+tc.prop, func(t *testing.T) {
@@ -102,7 +102,6 @@ func TestToolSchemasCarryEnumsAndRanges(t *testing.T) {
 	}{
 		{"trace_search", "limit", 1, 64},
 		{"trace_tasks", "limit", 1, 500},
-		{"trace_explore", "limit", 1, 64},
 		{"trace_context", "depth", 1, 2},
 		{"trace_context", "max_layer", 1, 3},
 	}
@@ -161,64 +160,6 @@ func TestServerExposesEveryToolDescription(t *testing.T) {
 	}
 }
 
-// TestChangeShowRowIsSnakeCase is the #161 proof: the same document must not mix
-// snake_case and PascalCase, and RowID must not be on the wire.
-func TestChangeShowRowIsSnakeCase(t *testing.T) {
-	dir, ctx := writeFixture(t)
-	srv := addServer(t, dir)
-	taskID := seedEnvelopeFixture(t, dir)
-
-	recRes, _, err := tracemcp.CallChanges(srv, ctx, tracemcp.ChangesInput{
-		Action: "list", TaskID: taskID,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var listEnv struct {
-		Items []struct {
-			ID string `json:"id"`
-		} `json:"items"`
-	}
-	if err := json.Unmarshal([]byte(tracemcp.ResultText(t, recRes)), &listEnv); err != nil {
-		t.Fatal(err)
-	}
-	if len(listEnv.Items) == 0 {
-		t.Fatal("expected a change row")
-	}
-	changeID := listEnv.Items[0].ID
-
-	showRes, _, err := tracemcp.CallChanges(srv, ctx, tracemcp.ChangesInput{
-		Action: "show", ChangeID: changeID,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw := tracemcp.ResultText(t, showRes)
-
-	var show struct {
-		Change map[string]any   `json:"change"`
-		Paths  []map[string]any `json:"paths"`
-	}
-	if err := json.Unmarshal([]byte(raw), &show); err != nil {
-		t.Fatalf("show json: %v\n%s", err, raw)
-	}
-	for _, want := range []string{"id", "task_id", "git_commit", "status", "created_at", "updated_at"} {
-		if _, ok := show.Change[want]; !ok {
-			t.Fatalf("change row missing snake_case key %q: %v", want, show.Change)
-		}
-	}
-	for key := range show.Change {
-		for _, r := range key {
-			if r >= 'A' && r <= 'Z' {
-				t.Fatalf("PascalCase key %q leaked into change row: %v", key, show.Change)
-			}
-		}
-		if key == "RowID" {
-			t.Fatalf("internal rowid must not be on the wire: %v", show.Change)
-		}
-	}
-}
-
 // TestListEnvelopeIsUniform proves #157: the list-shaped responses all carry
 // ok/items/count/truncated.
 func TestListEnvelopeIsUniform(t *testing.T) {
@@ -230,18 +171,6 @@ func TestListEnvelopeIsUniform(t *testing.T) {
 		name string
 		call func() (any, any, error)
 	}{
-		{"trace_changes list", func() (any, any, error) {
-			return tracemcp.CallChanges(srv, ctx, tracemcp.ChangesInput{Action: "list"})
-		}},
-		{"trace_regressions list", func() (any, any, error) {
-			return tracemcp.CallRegressions(srv, ctx, tracemcp.RegressionsInput{Action: "list"})
-		}},
-		{"trace_agents list", func() (any, any, error) {
-			return tracemcp.CallAgents(srv, ctx, tracemcp.AgentsInput{Action: "list"})
-		}},
-		{"trace_agents recommend", func() (any, any, error) {
-			return tracemcp.CallAgents(srv, ctx, tracemcp.AgentsInput{Action: "recommend", Phase: "CRITIQUE"})
-		}},
 		{"trace_tasks", func() (any, any, error) {
 			return tracemcp.CallTasks(srv, ctx, tracemcp.TasksInput{})
 		}},
@@ -270,28 +199,6 @@ func TestListEnvelopeIsUniform(t *testing.T) {
 				t.Fatalf("count %v must equal len(items) %d: %s", env["count"], len(items), raw)
 			}
 		})
-	}
-}
-
-// TestAgentsRecommendEmptyCarriesHint proves the recommend action surfaces the
-// same empty-catalog remedy the list action already did.
-func TestAgentsRecommendEmptyCarriesHint(t *testing.T) {
-	dir, ctx := writeFixture(t)
-	srv := addServer(t, dir)
-	res, _, err := tracemcp.CallAgents(srv, ctx, tracemcp.AgentsInput{
-		Action: "recommend", Phase: "CRITIQUE",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var env struct {
-		Hint string `json:"hint"`
-	}
-	if err := json.Unmarshal([]byte(tracemcp.ResultText(t, res)), &env); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(env.Hint, "trace install agents") {
-		t.Fatalf("empty recommendation must carry the install hint, got %q", env.Hint)
 	}
 }
 
@@ -326,23 +233,6 @@ func seedEnvelopeFixture(t *testing.T, dir string) string {
 	}
 	task, err := svc.CreateTask(ctx, domain.TaskInput{Title: "envelope task", GoalID: &goal.ID})
 	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.CreateChange(ctx, domain.ChangeInput{
-		TaskID: task.ID,
-		Reason: "envelope change",
-		Paths:  []domain.ChangePathInput{{Path: "pkg/envelope.go", Status: "M"}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.UpsertRegression(store.Regression{
-		TaskID:      task.ID,
-		SourceKind:  store.RegressionSourceEvaluation,
-		SourceID:    "envelope-outcome",
-		Dimension:   "overall",
-		Attribution: store.RegressionAttributionCorrelated,
-		Summary:     "envelope regression",
-	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.Close(); err != nil {

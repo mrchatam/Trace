@@ -1,0 +1,64 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+
+	"github.com/mrchatam/Trace/internal/gate"
+	"github.com/mrchatam/Trace/internal/store"
+)
+
+// exitGateBlocked is returned when a gate refuses (transition --enforce,
+// seed export --strict --enforce, trace gate).
+const exitGateBlocked = 1
+
+func cmdGate(root string, args []string) int {
+	fs := flag.NewFlagSet("gate", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	taskID := fs.String("task", "", "task UUID")
+	forWhat := fs.String("for", "edit", "gate moment: edit|done|export")
+	var paths stringList
+	fs.Var(&paths, "path", "project-relative path the action touches (repeatable)")
+	if err := fs.Parse(args); err != nil {
+		return exitUsage
+	}
+	if *taskID == "" {
+		fmt.Fprintf(os.Stderr, "usage: trace gate --task <id> [--for edit|done|export] [--path <p>]\n")
+		return exitUsage
+	}
+	gf, err := gate.ParseFor(*forWhat)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "gate: %v\n", err)
+		return exitUsage
+	}
+	abs, err := resolveRoot(root)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "gate: %v\n", err)
+		return exitFail
+	}
+	st, err := store.Open(abs)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "gate: %v\n", err)
+		return exitFail
+	}
+	defer st.Close()
+	res, err := gate.Evaluate(context.Background(), st, gate.Input{
+		TaskID: *taskID, For: gf, Paths: []string(paths),
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "gate: %v\n", err)
+		return exitFail
+	}
+	_ = json.NewEncoder(os.Stdout).Encode(map[string]any{
+		"ok": res.Allowed, "allowed": res.Allowed, "for": res.For,
+		"task_id": res.TaskID, "violations": res.Violations,
+		"rules": res.Rules, "warnings": res.Warnings,
+	})
+	if !res.Allowed {
+		return exitGateBlocked
+	}
+	return exitOK
+}
