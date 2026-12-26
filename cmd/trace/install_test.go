@@ -215,7 +215,7 @@ func TestHelpIncludesCursorHook(t *testing.T) {
 	out := captureStdout(t, func() int {
 		return run([]string{"help"})
 	})
-	for _, want := range []string{"cursor-hook", "TRACE_TASK_ID", "loop gate"} {
+	for _, want := range []string{"cursor-hook", "TRACE_TASK_ID", "gate"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("help should mention %q, got excerpt:\n%s", want, out)
 		}

@@ -217,7 +217,7 @@ func TestCandidateCapAdmitUniverseTotal(t *testing.T) {
 }
 
 // DF-65: FTS-admitted importer file → Expand file seeds → neighbor Item carries edge_provenance.
-func TestContextImportHopEdgeProvenance(t *testing.T) {
+func TestContextNoImportHopExpansion(t *testing.T) {
 	root := t.TempDir()
 	st, err := store.Open(root)
 	if err != nil {
@@ -266,18 +266,11 @@ func TestContextImportHopEdgeProvenance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ExpandContext: %v", err)
 	}
-	var saw bool
+	// T32: import-hop graph expansion was trimmed from the packet; the
+	// util neighbor is reachable via trace why / impact walk, not context.
 	for _, it := range pkt.Items {
-		if it.EntityType == "file" && it.EntityID == util.ID && it.EdgeProvenance == store.ImportProvenanceExtracted {
-			saw = true
-			break
+		if it.EntityType == "file" && it.EntityID == util.ID {
+			t.Fatalf("packet must not carry import-hop neighbor expansion: %+v", it)
 		}
-	}
-	if !saw {
-		t.Fatalf("expected util neighbor with edge_provenance=EXTRACTED; items=%+v", pkt.Items)
-	}
-	md := pkt.Markdown()
-	if !strings.Contains(md, "edge_provenance: `EXTRACTED`") {
-		t.Fatalf("markdown missing edge_provenance EXTRACTED:\n%s", md)
 	}
 }

@@ -7,17 +7,31 @@ import (
 	"github.com/google/uuid"
 )
 
-// Decision is an accepted (or proposed) choice with provenance.
+// Decision is a recorded project choice. Governance fields (mig 030):
+// Body is the rationale (why); Rule is the enforceable statement;
+// Lifecycle is proposed|accepted|superseded|rejected|retired (only accepted
+// binds); ChangeAuthority is user|agent|provisional (who may change it);
+// ParentID/Layer form the layered skeleton tree. Status remains the
+// older provenance vocabulary (ACTIVE/STALE/...), not the lifecycle.
 type Decision struct {
-	ID             string
-	Title          string
-	Body           string
-	SourceType     string
-	Confidence     float64
-	Status         string
-	CreatedAt      string
-	UpdatedAt      string
-	LastVerifiedAt *string
+	ID              string
+	ShortID         string // human short id D<n> (mig 031), assigned at creation
+	Title           string
+	Body            string
+	SourceType      string
+	Confidence      float64
+	Status          string
+	CreatedAt       string
+	UpdatedAt       string
+	LastVerifiedAt  *string
+	ParentID        string
+	Layer           int
+	Rule            string
+	DecidedBy       string
+	ChangeAuthority string
+	Lifecycle       string
+	SupersededByID  string
+	NeedsReview     bool
 }
 
 // Assumption is a working belief with provenance.
@@ -115,8 +129,20 @@ type Review struct {
 	LastVerifiedAt *string
 }
 
-// UpsertDecision inserts or replaces a decision by id.
+// UpsertDecision inserts or replaces a decision by id. Short id (D<n>)
+// semantics match UpsertGoal: assigned at creation, seed-requested ids
+// kept when free / freshly allocated on collision, never clobbered.
 func (s *Store) UpsertDecision(d Decision) (Decision, error) {
+	var out Decision
+	err := s.WithTx(func(stx *Store) error {
+		var err error
+		out, err = stx.upsertDecision(d)
+		return err
+	})
+	return out, err
+}
+
+func (s *Store) upsertDecision(d Decision) (Decision, error) {
 	now := nowRFC3339()
 	if d.ID == "" {
 		d.ID = uuid.NewString()
@@ -124,23 +150,50 @@ func (s *Store) UpsertDecision(d Decision) (Decision, error) {
 	if d.Status == "" {
 		d.Status = StatusActive
 	}
+	if d.ChangeAuthority == "" {
+		d.ChangeAuthority = AuthorityAgent
+	}
+	if d.Lifecycle == "" {
+		d.Lifecycle = LifecycleAccepted
+	}
 	if d.CreatedAt == "" {
 		d.CreatedAt = now
 	}
 	d.UpdatedAt = now
+	needsReview := 0
+	if d.NeedsReview {
+		needsReview = 1
+	}
+	shortID, err := s.assignShortID("decision", d.ID, d.ShortID)
+	if err != nil {
+		return Decision{}, err
+	}
+	d.ShortID = shortID
 
-	_, err := s.db.Exec(`
-		INSERT INTO decisions(id, title, body, source_type, confidence, status, created_at, updated_at, last_verified_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err = s.db.Exec(`
+		INSERT INTO decisions(id, short_id, title, body, source_type, confidence, status, created_at, updated_at, last_verified_at,
+			parent_id, layer, rule, decided_by, change_authority, lifecycle, superseded_by_id, needs_review)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
+			short_id = CASE WHEN decisions.short_id IS NULL OR decisions.short_id = '' THEN excluded.short_id ELSE decisions.short_id END,
 			title = excluded.title,
 			body = excluded.body,
 			source_type = excluded.source_type,
 			confidence = excluded.confidence,
 			status = excluded.status,
 			updated_at = excluded.updated_at,
-			last_verified_at = excluded.last_verified_at
-	`, d.ID, d.Title, d.Body, d.SourceType, d.Confidence, d.Status, d.CreatedAt, d.UpdatedAt, nullStr(d.LastVerifiedAt))
+			last_verified_at = excluded.last_verified_at,
+			parent_id = excluded.parent_id,
+			layer = excluded.layer,
+			rule = excluded.rule,
+			decided_by = excluded.decided_by,
+			change_authority = excluded.change_authority,
+			lifecycle = excluded.lifecycle,
+			superseded_by_id = excluded.superseded_by_id,
+			needs_review = excluded.needs_review
+	`, d.ID, d.ShortID, d.Title, d.Body, d.SourceType, d.Confidence, d.Status, d.CreatedAt, d.UpdatedAt, nullStr(d.LastVerifiedAt),
+		nullIfEmpty(d.ParentID), d.Layer, d.Rule, d.DecidedBy, d.ChangeAuthority, d.Lifecycle,
+		nullIfEmpty(d.SupersededByID), needsReview)
 	if err != nil {
 		return Decision{}, fmt.Errorf("store: upsert decision: %w", err)
 	}
@@ -156,22 +209,14 @@ func (s *Store) UpsertDecision(d Decision) (Decision, error) {
 
 // GetDecision loads a decision by id.
 func (s *Store) GetDecision(id string) (Decision, error) {
-	var d Decision
-	var lastVerified sql.NullString
-	err := s.db.QueryRow(`
-		SELECT id, title, body, source_type, confidence, status, created_at, updated_at, last_verified_at
-		FROM decisions WHERE id = ?
-	`, id).Scan(
-		&d.ID, &d.Title, &d.Body, &d.SourceType, &d.Confidence, &d.Status,
-		&d.CreatedAt, &d.UpdatedAt, &lastVerified,
-	)
+	row := s.db.QueryRow(`SELECT `+decisionCols+` FROM decisions WHERE id = ?`, id)
+	d, err := scanDecision(row.Scan)
 	if err == sql.ErrNoRows {
 		return Decision{}, notFound("decision", id)
 	}
 	if err != nil {
 		return Decision{}, fmt.Errorf("store: get decision: %w", err)
 	}
-	d.LastVerifiedAt = nullStrPtr(lastVerified)
 	return d, nil
 }
 

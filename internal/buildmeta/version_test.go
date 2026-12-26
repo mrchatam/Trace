@@ -54,3 +54,21 @@ func TestPayloadIncludesCommitWhenPresent(t *testing.T) {
 		}
 	}
 }
+
+func TestResolvePreference(t *testing.T) {
+	cases := []struct{ ldflags, mod, sha, want string }{
+		{"v1.2.3", "v9.9.9", "abc1234", "v1.2.3"}, // release ldflags win
+		{"0.0.0-dev", "v0.1.0", "", "v0.1.0"},     // go install @v0.1.0
+		{"", "v0.1.0", "abc1234", "v0.1.0"},       // module beats VCS suffix
+		{"0.0.0-dev", "(devel)", "abc1234", "0.0.0-dev+abc1234"},
+		{"0.0.0-dev", "(devel)", "", "0.0.0-dev"},
+		{"", "", "", "0.0.0-dev"},
+		{"0.0.0-dev", "v0.0.0-20261226035256-bc189c40c302+dirty", "bc189c4-dirty", "0.0.0-dev+bc189c4-dirty"}, // checkout pseudo-version rejected
+		{"0.0.0-dev", "v0.1.0-rc.1", "", "v0.1.0-rc.1"},
+	}
+	for _, c := range cases {
+		if got := resolve(c.ldflags, c.mod, c.sha); got != c.want {
+			t.Errorf("resolve(%q,%q,%q) = %q, want %q", c.ldflags, c.mod, c.sha, got, c.want)
+		}
+	}
+}

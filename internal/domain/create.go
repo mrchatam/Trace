@@ -55,6 +55,7 @@ type TaskInput struct {
 	Status         string
 	WorkState      string
 	LastVerifiedAt *string
+	Actor          string // recorded on entity.created event when set
 }
 
 // DiscoveryInput creates a Discovery.
@@ -94,7 +95,15 @@ func applyProvenance(title, sourceType, status string) (string, string, error) {
 }
 
 func (s *Service) appendCreated(entityType, entityID, title string) error {
-	payload, _ := json.Marshal(map[string]string{"title": title})
+	return s.appendCreatedBy(entityType, entityID, title, "")
+}
+
+func (s *Service) appendCreatedBy(entityType, entityID, title, actor string) error {
+	fields := map[string]string{"title": title}
+	if strings.TrimSpace(actor) != "" {
+		fields["actor"] = strings.TrimSpace(actor)
+	}
+	payload, _ := json.Marshal(fields)
 	_, err := s.store.AppendEvent(store.Event{
 		Type:        EventEntityCreated,
 		EntityType:  entityType,
@@ -195,23 +204,27 @@ func (s *Service) CreateAssumption(ctx context.Context, in AssumptionInput) (sto
 	if id == "" {
 		id = uuid.NewString()
 	}
-	for _, did := range in.DecisionIDs {
+	for i, did := range in.DecisionIDs {
 		did = strings.TrimSpace(did)
 		if did == "" {
 			return store.Assumption{}, &ErrValidation{Msg: "decision id is required"}
 		}
-		if _, err := s.store.GetDecision(did); err != nil {
+		resolved, err := s.resolve(EntityDecision, did)
+		if err != nil {
 			return store.Assumption{}, err
 		}
+		in.DecisionIDs[i] = resolved
 	}
-	for _, tid := range in.TaskIDs {
+	for i, tid := range in.TaskIDs {
 		tid = strings.TrimSpace(tid)
 		if tid == "" {
 			return store.Assumption{}, &ErrValidation{Msg: "task id is required"}
 		}
-		if _, err := s.store.GetTask(tid); err != nil {
+		resolved, err := s.resolve(EntityTask, tid)
+		if err != nil {
 			return store.Assumption{}, err
 		}
+		in.TaskIDs[i] = resolved
 	}
 	var a store.Assumption
 	err = s.store.WithTx(func(stx *store.Store) error {
@@ -263,6 +276,13 @@ func (s *Service) CreateTask(ctx context.Context, in TaskInput) (store.Task, err
 	if ws == "" {
 		ws = store.WorkStatePending
 	}
+	if in.GoalID != nil && strings.TrimSpace(*in.GoalID) != "" {
+		goalID, err := s.resolve(EntityGoal, *in.GoalID)
+		if err != nil {
+			return store.Task{}, err
+		}
+		in.GoalID = &goalID
+	}
 	id := in.ID
 	if id == "" {
 		id = uuid.NewString()
@@ -290,7 +310,7 @@ func (s *Service) CreateTask(ctx context.Context, in TaskInput) (store.Task, err
 				return err
 			}
 		}
-		return tx.appendCreated(EntityTask, t.ID, t.Title)
+		return tx.appendCreatedBy(EntityTask, t.ID, t.Title, in.Actor)
 	})
 	if err != nil {
 		return store.Task{}, err
@@ -353,6 +373,10 @@ func (s *Service) SetDiscoverySeverity(ctx context.Context, discoveryID, severit
 	if err != nil {
 		return err
 	}
+	discoveryID, err = s.resolve(EntityDiscovery, discoveryID)
+	if err != nil {
+		return err
+	}
 	d, err := s.store.GetDiscovery(discoveryID)
 	if err != nil {
 		return err
@@ -406,30 +430,54 @@ func (s *Service) CreatePlanChange(ctx context.Context, in PlanChangeInput) (sto
 
 func (s *Service) GetGoal(ctx context.Context, id string) (store.Goal, error) {
 	_ = ctx
-	return s.store.GetGoal(id)
+	resolved, err := s.resolve(EntityGoal, id)
+	if err != nil {
+		return store.Goal{}, err
+	}
+	return s.store.GetGoal(resolved)
 }
 
 func (s *Service) GetTask(ctx context.Context, id string) (store.Task, error) {
 	_ = ctx
-	return s.store.GetTask(id)
+	resolved, err := s.resolve(EntityTask, id)
+	if err != nil {
+		return store.Task{}, err
+	}
+	return s.store.GetTask(resolved)
 }
 
 func (s *Service) GetDecision(ctx context.Context, id string) (store.Decision, error) {
 	_ = ctx
-	return s.store.GetDecision(id)
+	resolved, err := s.resolve(EntityDecision, id)
+	if err != nil {
+		return store.Decision{}, err
+	}
+	return s.store.GetDecision(resolved)
 }
 
 func (s *Service) GetAssumption(ctx context.Context, id string) (store.Assumption, error) {
 	_ = ctx
-	return s.store.GetAssumption(id)
+	resolved, err := s.resolve(EntityAssumption, id)
+	if err != nil {
+		return store.Assumption{}, err
+	}
+	return s.store.GetAssumption(resolved)
 }
 
 func (s *Service) GetDiscovery(ctx context.Context, id string) (store.Discovery, error) {
 	_ = ctx
-	return s.store.GetDiscovery(id)
+	resolved, err := s.resolve(EntityDiscovery, id)
+	if err != nil {
+		return store.Discovery{}, err
+	}
+	return s.store.GetDiscovery(resolved)
 }
 
 func (s *Service) GetPlanChange(ctx context.Context, id string) (store.PlanChange, error) {
 	_ = ctx
-	return s.store.GetPlanChange(id)
+	resolved, err := s.resolve(EntityPlanChange, id)
+	if err != nil {
+		return store.PlanChange{}, err
+	}
+	return s.store.GetPlanChange(resolved)
 }

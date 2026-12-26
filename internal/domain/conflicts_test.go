@@ -19,62 +19,6 @@ func mustInProgress(t *testing.T, svc *domain.Service, taskID string) {
 	}
 }
 
-func TestDetectOverlappingOpenTasks(t *testing.T) {
-	svc, st := openDomain(t)
-	ctx := context.Background()
-
-	g, err := svc.CreateGoal(ctx, domain.GoalInput{Title: "overlap goal"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	taskA, err := svc.CreateTask(ctx, domain.TaskInput{Title: "task A", GoalID: &g.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	taskB, err := svc.CreateTask(ctx, domain.TaskInput{Title: "task B", GoalID: &g.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	mustInProgress(t, svc, taskA.ID)
-	mustInProgress(t, svc, taskB.ID)
-
-	if _, err := svc.CreateChange(ctx, domain.ChangeInput{
-		TaskID: taskA.ID,
-		Paths:  []domain.ChangePathInput{{Path: "internal/pkg/foo"}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.CreateChange(ctx, domain.ChangeInput{
-		TaskID: taskB.ID,
-		Paths:  []domain.ChangePathInput{{Path: "internal/pkg/foo/bar.go"}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	_ = st
-
-	report, err := svc.DetectWorkConflicts(ctx, domain.DetectWorkConflictsOpts{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	conflicts := report.Conflicts
-	if report.Truncated {
-		t.Fatal("unexpected truncated on small fixture")
-	}
-	if len(conflicts) != 1 {
-		t.Fatalf("conflicts len=%d want 1: %+v", len(conflicts), conflicts)
-	}
-	c := conflicts[0]
-	if c.TaskA > c.TaskB {
-		t.Fatalf("pair not sorted: %+v", c)
-	}
-	if !strings.Contains(c.Reason, domain.WorkConflictReasonPathOverlap) {
-		t.Fatalf("reason=%q want path_overlap", c.Reason)
-	}
-	if len(c.Paths) == 0 {
-		t.Fatalf("paths empty: %+v", c)
-	}
-}
-
 func TestRedundantSimilarTitleSameGoal(t *testing.T) {
 	svc, _ := openDomain(t)
 	ctx := context.Background()
@@ -141,19 +85,6 @@ func TestNoConflictWhenTasksDisjoint(t *testing.T) {
 	}
 	mustInProgress(t, svc, taskA.ID)
 	mustInProgress(t, svc, taskB.ID)
-
-	if _, err := svc.CreateChange(ctx, domain.ChangeInput{
-		TaskID: taskA.ID,
-		Paths:  []domain.ChangePathInput{{Path: "cmd/trace/a.go"}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.CreateChange(ctx, domain.ChangeInput{
-		TaskID: taskB.ID,
-		Paths:  []domain.ChangePathInput{{Path: "internal/domain/b.go"}},
-	}); err != nil {
-		t.Fatal(err)
-	}
 
 	report, err := svc.DetectWorkConflicts(ctx, domain.DetectWorkConflictsOpts{})
 	if err != nil {

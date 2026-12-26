@@ -2,12 +2,10 @@ package retrieval
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"time"
 
-	"github.com/mrchatam/Trace/internal/deliberation"
-	"github.com/mrchatam/Trace/internal/domain"
+	"github.com/mrchatam/Trace/internal/store"
 )
 
 // Why walks the causal neighborhood (links + goal_id) and recent events into
@@ -18,6 +16,13 @@ func (e *Engine) Why(ctx context.Context, entityType, entityID string) (WhyResul
 		return WhyResult{}, fmt.Errorf("retrieval: Why: entityType and entityID required")
 	}
 
+	if store.NormalizeRefKind(entityType) != "" {
+		resolved, err := e.store.ResolveRef(entityType, entityID)
+		if err != nil {
+			return WhyResult{}, err
+		}
+		entityID = resolved
+	}
 	seed, err := e.lookupEntity(entityType, entityID, ReasonExactID, 0, 1.0)
 	if err != nil {
 		return WhyResult{}, err
@@ -30,6 +35,7 @@ func (e *Engine) Why(ctx context.Context, entityType, entityID string) (WhyResul
 		Steps: []WhyStep{{
 			EntityType: seed.EntityType,
 			EntityID:   seed.EntityID,
+			ShortID:    seed.ShortID,
 			Title:      seed.Title,
 			ReasonCode: ReasonExactID,
 			Detail:     "seed",
@@ -48,6 +54,7 @@ func (e *Engine) Why(ctx context.Context, entityType, entityID string) (WhyResul
 		step := WhyStep{
 			EntityType:     h.EntityType,
 			EntityID:       h.EntityID,
+			ShortID:        h.ShortID,
 			Title:          h.Title,
 			ReasonCode:     h.ReasonCode,
 			Detail:         "graph expand",
@@ -71,19 +78,6 @@ func (e *Engine) Why(ctx context.Context, entityType, entityID string) (WhyResul
 	}
 	for _, ev := range events[start:] {
 		var step WhyStep
-		if ev.Type == domain.EventDeliberationTransition {
-			var payload deliberation.TransitionPayload
-			if err := json.Unmarshal([]byte(ev.PayloadJSON), &payload); err == nil {
-				step = WhyStep{
-					EntityType: ev.EntityType,
-					EntityID:   ev.EntityID,
-					Title:      string(payload.ToPhase),
-					ReasonCode: ReasonDeliberationTransition,
-					Detail:     string(payload.ReasonCode),
-					Distance:   0,
-				}
-			}
-		}
 		if step.ReasonCode == "" {
 			step = WhyStep{
 				EntityType: ev.EntityType,

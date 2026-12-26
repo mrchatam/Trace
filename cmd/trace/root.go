@@ -21,9 +21,28 @@ func run(args []string) int {
 
 	cmd := rest[0]
 	cmdArgs := rest[1:]
+	// --json is accepted by every command. Governance commands and
+	// timeline define it themselves (human default -> JSON); all other
+	// commands already emit JSON (or plain text) by default, so the
+	// flag is a no-op there and stripped before dispatch.
+	switch cmd {
+	case "decide", "rules", "decisions", "propose", "supersede", "accept", "reject", "timeline", "config", "extract":
+	default:
+		cmdArgs = stripJSONFlag(cmdArgs)
+	}
 
+	if key, ok := helpRequest(cmd, cmdArgs); ok {
+		printCommandUsage(os.Stdout, key)
+		return exitOK
+	}
 	switch cmd {
 	case "help", "-h", "--help":
+		if len(cmdArgs) > 0 {
+			if _, ok := commandUsage[cmdArgs[0]]; ok {
+				printCommandUsage(os.Stdout, strings.Join(cmdArgs, " "))
+				return exitOK
+			}
+		}
 		printHelp(os.Stdout)
 		return exitOK
 	case "version", "--version", "-version":
@@ -47,10 +66,6 @@ func run(args []string) int {
 		return cmdReview(root, cmdArgs)
 	case "impact":
 		return cmdImpact(root, cmdArgs)
-	case "capability":
-		return cmdCapability(root, cmdArgs)
-	case "plan":
-		return cmdPlan(root, cmdArgs)
 	case "seed":
 		return cmdSeed(root, cmdArgs)
 	case "tasks":
@@ -60,11 +75,12 @@ func run(args []string) int {
 	case "context":
 		return cmdContext(root, cmdArgs)
 	case "explore":
-		return cmdExplore(root, cmdArgs)
-	case "loop":
-		return cmdLoop(root, cmdArgs)
-	case "agents":
-		return cmdAgents(root, cmdArgs)
+		// Removed (T32): explore only composed context+search+why+
+		// neighborhood without governance value. Compose instead.
+		fmt.Fprintf(os.Stderr, "trace explore was removed: use trace context <task-ref>, trace search <query>, and trace why <type> <ref>\n")
+		return exitUsage
+	case "gate":
+		return cmdGate(root, cmdArgs)
 	case "migrate":
 		return cmdMigrate(root, cmdArgs)
 	case "backup":
@@ -75,30 +91,30 @@ func run(args []string) int {
 		return cmdAuth(root, cmdArgs)
 	case "install":
 		return cmdInstall(root, cmdArgs)
-	case "changes":
-		return cmdChanges(root, cmdArgs)
-	case "patterns":
-		return cmdPatterns(root, cmdArgs)
-	case "knowledge":
-		return cmdKnowledge(root, cmdArgs)
 	case "search":
 		return cmdSearch(root, cmdArgs)
-	case "test":
-		return cmdTest(root, cmdArgs)
-	case "tests":
-		return cmdTests(root, cmdArgs)
-	case "verify":
-		return cmdVerify(root, cmdArgs)
-	case "eval":
-		return cmdEval(root, cmdArgs)
-	case "outcomes":
-		return cmdOutcomes(root, cmdArgs)
-	case "regressions":
-		return cmdRegressions(root, cmdArgs)
-	case "serve":
-		return cmdServe(root, cmdArgs)
-	case "gui":
-		return cmdGui(root, cmdArgs)
+	case "decide":
+		return cmdDecide(root, cmdArgs)
+	case "extract":
+		return cmdExtract(root, cmdArgs)
+	case "rules":
+		return cmdRules(root, cmdArgs)
+	case "decisions":
+		return cmdDecisions(root, cmdArgs)
+	case "propose":
+		return cmdChange(root, cmdArgs, true)
+	case "supersede":
+		return cmdChange(root, cmdArgs, false)
+	case "accept":
+		return cmdAcceptReject(root, cmdArgs, true)
+	case "reject":
+		return cmdAcceptReject(root, cmdArgs, false)
+	case "config":
+		return cmdConfig(root, cmdArgs)
+	case "record":
+		return cmdRecord(root, cmdArgs)
+	case "timeline":
+		return cmdTimeline(root, cmdArgs)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command: %s\n\n", cmd)
 		printHelp(os.Stderr)
