@@ -78,7 +78,7 @@ builds:
 
 archives:
   - id: default
-    builds: [trace, trace-mcp]
+    ids: [trace, trace-mcp]
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     formats: [tar.gz]
     format_overrides:
