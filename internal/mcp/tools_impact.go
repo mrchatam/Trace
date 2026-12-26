@@ -19,7 +19,7 @@ type ImpactInput struct {
 	Project     string   `json:"project,omitempty" jsonschema:"optional project root override"`
 	Action      string   `json:"action" jsonschema:"finding|alternative|report|walk"`
 	Op          string   `json:"op,omitempty" jsonschema:"add|list|recommend (finding/alternative)"`
-	Decision    string   `json:"decision,omitempty" jsonschema:"UUID; alias decision_id"`
+	Decision    string   `json:"decision,omitempty" jsonschema:"decision ref: short id D<n>, UUID, UUID prefix >=6 chars, or exact title; alias decision_id"`
 	DecisionID  string   `json:"decision_id,omitempty" jsonschema:"alias for decision"`
 	Class       string   `json:"class,omitempty" jsonschema:"finding add SAFE|CAUTION|HIGH|DESTRUCTIVE|REVERSAL; alias impact_class"`
 	ImpactClass string   `json:"impact_class,omitempty" jsonschema:"alias for class"`
@@ -27,10 +27,10 @@ type ImpactInput struct {
 	Uncertainty string   `json:"uncertainty,omitempty" jsonschema:"empty → UNKNOWN"`
 	Body        string   `json:"body,omitempty" jsonschema:"finding add / alternative add"`
 	RelatedType string   `json:"related_type,omitempty" jsonschema:"finding add"`
-	RelatedID   string   `json:"related_id,omitempty" jsonschema:"finding add"`
+	RelatedID   string   `json:"related_id,omitempty" jsonschema:"finding add; related entity ref (with related_type)"`
 	Title       string   `json:"title,omitempty" jsonschema:"alternative add"`
 	Recommended bool     `json:"recommended,omitempty" jsonschema:"alternative add bool"`
-	ID          string   `json:"id,omitempty" jsonschema:"alternative recommend; optional on add"`
+	ID          string   `json:"id,omitempty" jsonschema:"alternative ref (recommend; UUID/prefix/title); optional UUID on add"`
 	Seeds       []string `json:"seeds,omitempty" jsonschema:"walk string array file:<uuid>|file:<repo-relative-path>|symbol:<uuid>"`
 	Depth       float64  `json:"depth,omitempty" jsonschema:"walk 1|2; default library DefaultImpactDepth()"`
 }
@@ -52,10 +52,6 @@ func (in ImpactInput) resolvedClass() string {
 func (s *Server) toolImpact(ctx context.Context, _ *sdkmcp.CallToolRequest, in ImpactInput) (*sdkmcp.CallToolResult, any, error) {
 	_, st, err := s.openStore(in.Project)
 	if err != nil {
-		return nil, nil, err
-	}
-	if err := assertMCPToolAllowed(ctx, st, "trace_impact"); err != nil {
-		_ = st.Close()
 		return nil, nil, err
 	}
 	if err := st.Close(); err != nil {
@@ -223,11 +219,19 @@ func (s *Server) impactAlternativeRecommend(ctx context.Context, in ImpactInput)
 		return nil, nil, err
 	}
 	defer st.Close()
-	if err := domain.New(st).SetRecommendedAlternative(ctx, decisionID, in.ID); err != nil {
+	svc := domain.New(st)
+	if resolved, err := svc.ResolveRef(ctx, domain.EntityDecision, decisionID); err == nil {
+		decisionID = resolved
+	}
+	altID := in.ID
+	if resolved, err := svc.ResolveRef(ctx, "alternative", altID); err == nil {
+		altID = resolved
+	}
+	if err := svc.SetRecommendedAlternative(ctx, decisionID, altID); err != nil {
 		return nil, nil, fmt.Errorf("trace_impact: %w", err)
 	}
 	b, err := json.Marshal(map[string]any{
-		"ok": true, "decision": decisionID, "id": in.ID, "is_recommended": true,
+		"ok": true, "decision": decisionID, "id": altID, "is_recommended": true,
 	})
 	if err != nil {
 		return nil, nil, err
@@ -252,6 +256,7 @@ func (s *Server) impactReport(ctx context.Context, in ImpactInput) (*sdkmcp.Call
 	b, err := json.Marshal(map[string]any{
 		"ok":                  true,
 		"decision_id":         rep.Decision.ID,
+		"short_id":            rep.Decision.ShortID,
 		"affected_task_ids":   rep.AffectedTaskIDs,
 		"findings":            rep.Findings,
 		"alternatives":        rep.Alternatives,

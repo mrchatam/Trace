@@ -51,7 +51,6 @@ type Compiler struct {
 type Retriever interface {
 	Expand(ctx context.Context, seeds []retrieval.Hit, depth int) ([]retrieval.Hit, error)
 	Search(ctx context.Context, query string, opts retrieval.SearchOptions) ([]retrieval.Hit, error)
-	SearchGraphLabels(ctx context.Context, intent retrieval.Intent, opts retrieval.SearchOptions) ([]retrieval.Hit, error)
 	Why(ctx context.Context, entityType, entityID string) (retrieval.WhyResult, error)
 }
 
@@ -71,7 +70,11 @@ func (c *Compiler) WithRetrieval(e Retriever) *Compiler {
 	return c
 }
 
-// TaskContext builds a Layer 0–1 packet (default max_layer=1) with expand depth 1.
+// TaskContext builds a rules-first packet: governing rules + pending
+// proposals, task/goal core, linked provenance (causal expand depth 1),
+// decisions-first FTS hits, impact, and optional why_trace. No graph
+// expansion sections (import hops, blast radius, historical VCS) — those
+// live in trace why / trace impact walk, not the packet (T32).
 func (c *Compiler) TaskContext(ctx context.Context, taskID string, opts ContextOptions) (Packet, error) {
 	return c.compileAtDepth(ctx, taskID, 1, opts)
 }
@@ -90,6 +93,11 @@ func (c *Compiler) compileAtDepth(ctx context.Context, taskID string, depth int,
 		return Packet{}, fmt.Errorf("compiler: taskID required")
 	}
 
+	// Task ref may be a short id (T<n>), UUID, UUID prefix, or exact title.
+	taskID, err := c.store.ResolveRef("task", taskID)
+	if err != nil {
+		return Packet{}, err
+	}
 	task, err := c.store.GetTask(taskID)
 	if err != nil {
 		return Packet{}, err
@@ -101,6 +109,7 @@ func (c *Compiler) compileAtDepth(ctx context.Context, taskID string, depth int,
 	items = append(items, Item{
 		EntityType: "task",
 		EntityID:   task.ID,
+		ShortID:    task.ShortID,
 		Title:      task.Title,
 		Excerpt:    excerptBody(task.Body),
 		ReasonCode: retrieval.ReasonDirectTaskScope,
@@ -127,6 +136,7 @@ func (c *Compiler) compileAtDepth(ctx context.Context, taskID string, depth int,
 			items = append(items, Item{
 				EntityType: "goal",
 				EntityID:   g.ID,
+				ShortID:    g.ShortID,
 				Title:      g.Title,
 				Excerpt:    excerptBody(g.Body),
 				ReasonCode: retrieval.ReasonGoalHasTask,
@@ -171,7 +181,7 @@ func (c *Compiler) compileAtDepth(ctx context.Context, taskID string, depth int,
 	candidates := append([]retrieval.Hit{}, expanded...)
 	candidates = append(candidates, fts...)
 
-	// Optional agent query FTS (G1): merge after title FTS, before file-seed expand.
+	// Optional agent query FTS (G1): merge after title FTS.
 	// Fail-open like title FTS (DF-87): query search error → skip query hits.
 	if q := strings.TrimSpace(opts.Query); q != "" {
 		qfts, err := c.retr.Search(ctx, q, searchOpts)
@@ -180,40 +190,7 @@ func (c *Compiler) compileAtDepth(ctx context.Context, taskID string, depth int,
 		}
 	}
 
-	labels, err := c.retr.SearchGraphLabels(ctx, taskIntent, searchOpts)
-	if err != nil {
-		labels = nil // DF-87 fail-open
-	}
-	candidates = retrieval.MergeConceptHits(candidates, labels)
-
-	// DF-65: Expand file-typed hits from Expand∪FTS so import hops / edge_provenance
-	// reach the context packet (reuse S01 resolve inside Retriever.Expand).
-	var fileSeeds []retrieval.Hit
-	fileSeen := map[string]struct{}{}
-	for _, h := range candidates {
-		if h.EntityType != "file" || h.EntityID == "" {
-			continue
-		}
-		if _, ok := fileSeen[h.EntityID]; ok {
-			continue
-		}
-		fileSeen[h.EntityID] = struct{}{}
-		fileSeeds = append(fileSeeds, h)
-	}
-	if len(fileSeeds) > 0 {
-		fileExp, err := c.retr.Expand(ctx, fileSeeds, 1)
-		if err != nil {
-			return Packet{}, err
-		}
-		candidates = append(candidates, fileExp...)
-	}
-
 	maxLayer := opts.MaxLayer
-	if extra, err := c.enrichLayerCandidates(ctx, candidates, maxLayer); err != nil {
-		return Packet{}, err
-	} else if len(extra) > 0 {
-		candidates = append(candidates, extra...)
-	}
 	sortHits(candidates)
 
 	seen := map[string]struct{}{
@@ -262,6 +239,13 @@ func (c *Compiler) compileAtDepth(ctx context.Context, taskID string, depth int,
 		seen[k] = struct{}{}
 
 		trust := TrustUntrustedData
+		if h.EntityType == "decision" {
+			if d, err := c.store.GetDecision(h.EntityID); err == nil &&
+				d.Lifecycle == store.LifecycleAccepted &&
+				(domain.IsUserActor(d.DecidedBy) || d.ChangeAuthority == store.AuthorityUser) {
+				trust = TrustBindingRule
+			}
+		}
 		dist := h.Distance
 		sc := h.Score
 		layerExtra = append(layerExtra, Item{
@@ -349,9 +333,8 @@ func (c *Compiler) compileAtDepth(ctx context.Context, taskID string, depth int,
 		}
 	}
 
-	attachTaskCapabilities(&pkt, c.store, taskID)
 	attachTaskImpact(ctx, &pkt, c.store, taskID)
-	attachEvidenceSections(&pkt, c.store, taskID)
+	attachGoverningRules(ctx, &pkt, c.store, taskID)
 
 	if opts.IncludeMarkdown {
 		pkt.SetMarkdownCache(RenderMarkdown(pkt))
@@ -368,30 +351,16 @@ func attachTaskImpact(ctx context.Context, pkt *Packet, st *store.Store, taskID 
 	pkt.Impact = summaries
 }
 
-// attachTaskCapabilities sets required_capabilities + missing_capabilities only
-// (never dumps the full catalog). Missing = required with status != AVAILABLE
-// or absent capability row.
-func attachTaskCapabilities(pkt *Packet, st *store.Store, taskID string) {
-	required, err := st.ListCapabilitiesRequiredByTaskID(taskID)
-	if err != nil || len(required) == 0 {
+// attachGoverningRules puts binding rules first in the packet.
+func attachGoverningRules(ctx context.Context, pkt *Packet, st *store.Store, taskID string) {
+	rr, err := domain.New(st).RulesFor(ctx, "", taskID)
+	if err != nil {
 		return
 	}
-	pkt.RequiredCapabilities = make([]CapabilityRef, 0, len(required))
-	for _, cap := range required {
-		pkt.RequiredCapabilities = append(pkt.RequiredCapabilities, capabilityRefFromStore(cap))
-		if cap.Status != store.CapabilityStatusAvailable {
-			pkt.MissingCapabilities = append(pkt.MissingCapabilities, capabilityRefFromStore(cap))
-		}
-	}
-}
-
-func capabilityRefFromStore(c store.Capability) CapabilityRef {
-	return CapabilityRef{
-		ID:     c.ID,
-		Kind:   c.Kind,
-		Slug:   c.Slug,
-		Title:  c.Title,
-		Status: c.Status,
+	pkt.Rules = rr.Rules
+	pkt.PendingProposals = rr.Pending
+	for _, w := range rr.Warnings {
+		pkt.AppendWarning(w)
 	}
 }
 
@@ -400,20 +369,6 @@ func excerptBody(body string) string {
 		return body
 	}
 	return body[:240] + "…"
-}
-
-func (c *Compiler) taskIntentInput(taskID, query string) retrieval.IntentInput {
-	in := retrieval.IntentInput{Query: strings.TrimSpace(query)}
-	if c == nil || c.store == nil || strings.TrimSpace(taskID) == "" {
-		return in
-	}
-	task, err := c.store.GetTask(taskID)
-	if err != nil {
-		return in
-	}
-	in.TaskTitle = task.Title
-	in.TaskBody = task.Body
-	return in
 }
 
 func intPtr(v int) *int { return &v }
@@ -481,87 +436,4 @@ func layerAdmitKey(h retrieval.Hit, task store.Task, maxLayer int) string {
 		return ""
 	}
 	return h.EntityType + "\x00" + h.EntityID
-}
-
-type impactWalker interface {
-	ImpactWalk(ctx context.Context, seeds []retrieval.ImpactSeed, depth int) (*retrieval.ImpactWalkResult, error)
-}
-
-type historicalEnricher interface {
-	HistoricalFileHits(ctx context.Context, paths []string) ([]retrieval.Hit, error)
-}
-
-func (c *Compiler) enrichLayerCandidates(ctx context.Context, candidates []retrieval.Hit, maxLayer int) ([]retrieval.Hit, error) {
-	if maxLayer < 2 || c.retr == nil {
-		return nil, nil
-	}
-	var out []retrieval.Hit
-
-	if w, ok := c.retr.(impactWalker); ok {
-		seeds := impactSeedsFromCandidates(candidates)
-		if len(seeds) > 0 {
-			if maxLayer >= 2 {
-				res, err := w.ImpactWalk(ctx, seeds, 1)
-				if err != nil {
-					return nil, err
-				}
-				out = append(out, retrieval.BlastHitsToLayer(res, 1)...)
-			}
-			if maxLayer >= 3 {
-				res, err := w.ImpactWalk(ctx, seeds, 2)
-				if err != nil {
-					return nil, err
-				}
-				out = append(out, retrieval.BlastHitsToLayer(res, 2)...)
-			}
-		}
-	}
-
-	if maxLayer >= 3 {
-		if he, ok := c.retr.(historicalEnricher); ok {
-			hist, err := he.HistoricalFileHits(ctx, filePathsFromHits(candidates))
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, hist...)
-		}
-	}
-	return out, nil
-}
-
-func impactSeedsFromCandidates(candidates []retrieval.Hit) []retrieval.ImpactSeed {
-	seen := map[string]struct{}{}
-	var seeds []retrieval.ImpactSeed
-	for _, h := range candidates {
-		if h.EntityType != "file" && h.EntityType != "symbol" {
-			continue
-		}
-		k := h.EntityType + "\x00" + h.EntityID
-		if _, ok := seen[k]; ok {
-			continue
-		}
-		seen[k] = struct{}{}
-		seeds = append(seeds, retrieval.ImpactSeed{EntityType: h.EntityType, EntityID: h.EntityID})
-	}
-	return seeds
-}
-
-func filePathsFromHits(candidates []retrieval.Hit) []string {
-	seen := map[string]struct{}{}
-	var paths []string
-	for _, h := range candidates {
-		p := h.Path
-		if p == "" && h.EntityType == "file" {
-			p = h.Title
-		}
-		if p == "" {
-			continue
-		}
-		if _, ok := seen[p]; ok {
-			continue
-		}
-		seen[p] = struct{}{}
-		paths = append(paths, p)
-	}
-	return paths
 }

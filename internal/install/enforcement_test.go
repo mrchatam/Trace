@@ -76,8 +76,8 @@ func TestInstallCursorIncludesLoopGateRule(t *testing.T) {
 		t.Fatalf("rules file: %v", err)
 	}
 	body := string(raw)
-	if !strings.Contains(body, "loop gate") {
-		t.Fatalf("missing loop gate: %s", body)
+	if !strings.Contains(body, "gate") {
+		t.Fatalf("missing gate: %s", body)
 	}
 	if !strings.Contains(body, "TRACE_TASK_ID") {
 		t.Fatalf("missing TRACE_TASK_ID: %s", body)
@@ -91,8 +91,8 @@ func TestInstallCursorIncludesLoopGateRule(t *testing.T) {
 	if !strings.Contains(body, "Worker inheritance") {
 		t.Error("cursor rules missing Worker inheritance guidance (FM-04)")
 	}
-	if !(strings.Contains(body, "trace gap --task") || strings.Contains(body, "trace loop status")) {
-		t.Fatalf("missing trace gap/loop status command guidance: %s", body)
+	if !(strings.Contains(body, "trace gate --task") && strings.Contains(body, "--for done") && !strings.Contains(body, "trace gap")) {
+		t.Fatalf("missing gate done command guidance: %s", body)
 	}
 }
 
@@ -118,7 +118,7 @@ func TestInstallAgentsMDEnforcementBlock(t *testing.T) {
 	if !strings.Contains(body, "# begin-trace-enforcement") || !strings.Contains(body, "# end-trace-enforcement") {
 		t.Fatalf("missing enforcement markers: %s", body)
 	}
-	if !strings.Contains(body, "loop gate") {
+	if !strings.Contains(body, "gate") {
 		t.Fatalf("missing gate command: %s", body)
 	}
 	if !strings.Contains(body, "mandatory gap pass") {
@@ -130,8 +130,8 @@ func TestInstallAgentsMDEnforcementBlock(t *testing.T) {
 	if !strings.Contains(body, "Parent orchestrator") {
 		t.Error("AGENTS.md missing Parent orchestrator rule (INT-04 / FM-04)")
 	}
-	if !(strings.Contains(body, "trace gap --task") || strings.Contains(body, "trace loop status")) {
-		t.Fatalf("missing trace gap/loop status command guidance: %s", body)
+	if !(strings.Contains(body, "trace gate --task") && strings.Contains(body, "--for done") && !strings.Contains(body, "trace gap")) {
+		t.Fatalf("missing gate done command guidance: %s", body)
 	}
 }
 
@@ -166,7 +166,7 @@ func TestInstallAgentsMDMarkersIdempotent(t *testing.T) {
 	if strings.Count(string(second), "# end-trace-enforcement") != 1 {
 		t.Fatalf("want single end marker, got:\n%s", second)
 	}
-	if !strings.Contains(string(second), "loop gate") {
+	if !strings.Contains(string(second), "gate") {
 		t.Fatalf("block content missing after re-run")
 	}
 	_ = first
@@ -195,8 +195,8 @@ func TestInstallCursorRulesPrintOnlyStderr(t *testing.T) {
 	if _, ok := doc["mcpServers"].(map[string]any)["trace"]; !ok {
 		t.Fatal("missing mcpServers.trace on stdout")
 	}
-	if !strings.Contains(stderr.String(), "loop gate") {
-		t.Fatalf("stderr should mention loop gate, got %q", stderr.String())
+	if !strings.Contains(stderr.String(), "gate") {
+		t.Fatalf("stderr should mention gate, got %q", stderr.String())
 	}
 }
 
@@ -260,17 +260,17 @@ func TestInstallClaudeIncludesLoopGateRule(t *testing.T) {
 			continue
 		}
 		body := string(raw)
-		if strings.Contains(body, "loop gate") {
+		if strings.Contains(body, "gate") {
 			foundLoopGate = true
 		}
 		if strings.Contains(body, "mandatory gap pass") &&
 			strings.Contains(body, "TRACE_TASK_ID") &&
-			(strings.Contains(body, "trace gap --task") || strings.Contains(body, "trace loop status")) {
+			(strings.Contains(body, "trace gate --task") && strings.Contains(body, "--for done") && !strings.Contains(body, "trace gap")) {
 			foundGapPass = true
 		}
 	}
 	if !foundLoopGate {
-		t.Fatal("no claude rules surface references loop gate")
+		t.Fatal("no claude rules surface references gate")
 	}
 	if !foundGapPass {
 		t.Fatal("no claude rules surface references mandatory gap pass prompt")
@@ -334,8 +334,8 @@ func TestInstallCursorHookCallsGate(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := string(raw)
-	if !strings.Contains(body, "loop gate") {
-		t.Fatalf("missing loop gate in script: %s", body)
+	if !strings.Contains(body, "gate") {
+		t.Fatalf("missing gate in script: %s", body)
 	}
 	if !strings.Contains(body, "--for edit") {
 		t.Fatalf("missing --for edit in script: %s", body)
@@ -395,8 +395,8 @@ func TestCursorLoopGateAllowNonStrictNoTask(t *testing.T) {
 
 func TestCursorLoopGateScriptPreservesGatePathWhenTaskSet(t *testing.T) {
 	body := install.CursorLoopGateHookScript()
-	if !strings.Contains(body, "loop gate") || !strings.Contains(body, "--for edit") {
-		t.Fatalf("task-set path must still call loop gate --for edit:\n%s", body)
+	if !strings.Contains(body, "gate") || !strings.Contains(body, "--for edit") {
+		t.Fatalf("task-set path must still call gate --for edit:\n%s", body)
 	}
 	// Empty-task allow must remain reachable for non-strict (default-off).
 	if !strings.Contains(body, `{"permission":"allow"}`) {
@@ -572,7 +572,6 @@ func TestGapPassPromptNonEmpty(t *testing.T) {
 		"Post-discovery nudge",
 		"before product edits",
 		"--from-discovery",
-		"spawned_tasks[].discovery_id",
 		"discovery-only",
 	} {
 		if !strings.Contains(install.GapPassPrompt, want) {

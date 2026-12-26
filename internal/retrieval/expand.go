@@ -98,6 +98,7 @@ func (e *Engine) Expand(ctx context.Context, seeds []Hit, depth int) ([]Hit, err
 		}
 		return out[i].EntityID < out[j].EntityID
 	})
+	e.enrichShortIDs(out)
 	return out, nil
 }
 
@@ -250,8 +251,6 @@ func (e *Engine) hitFromLinkNeighbor(entityType, entityID, rel string, score flo
 		reason = ReasonClaimHasEvidence
 	case ReasonReviewJudgesTask:
 		reason = ReasonReviewJudgesTask
-	case ReasonReviewJudgesScope:
-		reason = ReasonReviewJudgesScope
 	}
 	return e.lookupEntity(entityType, entityID, reason, 0, score)
 }

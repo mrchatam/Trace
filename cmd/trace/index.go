@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/mrchatam/Trace/internal/analyzers"
-	"github.com/mrchatam/Trace/internal/domain"
 	"github.com/mrchatam/Trace/internal/indexwalk"
 	"github.com/mrchatam/Trace/internal/store"
 	"github.com/mrchatam/Trace/internal/vcs"
@@ -45,9 +44,6 @@ func cmdIndex(root string, args []string, command string) int {
 		return exitFail
 	}
 	defer st.Close()
-	if code := failCLIDenied(domain.New(st), command, "index"); code != exitOK {
-		return code
-	}
 
 	ctx := context.Background()
 	var repo vcs.Repository
@@ -177,7 +173,6 @@ func cmdIndex(root string, args []string, command string) int {
 			fmt.Fprintf(os.Stderr, "index: graph sync watermark: %v\n", err)
 			return exitFail
 		}
-		promoteVCSCommitsAfterIndex(ctx, domain.New(st))
 	}
 	return exitOK
 }
@@ -322,7 +317,7 @@ func normalizeProjectPath(root, p string) (rel, absPath string, err error) {
 }
 
 // Walk/T0/gitignore rules live in internal/indexwalk so `index status` drift
-// and the loop gate evaluate the identical definition of "what trace index
+// and the gate evaluate the identical definition of "what trace index
 // would index" (D1: one smaller-world definition hid a 20-file truncation).
 func isT0SkipDir(name string) bool { return indexwalk.IsT0SkipDir(name) }
 

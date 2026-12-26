@@ -1,0 +1,101 @@
+# GoReleaser config for Trace.
+#
+# CGO reality (verified, not assumed):
+#   - `trace` links the tree-sitter analyzers (internal/analyzers) and does
+#     NOT build with CGO_ENABLED=0 ("build constraints exclude all Go files"
+#     in the tree-sitter bindings). It needs a C compiler per target.
+#   - `trace-mcp` and the store (modernc.org/sqlite) are pure Go and build
+#     with CGO_ENABLED=0, so trace-mcp cross-compiles trivially.
+#   - For `trace`, cross-compilation uses `zig cc` as the C compiler for
+#     every target (see env templates below), so one Linux runner produces
+#     the whole matrix. Local snapshot builds therefore need zig on PATH:
+#       goreleaser release --snapshot --clean
+#     A plain host build needs no zig: CGO_ENABLED=1 go build ./cmd/trace
+#   - windows/arm64 is excluded: no native runner and zig's aarch64-windows
+#     target is not something we have verified. windows/amd64 only.
+version: 2
+project_name: trace
+
+before:
+  hooks:
+    - go mod download
+
+builds:
+  - id: trace
+    main: ./cmd/trace
+    binary: trace
+    env:
+      - CGO_ENABLED=1
+      - >-
+        {{- if eq .Os "linux" }}
+          {{- if eq .Arch "amd64" }}CC=zig cc -target x86_64-linux-gnu.2.17{{- end }}
+          {{- if eq .Arch "arm64" }}CC=zig cc -target aarch64-linux-gnu.2.17{{- end }}
+        {{- end }}
+        {{- if eq .Os "darwin" }}
+          {{- if eq .Arch "amd64" }}CC=zig cc -target x86_64-macos-gnu{{- end }}
+          {{- if eq .Arch "arm64" }}CC=zig cc -target aarch64-macos-gnu{{- end }}
+        {{- end }}
+        {{- if eq .Os "windows" }}
+          {{- if eq .Arch "amd64" }}CC=zig cc -target x86_64-windows-gnu{{- end }}
+        {{- end }}
+      - >-
+        {{- if eq .Os "linux" }}
+          {{- if eq .Arch "amd64" }}CXX=zig c++ -target x86_64-linux-gnu.2.17{{- end }}
+          {{- if eq .Arch "arm64" }}CXX=zig c++ -target aarch64-linux-gnu.2.17{{- end }}
+        {{- end }}
+        {{- if eq .Os "darwin" }}
+          {{- if eq .Arch "amd64" }}CXX=zig c++ -target x86_64-macos-gnu{{- end }}
+          {{- if eq .Arch "arm64" }}CXX=zig c++ -target aarch64-macos-gnu{{- end }}
+        {{- end }}
+        {{- if eq .Os "windows" }}
+          {{- if eq .Arch "amd64" }}CXX=zig c++ -target x86_64-windows-gnu{{- end }}
+        {{- end }}
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    ignore:
+      - goos: windows
+        goarch: arm64
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X github.com/mrchatam/Trace/internal/buildmeta.Version=v{{ .Version }}
+
+  - id: trace-mcp
+    main: ./cmd/trace-mcp
+    binary: trace-mcp
+    env:
+      # Pure Go (no tree-sitter in its dependency graph): no C compiler.
+      - CGO_ENABLED=0
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    ignore:
+      - goos: windows
+        goarch: arm64
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X github.com/mrchatam/Trace/internal/buildmeta.Version=v{{ .Version }}
+
+archives:
+  - id: default
+    builds: [trace, trace-mcp]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files:
+      - README.md
+      - LICENSE
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+changelog:
+  sort: asc
+
+release:
+  github:
+    owner: mrchatam
+    name: Trace

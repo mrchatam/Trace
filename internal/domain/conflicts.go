@@ -11,7 +11,6 @@ import (
 
 const (
 	WorkConflictReasonPathOverlap     = "path_overlap"
-	WorkConflictReasonSeedOverlap     = "seed_overlap"
 	WorkConflictReasonTitleRedundancy = "title_redundancy"
 
 	minTitleSimilarRunes = 8
@@ -19,11 +18,10 @@ const (
 
 // WorkConflict is an advisory overlap between two active tasks.
 type WorkConflict struct {
-	TaskA       string          `json:"task_a"`
-	TaskB       string          `json:"task_b"`
-	Reason      string          `json:"reason"`
-	Paths       []string        `json:"paths,omitempty"`
-	SeedOverlap []ImpactSeedRef `json:"seed_overlap,omitempty"`
+	TaskA  string   `json:"task_a"`
+	TaskB  string   `json:"task_b"`
+	Reason string   `json:"reason"`
+	Paths  []string `json:"paths,omitempty"`
 }
 
 // MaxConflictInputTasks caps how many active tasks are scanned for conflicts.
@@ -42,11 +40,10 @@ type WorkConflictsReport struct {
 }
 
 type taskConflictProfile struct {
-	id       string
-	title    string
-	goalID   string
-	paths    []string
-	seedKeys map[string]ImpactSeedRef
+	id     string
+	title  string
+	goalID string
+	paths  []string
 }
 
 // DetectWorkConflicts returns bounded, stably sorted advisory conflicts between active tasks.
@@ -54,6 +51,13 @@ type taskConflictProfile struct {
 func (s *Service) DetectWorkConflicts(ctx context.Context, opts DetectWorkConflictsOpts) (WorkConflictsReport, error) {
 	_ = ctx
 	filterID := strings.TrimSpace(opts.TaskID)
+	if filterID != "" {
+		resolved, err := s.resolve(EntityTask, filterID)
+		if err != nil {
+			return WorkConflictsReport{}, err
+		}
+		filterID = resolved
+	}
 
 	activeStates := []string{
 		store.WorkStatePending,
@@ -73,25 +77,16 @@ func (s *Service) DetectWorkConflicts(ctx context.Context, opts DetectWorkConfli
 
 	profiles := make([]taskConflictProfile, 0, len(active))
 	for _, t := range active {
-		paths, err := s.taskChangePaths(t.ID)
-		if err != nil {
-			return WorkConflictsReport{}, err
-		}
-		seeds := s.seedsFromPathsBestEffort(paths)
-		seedKeys := make(map[string]ImpactSeedRef, len(seeds))
-		for _, seed := range seeds {
-			seedKeys[EntityKey(seed.EntityType, seed.EntityID)] = seed
-		}
+		var paths []string // changes cut: no recorded paths
 		goalID := ""
 		if t.GoalID != nil {
 			goalID = *t.GoalID
 		}
 		profiles = append(profiles, taskConflictProfile{
-			id:       t.ID,
-			title:    t.Title,
-			goalID:   goalID,
-			paths:    paths,
-			seedKeys: seedKeys,
+			id:     t.ID,
+			title:  t.Title,
+			goalID: goalID,
+			paths:  paths,
 		})
 	}
 
@@ -126,19 +121,15 @@ func detectPairConflict(a, b taskConflictProfile) (WorkConflict, bool) {
 	}
 
 	overlappingPaths := intersectingPaths(a.paths, b.paths)
-	seedOverlap := intersectingSeeds(a.seedKeys, b.seedKeys)
 	titleRedundant := titlesRedundant(a, b)
 
-	if len(overlappingPaths) == 0 && len(seedOverlap) == 0 && !titleRedundant {
+	if len(overlappingPaths) == 0 && !titleRedundant {
 		return WorkConflict{}, false
 	}
 
 	reasons := make([]string, 0, 3)
 	if len(overlappingPaths) > 0 {
 		reasons = append(reasons, WorkConflictReasonPathOverlap)
-	}
-	if len(seedOverlap) > 0 {
-		reasons = append(reasons, WorkConflictReasonSeedOverlap)
 	}
 	if titleRedundant {
 		reasons = append(reasons, WorkConflictReasonTitleRedundancy)
@@ -152,80 +143,7 @@ func detectPairConflict(a, b taskConflictProfile) (WorkConflict, bool) {
 	if len(overlappingPaths) > 0 {
 		c.Paths = overlappingPaths
 	}
-	if len(seedOverlap) > 0 {
-		c.SeedOverlap = seedOverlap
-	}
 	return c, true
-}
-
-func (s *Service) taskChangePaths(taskID string) ([]string, error) {
-	changes, err := s.store.ListChangesByTaskID(taskID)
-	if err != nil {
-		return nil, err
-	}
-	hasOpen := false
-	for _, c := range changes {
-		if c.Status == store.ChangeStatusSuperseded {
-			continue
-		}
-		if c.Status == store.ChangeStatusOpen {
-			hasOpen = true
-			break
-		}
-	}
-
-	seen := map[string]struct{}{}
-	var paths []string
-	for _, c := range changes {
-		if c.Status == store.ChangeStatusSuperseded {
-			continue
-		}
-		if hasOpen && c.Status != store.ChangeStatusOpen {
-			continue
-		}
-		cpaths, err := s.store.ListChangePaths(c.ID)
-		if err != nil {
-			return nil, err
-		}
-		for _, p := range cpaths {
-			path := store.NormalizePath(strings.TrimSpace(p.Path))
-			if path == "" {
-				continue
-			}
-			if _, ok := seen[path]; ok {
-				continue
-			}
-			seen[path] = struct{}{}
-			paths = append(paths, path)
-		}
-	}
-	sort.Strings(paths)
-	return paths, nil
-}
-
-func (s *Service) seedsFromPathsBestEffort(paths []string) []ImpactSeedRef {
-	seen := map[string]struct{}{}
-	var seeds []ImpactSeedRef
-	for _, path := range paths {
-		batch, err := s.seedsFromChangePaths([]store.ChangePath{{Path: path}})
-		if err != nil {
-			continue
-		}
-		for _, seed := range batch {
-			k := EntityKey(seed.EntityType, seed.EntityID)
-			if _, ok := seen[k]; ok {
-				continue
-			}
-			seen[k] = struct{}{}
-			seeds = append(seeds, seed)
-		}
-	}
-	sort.Slice(seeds, func(i, j int) bool {
-		ki := EntityKey(seeds[i].EntityType, seeds[i].EntityID)
-		kj := EntityKey(seeds[j].EntityType, seeds[j].EntityID)
-		return ki < kj
-	})
-	return seeds
 }
 
 func intersectingPaths(aPaths, bPaths []string) []string {
@@ -270,21 +188,6 @@ func pathsOverlap(a, b string) bool {
 		return true
 	}
 	return false
-}
-
-func intersectingSeeds(aKeys, bKeys map[string]ImpactSeedRef) []ImpactSeedRef {
-	var keys []string
-	for k := range aKeys {
-		if _, ok := bKeys[k]; ok {
-			keys = append(keys, k)
-		}
-	}
-	sort.Strings(keys)
-	out := make([]ImpactSeedRef, 0, len(keys))
-	for _, k := range keys {
-		out = append(out, aKeys[k])
-	}
-	return out
 }
 
 func titlesRedundant(a, b taskConflictProfile) bool {

@@ -17,7 +17,7 @@ func (s *Store) ListGoalsLimited(limit int) ([]Goal, error) {
 		return nil, nil
 	}
 	q := `
-		SELECT id, title, body, source_type, confidence, status, created_at, updated_at, last_verified_at
+		SELECT id, short_id, title, body, source_type, confidence, status, created_at, updated_at, last_verified_at
 		FROM goals
 		ORDER BY created_at ASC, id ASC
 	`
@@ -36,14 +36,15 @@ func (s *Store) ListGoalsLimited(limit int) ([]Goal, error) {
 	var out []Goal
 	for rows.Next() {
 		var g Goal
-		var lastVerified sql.NullString
+		var lastVerified, shortID sql.NullString
 		if err := rows.Scan(
-			&g.ID, &g.Title, &g.Body, &g.SourceType, &g.Confidence, &g.Status,
+			&g.ID, &shortID, &g.Title, &g.Body, &g.SourceType, &g.Confidence, &g.Status,
 			&g.CreatedAt, &g.UpdatedAt, &lastVerified,
 		); err != nil {
 			return nil, fmt.Errorf("store: scan goal: %w", err)
 		}
 		g.LastVerifiedAt = nullStrPtr(lastVerified)
+		g.ShortID = shortID.String
 		out = append(out, g)
 	}
 	if err := rows.Err(); err != nil {
@@ -79,7 +80,7 @@ type TaskListResult struct {
 // Prefer ListTasksFiltered for agent/HTTP surfaces.
 func (s *Store) ListAllTasks() ([]Task, error) {
 	rows, err := s.db.Query(`
-		SELECT id, goal_id, title, body, source_type, confidence, status, work_state, created_at, updated_at, last_verified_at
+		SELECT id, short_id, goal_id, title, body, source_type, confidence, status, work_state, created_at, updated_at, last_verified_at
 		FROM tasks
 		ORDER BY created_at ASC, id ASC
 	`)
@@ -127,7 +128,7 @@ func (s *Store) ListTasksFiltered(f TaskListFilter) (TaskListResult, error) {
 	}
 
 	q := fmt.Sprintf(`
-		SELECT id, goal_id, title, %s, source_type, confidence, status, work_state, created_at, updated_at, last_verified_at
+		SELECT id, short_id, goal_id, title, %s, source_type, confidence, status, work_state, created_at, updated_at, last_verified_at
 		FROM tasks
 		WHERE 1=1
 	`, bodyCol)
@@ -209,15 +210,16 @@ func scanTasks(rows *sql.Rows) ([]Task, error) {
 	var out []Task
 	for rows.Next() {
 		var t Task
-		var gid, lastVerified sql.NullString
+		var gid, lastVerified, shortID sql.NullString
 		if err := rows.Scan(
-			&t.ID, &gid, &t.Title, &t.Body, &t.SourceType, &t.Confidence, &t.Status, &t.WorkState,
+			&t.ID, &shortID, &gid, &t.Title, &t.Body, &t.SourceType, &t.Confidence, &t.Status, &t.WorkState,
 			&t.CreatedAt, &t.UpdatedAt, &lastVerified,
 		); err != nil {
 			return nil, fmt.Errorf("store: scan task: %w", err)
 		}
 		t.GoalID = nullStrPtr(gid)
 		t.LastVerifiedAt = nullStrPtr(lastVerified)
+		t.ShortID = shortID.String
 		out = append(out, t)
 	}
 	return out, rows.Err()
@@ -239,7 +241,7 @@ type causalEntityRow struct {
 func (s *Store) CountInTable(table string) (int, error) {
 	switch table {
 	case "goals", "tasks", "decisions", "assumptions", "discoveries", "plan_changes",
-		"claims", "evidence", "reviews", "capabilities", "changes", "regressions", "scopes":
+		"claims", "evidence", "reviews", "scopes":
 	default:
 		return 0, fmt.Errorf("store: count: table %q not allowlisted", table)
 	}
@@ -286,24 +288,6 @@ func (s *Store) listCausalEntities(table string, limit int) ([]causalEntityRow, 
 		out = append(out, r)
 	}
 	return out, rows.Err()
-}
-
-// ListDecisions returns all decisions ordered by created_at, then id (unbounded).
-func (s *Store) ListDecisions() ([]Decision, error) {
-	return s.ListDecisionsLimited(-1)
-}
-
-// ListDecisionsLimited returns up to limit decisions. limit < 0 unbounded; 0 empty.
-func (s *Store) ListDecisionsLimited(limit int) ([]Decision, error) {
-	rows, err := s.listCausalEntities("decisions", limit)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]Decision, len(rows))
-	for i, r := range rows {
-		out[i] = Decision(r)
-	}
-	return out, nil
 }
 
 // ListAssumptions returns all assumptions ordered by created_at, then id (unbounded).

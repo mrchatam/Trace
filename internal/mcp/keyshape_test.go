@@ -43,10 +43,9 @@ func walkJSON(t *testing.T, label, path string, v any) {
 
 // keyShapeFixture holds the ids the sweep needs after seeding.
 type keyShapeFixture struct {
-	taskIDs  []string
-	goalID   string
-	changeID string
-	scopeID  string
+	taskIDs []string
+	goalID  string
+	scopeID string
 }
 
 // TestNoToolResponseKeyContainsUppercase sweeps every tool reachable on a
@@ -69,39 +68,12 @@ func TestNoToolResponseKeyContainsUppercase(t *testing.T) {
 		{"trace_tasks filtered", func() (any, any, error) {
 			return tracemcp.CallTasks(srv, ctx, tracemcp.TasksInput{WorkState: "PENDING"})
 		}},
-		{"trace_capability list", func() (any, any, error) {
-			return tracemcp.CallCapability(srv, ctx, tracemcp.CapabilityInput{Action: "list"})
-		}},
-		{"trace_capability missing", func() (any, any, error) {
-			return tracemcp.CallCapability(srv, ctx, tracemcp.CapabilityInput{
-				Action: "missing", TaskID: fx.taskIDs[0],
-			})
-		}},
 		{"trace_search", func() (any, any, error) {
 			return tracemcp.CallSearch(srv, ctx, tracemcp.SearchInput{Query: "keyshape"})
 		}},
 		{"trace_search ops", func() (any, any, error) {
 			return tracemcp.CallSearch(srv, ctx, tracemcp.SearchInput{
 				Query: "keyshape OR plan", Matcher: "ops",
-			})
-		}},
-		{"trace_changes list", func() (any, any, error) {
-			return tracemcp.CallChanges(srv, ctx, tracemcp.ChangesInput{Action: "list"})
-		}},
-		{"trace_changes show", func() (any, any, error) {
-			return tracemcp.CallChanges(srv, ctx, tracemcp.ChangesInput{
-				Action: "show", ChangeID: fx.changeID,
-			})
-		}},
-		{"trace_regressions", func() (any, any, error) {
-			return tracemcp.CallRegressions(srv, ctx, tracemcp.RegressionsInput{Action: "list"})
-		}},
-		{"trace_agents list", func() (any, any, error) {
-			return tracemcp.CallAgents(srv, ctx, tracemcp.AgentsInput{Action: "list"})
-		}},
-		{"trace_agents describe", func() (any, any, error) {
-			return tracemcp.CallAgents(srv, ctx, tracemcp.AgentsInput{
-				Action: "describe", Slug: "agent:code-reviewer",
 			})
 		}},
 		{"trace_why", func() (any, any, error) {
@@ -124,24 +96,9 @@ func TestNoToolResponseKeyContainsUppercase(t *testing.T) {
 				Rel: "scope-member", From: fx.taskIDs[0], To: fx.scopeID,
 			})
 		}},
-		{"trace_loop gate", func() (any, any, error) {
-			return tracemcp.CallLoop(srv, ctx, tracemcp.LoopInput{
-				Action: "gate", TaskID: fx.taskIDs[0], For: "edit",
-			})
-		}},
-		{"trace_loop next", func() (any, any, error) {
-			return tracemcp.CallLoop(srv, ctx, tracemcp.LoopInput{
-				Action: "next", TaskID: fx.taskIDs[0],
-			})
-		}},
-		{"trace_plan show", func() (any, any, error) {
-			return tracemcp.CallPlan(srv, ctx, tracemcp.PlanInput{
-				Action: "show", GoalID: fx.goalID,
-			})
-		}},
-		{"trace_explore", func() (any, any, error) {
-			return tracemcp.CallExplore(srv, ctx, tracemcp.ExploreInput{
-				TaskID: fx.taskIDs[0], Query: "keyshape",
+		{"trace_gate", func() (any, any, error) {
+			return tracemcp.CallGate(srv, ctx, tracemcp.GateInput{
+				TaskID: fx.taskIDs[0], For: "edit",
 			})
 		}},
 	}
@@ -174,7 +131,7 @@ func seedKeyShapeFixture(t *testing.T, dir string) keyShapeFixture {
 	svc := domain.New(st)
 	ctx := context.Background()
 
-	// A goal with a plan tree, so trace_loop next and trace_plan show build.
+	// A goal and task for the tool sweep.
 	goalID, taskID := seedMCPGoalTaskPlan(t, st)
 
 	// A second task, so api-contract (task -> task) has two real endpoints.
@@ -182,35 +139,6 @@ func seedKeyShapeFixture(t *testing.T, dir string) keyShapeFixture {
 		Title: "keyshape second task", GoalID: &goalID,
 	})
 	if err != nil {
-		t.Fatal(err)
-	}
-
-	// A change with a path, for trace_changes show and search hits.
-	change, err := svc.CreateChange(ctx, domain.ChangeInput{
-		TaskID: taskID,
-		Reason: "keyshape change body",
-		Paths:  []domain.ChangePathInput{{Path: "pkg/keyshape.go", Status: "M"}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// A regression, so trace_regressions is non-empty.
-	if _, err := st.UpsertRegression(store.Regression{
-		TaskID:      second.ID,
-		SourceKind:  store.RegressionSourceEvaluation,
-		SourceID:    "keyshape-outcome",
-		Dimension:   "overall",
-		Attribution: store.RegressionAttributionCorrelated,
-		Summary:     "keyshape regression",
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	// A capability, so trace_capability has a row.
-	if _, err := st.UpsertCapability(store.Capability{
-		Kind: "MCP", Slug: "mcp:demo", Title: "Demo", Status: store.CapabilityStatusAvailable,
-	}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -232,16 +160,10 @@ func seedKeyShapeFixture(t *testing.T, dir string) keyShapeFixture {
 		t.Fatal(err)
 	}
 
-	// The harness agent catalog, so trace_agents describe resolves a slug.
-	if err := installAgentCatalog(t, dir); err != nil {
-		t.Fatal(err)
-	}
-
 	return keyShapeFixture{
-		taskIDs:  []string{taskID, second.ID},
-		goalID:   goalID,
-		changeID: change.ID,
-		scopeID:  scope.ID,
+		taskIDs: []string{taskID, second.ID},
+		goalID:  goalID,
+		scopeID: scope.ID,
 	}
 }
 

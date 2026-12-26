@@ -504,38 +504,6 @@ func TestExactWhyPlanChangeAlias(t *testing.T) {
 	}
 }
 
-// TestExactWhyCapability covers DF-25: Exact/Why for capability via GetCapability.
-func TestExactWhyCapability(t *testing.T) {
-	eng, _, svc := openEngine(t)
-	ctx := context.Background()
-	cap, err := svc.UpsertCapability(ctx, domain.CapabilityInput{
-		Kind:   "SKILL",
-		Slug:   "review-notes",
-		Title:  "Review notes skill",
-		Status: "AVAILABLE",
-	})
-	if err != nil {
-		t.Fatalf("UpsertCapability: %v", err)
-	}
-	hits, err := eng.Exact(ctx, retrieval.ExactQuery{EntityType: "capability", EntityID: cap.ID})
-	if err != nil || len(hits) != 1 {
-		t.Fatalf("Exact capability: %v %+v", err, hits)
-	}
-	if hits[0].EntityType != "capability" || hits[0].Title != "Review notes skill" {
-		t.Fatalf("Exact hit: %+v", hits[0])
-	}
-	if hits[0].Excerpt != "AVAILABLE" {
-		t.Fatalf("Exact excerpt want status, got %q", hits[0].Excerpt)
-	}
-	why, err := eng.Why(ctx, "capability", cap.ID)
-	if err != nil {
-		t.Fatalf("Why capability: %v", err)
-	}
-	if why.SeedType != "capability" || why.SeedID != cap.ID {
-		t.Fatalf("Why seed: %+v", why)
-	}
-}
-
 func TestWhyWithVCS(t *testing.T) {
 	eng, st, _ := openEngine(t)
 	ctx := context.Background()

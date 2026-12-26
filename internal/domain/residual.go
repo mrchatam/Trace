@@ -70,7 +70,8 @@ func (s *Service) AddResidual(ctx context.Context, reviewID string, in ResidualI
 	if err != nil {
 		return store.ReviewResidual{}, err
 	}
-	if _, err := s.store.GetReview(reviewID); err != nil {
+	reviewID, err = s.resolve(EntityReview, reviewID)
+	if err != nil {
 		return store.ReviewResidual{}, err
 	}
 	return s.store.InsertReviewResidual(store.ReviewResidual{
@@ -96,6 +97,10 @@ func (s *Service) SetResidualStatus(ctx context.Context, residualID, status stri
 		return &ErrValidation{Msg: "residual status must be OPEN, ACKED, or RESOLVED"}
 	}
 	st, err := NormalizeResidualStatus(raw)
+	if err != nil {
+		return err
+	}
+	residualID, err = s.resolve("residual", residualID)
 	if err != nil {
 		return err
 	}
@@ -135,23 +140,9 @@ func (s *Service) ListResidualsByReview(ctx context.Context, reviewID string) ([
 	if reviewID == "" {
 		return nil, &ErrValidation{Msg: "reviewID is required"}
 	}
-	return s.store.ListReviewResidualsByReviewID(reviewID)
-}
-
-// ListResidualsByScope returns residuals on reviews linked via review_judges_scope.
-func (s *Service) ListResidualsByScope(ctx context.Context, scopeID string) ([]store.ReviewResidual, error) {
-	_ = ctx
-	if scopeID == "" {
-		return nil, &ErrValidation{Msg: "scopeID is required"}
+	resolved, err := s.resolve(EntityReview, reviewID)
+	if err != nil {
+		return nil, err
 	}
-	return s.store.ListReviewResidualsByScopeID(scopeID)
-}
-
-// CountOpenResidualsByScope counts OPEN residuals on reviews judging the scope.
-func (s *Service) CountOpenResidualsByScope(ctx context.Context, scopeID string) (int, error) {
-	_ = ctx
-	if scopeID == "" {
-		return 0, &ErrValidation{Msg: "scopeID is required"}
-	}
-	return s.store.CountOpenReviewResidualsByScopeID(scopeID)
+	return s.store.ListReviewResidualsByReviewID(resolved)
 }

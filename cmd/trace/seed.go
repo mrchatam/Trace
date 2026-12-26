@@ -11,8 +11,7 @@ import (
 	"strings"
 
 	"github.com/mrchatam/Trace/internal/domain"
-	"github.com/mrchatam/Trace/internal/loop"
-	"github.com/mrchatam/Trace/internal/planner"
+	"github.com/mrchatam/Trace/internal/gate"
 	"github.com/mrchatam/Trace/internal/store"
 )
 
@@ -35,18 +34,18 @@ var seedImportAllowedKeys = map[string]bool{
 	"assumptions": true, "discoveries": true, "plan_changes": true,
 	"claims": true, "evidence": true, "links": true, "transitions": true,
 	"findings": true, "alternatives": true,
-	"plan_phases": true, "plan_scopes": true, "scope_deep_plans": true,
-	"goal_plan_state": true, "exported_at_commit": true,
-	"scopes": true,
-	// P20 cognition (S01 portable seed)
-	"deliberation_states": true, "uncertainties": true, "hypotheses": true,
-	"decision_reconsiderations": true, "changes": true, "effects": true,
-	"outcome_results": true, "baselines": true, "regressions": true, "reflections": true,
+	"exported_at_commit":        true,
+	"scopes":                    true,
+	"decision_reconsiderations": true,
+	"decision_relations":        true,
+	// Keys BuildSeedDocument can emit must be importable (round-trip).
+	// Flight-recorder history (opt-in export).
+	"events": true,
 }
 
 func cmdSeed(root string, args []string) int {
 	if len(args) < 1 {
-		fmt.Fprintf(os.Stderr, "usage: trace seed import <file> | trace seed export [-o <file>] [--strict] [--enforce] [--task <id>]\n")
+		fmt.Fprintf(os.Stderr, "usage: trace seed import [--merge] <file> | trace seed export [-o <file>] [--strict] [--enforce] [--task <id>] [--no-events]\n")
 		return exitUsage
 	}
 	switch args[0] {
@@ -55,7 +54,7 @@ func cmdSeed(root string, args []string) int {
 	case "export":
 		return cmdSeedExport(root, args[1:])
 	default:
-		fmt.Fprintf(os.Stderr, "usage: trace seed import <file> | trace seed export [-o <file>] [--strict] [--enforce] [--task <id>]\n")
+		fmt.Fprintf(os.Stderr, "usage: trace seed import [--merge] <file> | trace seed export [-o <file>] [--strict] [--enforce] [--task <id>] [--no-events]\n")
 		return exitUsage
 	}
 }
@@ -83,14 +82,13 @@ func collectExportStructuralViolations(doc domain.SeedDocument) []exportViolatio
 
 func collectExportViolations(
 	ctx context.Context,
-	dom *domain.Service,
-	plan *planner.Service,
 	st *store.Store,
 	taskFilter string,
 ) ([]exportViolation, error) {
 	var out []exportViolation
 	evaluate := func(taskID string) error {
-		allowed, violations, err := loop.EvaluateGate(ctx, dom, plan, st, taskID, loop.GateForExport)
+		res, err := gate.Evaluate(ctx, st, gate.Input{TaskID: taskID, For: gate.ForExport})
+		allowed, violations := res.Allowed, res.Violations
 		if err != nil {
 			return err
 		}
@@ -105,6 +103,11 @@ func collectExportViolations(
 	}
 
 	if taskFilter != "" {
+		resolved, err := st.ResolveRef("task", taskFilter)
+		if err != nil {
+			return nil, fmt.Errorf("task %q: %w", taskFilter, err)
+		}
+		taskFilter = resolved
 		if _, err := st.GetTask(taskFilter); err != nil {
 			return nil, fmt.Errorf("task %q not found: %w", taskFilter, err)
 		}
@@ -147,6 +150,11 @@ func cmdSeedExport(root string, args []string) int {
 	strict := fs.Bool("strict", false, "Validate export honesty before write")
 	enforce := fs.Bool("enforce", false, "Fail closed on strict violations (requires --strict)")
 	taskFilter := fs.String("task", "", "Evaluate export gate for one task only (optional)")
+	// Flight-recorder history travels by default: a clone without
+	// events loses why decisions changed. --no-events opts out
+	// (e.g. payloads may carry sensitive summaries).
+	includeEvents := fs.Bool("include-events", true, "Include flight-recorder history (events) in the export (default)")
+	noEvents := fs.Bool("no-events", false, "Omit flight-recorder history from the export")
 	args = flagsFirst(args, map[string]bool{
 		"o": true, "task": true,
 	})
@@ -154,12 +162,12 @@ func cmdSeedExport(root string, args []string) int {
 		return exitUsage
 	}
 	if *enforce && !*strict {
-		fmt.Fprintf(os.Stderr, "usage: trace seed export [-o <file>] [--strict] [--enforce] [--task <id>]\n")
+		fmt.Fprintf(os.Stderr, "usage: trace seed export [-o <file>] [--strict] [--enforce] [--task <id>] [--no-events]\n")
 		fmt.Fprintf(os.Stderr, "seed export: --enforce requires --strict\n")
 		return exitUsage
 	}
 	if fs.NArg() != 0 {
-		fmt.Fprintf(os.Stderr, "usage: trace seed export [-o <file>] [--strict] [--enforce] [--task <id>]\n")
+		fmt.Fprintf(os.Stderr, "usage: trace seed export [-o <file>] [--strict] [--enforce] [--task <id>] [--no-events]\n")
 		return exitUsage
 	}
 
@@ -174,13 +182,9 @@ func cmdSeedExport(root string, args []string) int {
 		return exitFail
 	}
 	defer st.Close()
-	svc := domain.New(st)
 	ctx := context.Background()
-	if code := failCLIDenied(svc, "seed", "seed"); code != exitOK {
-		return code
-	}
 
-	doc, err := domain.BuildSeedDocument(ctx, st, domain.ExportOpts{ProjectRoot: abs})
+	doc, err := domain.BuildSeedDocument(ctx, st, domain.ExportOpts{ProjectRoot: abs, IncludeEvents: *includeEvents && !*noEvents})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "seed: export: %v\n", err)
 		return exitFail
@@ -199,7 +203,7 @@ func cmdSeedExport(root string, args []string) int {
 	if *strict {
 		violations := collectExportStructuralViolations(doc)
 		violations = append(violations, collectExportGraphHonestyViolations(doc)...)
-		gateViolations, gateErr := collectExportViolations(ctx, svc, planner.New(st), st, *taskFilter)
+		gateViolations, gateErr := collectExportViolations(ctx, st, *taskFilter)
 		if gateErr != nil {
 			fmt.Fprintf(os.Stderr, "seed export strict: %v\n", gateErr)
 			return exitFail
@@ -249,11 +253,17 @@ func cmdSeedExport(root string, args []string) int {
 }
 
 func cmdSeedImport(root string, args []string) int {
-	if len(args) != 1 {
-		fmt.Fprintf(os.Stderr, "usage: trace seed import <file>\n")
+	fs := flag.NewFlagSet("seed import", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	merge := fs.Bool("merge", false, "Union into the existing store without overwriting: identical records skip, differing same-id records are reported as conflicts (exit nonzero), links/scopes/relations union")
+	if err := fs.Parse(flagsFirst(args, map[string]bool{})); err != nil {
 		return exitUsage
 	}
-	path, err := resolveSeedPath(root, args[0])
+	if fs.NArg() != 1 {
+		fmt.Fprintf(os.Stderr, "usage: trace seed import [--merge] <file>\n")
+		return exitUsage
+	}
+	path, err := resolveSeedPath(root, fs.Arg(0))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "seed: %v\n", err)
 		return exitFail
@@ -299,9 +309,6 @@ func cmdSeedImport(root string, args []string) int {
 	defer st.Close()
 	svc := domain.New(st)
 	ctx := context.Background()
-	if code := failCLIDenied(svc, "seed", "seed"); code != exitOK {
-		return code
-	}
 
 	for i := range doc.Links {
 		from, errFrom := resolveSeedEndpoint(doc.Links[i].From, doc.Links[i].FromID, "from")
@@ -324,6 +331,29 @@ func cmdSeedImport(root string, args []string) int {
 		doc.Links[i].ToID = ""
 	}
 
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	if *merge {
+		summary, err := svc.MergeSeedDocument(ctx, doc)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "seed: import --merge: %v\n", err)
+			var val *domain.ErrValidation
+			if errors.As(err, &val) {
+				return exitUsage
+			}
+			return exitFail
+		}
+		_ = enc.Encode(summary)
+		if summary.HasConflicts() {
+			for _, c := range summary.Conflicts {
+				fmt.Fprintf(os.Stderr, "seed merge conflict: %s %s (%s) fields differ: %s; stored row unchanged\n",
+					c.Kind, c.ID, c.ShortID, strings.Join(c.Fields, ","))
+			}
+			fmt.Fprintf(os.Stderr, "seed merge: %d conflict(s); non-conflicting records applied\n", len(summary.Conflicts))
+			return exitFail
+		}
+		return exitOK
+	}
 	summary, err := svc.ImportSeedDocument(ctx, doc)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "seed: import: %v\n", err)
@@ -333,8 +363,6 @@ func cmdSeedImport(root string, args []string) int {
 		}
 		return exitFail
 	}
-	enc := json.NewEncoder(os.Stdout)
-	enc.SetIndent("", "  ")
 	_ = enc.Encode(summary)
 	return exitOK
 }

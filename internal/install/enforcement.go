@@ -30,7 +30,7 @@ const ParentOrchestratorRule = `Parent orchestrator TRACE_TASK_ID ownership (INT
    before any product-code edit and before delegating work to any subagent.
 2. Parent owns the Trace graph for the active task: gap pass, discoveries, and
    decisions. Do not complete an edit path by offloading graph-only work to
-   workers while the parent edits without TRACE_TASK_ID / loop gate.
+   workers while the parent edits without TRACE_TASK_ID / gate.
 3. Worker inheritance: before each worker, set TRACE_TASK_ID and
    TRACE_PROJECT_ROOT; put workspace path + task UUID in every worker prompt;
    workers must export the same env before product edits. Do not assume Cursor
@@ -54,10 +54,9 @@ func EnforcementRulesMarkdown() string {
 
 When ` + "`TRACE_TASK_ID`" + ` is set for the active seed task:
 
-1. Before product code edits, run ` + "`trace loop gate --task \"$TRACE_TASK_ID\" --for edit`" + `.
-2. New goal without coarse plan: bootstrap via ` + "`trace plan create-coarse`" + ` or MCP ` + "`trace_plan`" + ` before edit gate can pass (or ` + "`trace plan bootstrap --goal <id>`" + ` for recovery).
-3. Before DONE, run ` + "`trace loop status --task \"$TRACE_TASK_ID\"`" + ` and resolve any ` + "`violations[]`" + `.
-4. Use ` + "`--enforce`" + ` on transition DONE and ` + "`seed export --strict --enforce`" + ` only when the team opts in.
+1. Before product code edits, run ` + "`trace gate --task \"$TRACE_TASK_ID\" --for edit`" + `.
+2. Before DONE, run ` + "`trace gate --task \"$TRACE_TASK_ID\" --for done`" + ` and resolve any ` + "`violations[]`" + `.
+3. Use ` + "`--enforce`" + ` on transition DONE and ` + "`seed export --strict --enforce`" + ` only when the team opts in.
 
 Environment: ` + "`TRACE_TASK_ID`" + ` (active task UUID), ` + "`TRACE_PROJECT_ROOT`" + ` (optional -C root).
 See docs/phases/phase-23-enforcement-choke-points/ENFORCEMENT.md. Local config: ` + "`.trace/config.json`" + ` (` + "`enforce`" + `, default off).
@@ -71,9 +70,8 @@ func AgentsEnforcementBlock() string {
 
 When a Trace seed task is active, set ` + "`TRACE_TASK_ID`" + ` to its UUID.
 
-- **Before edits:** ` + "`trace loop gate --task \"$TRACE_TASK_ID\" --for edit`" + ` (exit 0 = proceed).
-- **Coarse plan:** New goal without progressive plan — ` + "`trace plan create-coarse`" + ` + ` + "`set-current`" + ` + ` + "`deep`" + `, or MCP ` + "`trace_plan`" + `; recovery: ` + "`trace plan bootstrap --goal <id>`" + `.
-- **Before DONE:** ` + "`trace loop status --task \"$TRACE_TASK_ID\"`" + ` — resolve non-empty ` + "`violations[]`" + `.
+- **Before edits:** ` + "`trace gate --task \"$TRACE_TASK_ID\" --for edit`" + ` (exit 0 = proceed).
+- **Before DONE:** ` + "`trace gate --task \"$TRACE_TASK_ID\" --for done`" + ` — resolve non-empty ` + "`violations[]`" + `.
 - **Opt-in strict:** ` + "`--enforce`" + ` on ` + "`trace transition … --to DONE`" + `; ` + "`trace seed export --strict --enforce`" + ` for CI.
 - **Config:** ` + "`.trace/config.json`" + ` → ` + "`{ \"enforce\": \"off\"|\"warn\"|\"strict\" }`" + ` (default off).
 
@@ -83,7 +81,7 @@ Product design: docs/phases/phase-23-enforcement-choke-points/ENFORCEMENT.md
 
 func cursorRulesMDCContent() string {
 	return `---
-description: Trace loop gate — pre-edit enforcement for active tasks
+description: Trace gate — pre-edit enforcement for active tasks
 alwaysApply: true
 ---
 
@@ -91,10 +89,9 @@ alwaysApply: true
 
 When ` + "`TRACE_TASK_ID`" + ` is set for the active seed task:
 
-1. Before product code edits, run ` + "`trace loop gate --task \"$TRACE_TASK_ID\" --for edit`" + `.
-2. New goal without coarse plan: bootstrap via ` + "`trace plan create-coarse`" + ` or MCP ` + "`trace_plan`" + ` before edit gate can pass (or ` + "`trace plan bootstrap --goal <id>`" + ` for recovery).
-3. Before DONE, run ` + "`trace loop status --task \"$TRACE_TASK_ID\"`" + ` and resolve any ` + "`violations[]`" + `.
-4. Use ` + "`--enforce`" + ` on transition DONE and ` + "`seed export --strict --enforce`" + ` only when the team opts in.
+1. Before product code edits, run ` + "`trace gate --task \"$TRACE_TASK_ID\" --for edit`" + `.
+2. Before DONE, run ` + "`trace gate --task \"$TRACE_TASK_ID\" --for done`" + ` and resolve any ` + "`violations[]`" + `.
+3. Use ` + "`--enforce`" + ` on transition DONE and ` + "`seed export --strict --enforce`" + ` only when the team opts in.
 
 See docs/phases/phase-23-enforcement-choke-points/ENFORCEMENT.md. Local config: ` + "`.trace/config.json`" + ` (` + "`enforce`" + `, default off).
 ` + "\n" + GapPassPrompt + "\n" + ParentOrchestratorRule + "\n"
@@ -105,10 +102,9 @@ func claudeFallbackRulesContent() string {
 
 When ` + "`TRACE_TASK_ID`" + ` is set for the active seed task:
 
-1. Before product code edits, run ` + "`trace loop gate --task \"$TRACE_TASK_ID\" --for edit`" + `.
-2. New goal without coarse plan: bootstrap via ` + "`trace plan create-coarse`" + ` or MCP ` + "`trace_plan`" + ` before edit gate can pass (or ` + "`trace plan bootstrap --goal <id>`" + ` for recovery).
-3. Before DONE, run ` + "`trace loop status --task \"$TRACE_TASK_ID\"`" + ` and resolve any ` + "`violations[]`" + `.
-4. Use ` + "`--enforce`" + ` on transition DONE and ` + "`seed export --strict --enforce`" + ` only when the team opts in.
+1. Before product code edits, run ` + "`trace gate --task \"$TRACE_TASK_ID\" --for edit`" + `.
+2. Before DONE, run ` + "`trace gate --task \"$TRACE_TASK_ID\" --for done`" + ` and resolve any ` + "`violations[]`" + `.
+3. Use ` + "`--enforce`" + ` on transition DONE and ` + "`seed export --strict --enforce`" + ` only when the team opts in.
 
 Environment: ` + "`TRACE_TASK_ID`" + `, ` + "`TRACE_PROJECT_ROOT`" + ` (optional).
 See docs/phases/phase-23-enforcement-choke-points/ENFORCEMENT.md.
@@ -117,7 +113,7 @@ See docs/phases/phase-23-enforcement-choke-points/ENFORCEMENT.md.
 
 // CursorLoopGateHookScript is the preToolUse shell script body.
 // Option A failClosed: empty TRACE_TASK_ID + enforce=strict → deny; otherwise
-// empty task allows (default-off). Task set → existing loop gate path.
+// empty task allows (default-off). Task set → existing gate path.
 func CursorLoopGateHookScript() string {
 	return `#!/usr/bin/env bash
 set -euo pipefail
@@ -138,15 +134,15 @@ if ! command -v trace >/dev/null 2>&1; then
   echo '{"permission":"allow"}'
   exit 0
 fi
-if trace -C "$root" loop gate --task "$task_id" --for edit >/dev/null 2>&1; then
+if trace -C "$root" gate --task "$task_id" --for edit >/dev/null 2>&1; then
   echo '{"permission":"allow"}'
   exit 0
 fi
-msg="Trace loop gate blocked edit for task ${task_id}. Run: trace loop gate --task ${task_id} --for edit"
+msg="Trace gate blocked edit for task ${task_id}. Run: trace gate --task ${task_id} --for edit"
 # JSON string escape (quotes/backslashes); avoid bash %q which is not JSON.
 msg_json=${msg//\\/\\\\}
 msg_json=${msg_json//\"/\\\"}
-printf '{"permission":"deny","user_message":"%s","agent_message":"Follow recommended_phase from gate JSON before editing product code."}\n' "$msg_json"
+printf '{"permission":"deny","user_message":"%s","agent_message":"Resolve gate violations (trace gate --for edit) before editing product code."}\n' "$msg_json"
 exit 2
 `
 }

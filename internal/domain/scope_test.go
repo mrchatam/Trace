@@ -30,9 +30,6 @@ func TestScopeMVPRelsAndCRUD(t *testing.T) {
 		domain.RelScopeMember != "scope_member" || domain.RelAPIContract != "api_contract" {
 		t.Fatalf("MVP rel const mismatch")
 	}
-	if domain.EntityScope == domain.EntityPlanScope {
-		t.Fatal("EntityScope must ≠ EntityPlanScope")
-	}
 
 	sc, err := svc.CreateScope(ctx, domain.ScopeInput{
 		Slug: "auth-be", Title: "Auth backend", Kind: "feature",

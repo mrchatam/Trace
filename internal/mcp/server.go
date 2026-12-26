@@ -3,6 +3,8 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"io"
+	"os"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -40,11 +42,24 @@ func NewServer(opts Options) *Server {
 func (s *Server) MCP() *sdkmcp.Server { return s.mcp }
 
 // RunStdio serves MCP over stdin/stdout until the client disconnects.
+// Piped input that EOFs immediately still gets every queued
+// request answered (see stdio_drain.go).
 func (s *Server) RunStdio(ctx context.Context) error {
+	return s.runStdio(ctx, os.Stdin, os.Stdout)
+}
+
+func (s *Server) runStdio(ctx context.Context, in io.Reader, out io.Writer) error {
 	if s == nil || s.mcp == nil {
 		return fmt.Errorf("mcp: nil server")
 	}
-	return s.mcp.Run(ctx, &sdkmcp.StdioTransport{})
+	// IOTransport over explicit streams (StdioTransport is the same
+	// wiring hard-coded to os.Stdin/os.Stdout), wrapped so EOF
+	// drains in-flight requests instead of dropping them. Nop
+	// closers keep the process's stdio open at session end.
+	return s.mcp.Run(ctx, &drainTransport{inner: &sdkmcp.IOTransport{
+		Reader: io.NopCloser(in),
+		Writer: nopWriteCloser{out},
+	}})
 }
 
 func boolPtr(v bool) *bool { return &v }
@@ -154,23 +169,6 @@ func (s *Server) registerTools() {
 	}, s.toolTasks)
 
 	sdkmcp.AddTool(s.mcp, &sdkmcp.Tool{
-		Name:        "trace_capability",
-		Description: descCapability,
-		InputSchema: schemaFor[CapabilityInput](map[string]propConstraint{
-			"action": enumOf(capabilityActions...),
-			"kind":   enumOf(capabilityKinds...),
-			"status": enumOf(capabilityStatus...),
-			"limit":  rangeOf(1, 500),
-		}),
-		Annotations: &sdkmcp.ToolAnnotations{
-			Title:           "Capability",
-			ReadOnlyHint:    false,
-			DestructiveHint: destructiveFalse,
-			OpenWorldHint:   openWorldFalse,
-		},
-	}, s.toolCapability)
-
-	sdkmcp.AddTool(s.mcp, &sdkmcp.Tool{
 		Name:        "trace_impact",
 		Description: descImpact,
 		InputSchema: schemaFor[ImpactInput](map[string]propConstraint{
@@ -203,6 +201,7 @@ func (s *Server) registerTools() {
 		InputSchema: schemaFor[SearchInput](map[string]propConstraint{
 			"limit":   rangeOf(1, 64),
 			"matcher": enumOf(matchers...),
+			"kind":    enumOf(searchKinds...),
 		}),
 		Annotations: &sdkmcp.ToolAnnotations{
 			Title:         "Search",
@@ -212,101 +211,78 @@ func (s *Server) registerTools() {
 	}, s.toolSearch)
 
 	sdkmcp.AddTool(s.mcp, &sdkmcp.Tool{
-		Name:        "trace_changes",
-		Description: descChanges,
-		InputSchema: schemaFor[ChangesInput](map[string]propConstraint{
-			"action": enumOf(changeActions...),
-			"limit":  rangeOf(1, 64),
+		Name:        "trace_gate",
+		Description: descGate,
+		InputSchema: schemaFor[GateInput](map[string]propConstraint{
+			"for": enumOf(gateFors...),
 		}),
 		Annotations: &sdkmcp.ToolAnnotations{
-			Title:         "Changes",
+			Title:         "Gate",
 			ReadOnlyHint:  true,
 			OpenWorldHint: openWorldFalse,
 		},
-	}, s.toolChanges)
+	}, s.toolGate)
 
 	sdkmcp.AddTool(s.mcp, &sdkmcp.Tool{
-		Name:        "trace_regressions",
-		Description: descRegressions,
-		InputSchema: schemaFor[RegressionsInput](map[string]propConstraint{
-			"action": enumOf(regressionAction...),
-			"limit":  rangeOf(1, 64),
-		}),
+		Name:        "trace_record",
+		Description: descRecord,
+		InputSchema: schemaFor[RecordInput](nil),
 		Annotations: &sdkmcp.ToolAnnotations{
-			Title:         "Regressions",
-			ReadOnlyHint:  true,
-			OpenWorldHint: openWorldFalse,
-		},
-	}, s.toolRegressions)
-
-	sdkmcp.AddTool(s.mcp, &sdkmcp.Tool{
-		Name:        "trace_loop",
-		Description: descLoop,
-		InputSchema: schemaFor[LoopInput](map[string]propConstraint{
-			"action": enumOf(loopActions...),
-			"for":    enumOf(loopGateFors...),
-		}),
-		Annotations: &sdkmcp.ToolAnnotations{
-			Title:           "Loop",
-			ReadOnlyHint:    false,
-			DestructiveHint: destructiveTrue,
-			OpenWorldHint:   openWorldFalse,
-		},
-	}, s.toolLoop)
-
-	sdkmcp.AddTool(s.mcp, &sdkmcp.Tool{
-		Name:        "trace_agents",
-		Description: descAgents,
-		InputSchema: schemaFor[AgentsInput](map[string]propConstraint{
-			"action": enumOf(agentActions...),
-		}),
-		Annotations: &sdkmcp.ToolAnnotations{
-			Title:           "Agents",
-			ReadOnlyHint:    true,
-			DestructiveHint: destructiveFalse,
-			OpenWorldHint:   openWorldFalse,
-		},
-	}, s.toolAgents)
-
-	sdkmcp.AddTool(s.mcp, &sdkmcp.Tool{
-		Name:        "trace_plan",
-		Description: descPlan,
-		InputSchema: schemaFor[PlanInput](map[string]propConstraint{
-			"action": enumOf(planActions...),
-		}),
-		Annotations: &sdkmcp.ToolAnnotations{
-			Title:           "Plan",
+			Title:           "Record",
 			ReadOnlyHint:    false,
 			DestructiveHint: destructiveFalse,
 			OpenWorldHint:   openWorldFalse,
 		},
-	}, s.toolPlan)
+	}, s.toolRecord)
 
 	sdkmcp.AddTool(s.mcp, &sdkmcp.Tool{
-		Name:        "trace_explore",
-		Description: descExplore,
-		InputSchema: schemaFor[ExploreInput](map[string]propConstraint{
-			"limit":     rangeOf(1, 64),
-			"max_nodes": rangeOf(1, 500),
-			"depth":     rangeOf(1, 8),
-			"matcher":   enumOf(matchers...),
+		Name:        "trace_decide",
+		Description: descDecide,
+		InputSchema: schemaFor[DecideInput](map[string]propConstraint{
+			"action":    enumOf(decideActions...),
+			"authority": enumOf(authorities...),
 		}),
 		Annotations: &sdkmcp.ToolAnnotations{
-			Title:         "Explore",
+			Title:           "Decide",
+			ReadOnlyHint:    false,
+			DestructiveHint: destructiveFalse,
+			OpenWorldHint:   openWorldFalse,
+		},
+	}, s.toolDecide)
+
+	sdkmcp.AddTool(s.mcp, &sdkmcp.Tool{
+		Name:        "trace_rules",
+		Description: descRules,
+		InputSchema: schemaFor[RulesInput](nil),
+		Annotations: &sdkmcp.ToolAnnotations{
+			Title:         "Rules",
 			ReadOnlyHint:  true,
 			OpenWorldHint: openWorldFalse,
 		},
-	}, s.toolExplore)
+	}, s.toolRules)
+
+	sdkmcp.AddTool(s.mcp, &sdkmcp.Tool{
+		Name:        "trace_timeline",
+		Description: descTimeline,
+		InputSchema: schemaFor[TimelineInput](map[string]propConstraint{
+			"limit": rangeOf(1, 500),
+		}),
+		Annotations: &sdkmcp.ToolAnnotations{
+			Title:         "Timeline",
+			ReadOnlyHint:  true,
+			OpenWorldHint: openWorldFalse,
+		},
+	}, s.toolTimeline)
 }
 
-// RegisteredToolNames returns the locked seventeen MCP tool names (registration order).
+// RegisteredToolNames returns the locked fifteen MCP tool names (registration order).
 func RegisteredToolNames() []string {
 	return []string{
 		"trace_why", "trace_context", "trace_add",
 		"trace_link", "trace_transition", "trace_review",
-		"trace_tasks", "trace_capability", "trace_impact", "trace_version",
-		"trace_search", "trace_changes", "trace_regressions", "trace_loop",
-		"trace_agents", "trace_plan", "trace_explore",
+		"trace_tasks", "trace_impact", "trace_version",
+		"trace_search", "trace_gate",
+		"trace_record", "trace_decide", "trace_rules", "trace_timeline",
 	}
 }
 

@@ -16,7 +16,7 @@ import (
 // cmdImpact is a thin G19 adapter: finding / alternative / report / walk / predict / compare.
 func cmdImpact(root string, args []string) int {
 	if len(args) < 1 {
-		fmt.Fprintf(os.Stderr, "usage: trace impact finding|alternative|report|walk|predict|compare …\n")
+		fmt.Fprintf(os.Stderr, "usage: trace impact finding|alternative|report|walk …\n")
 		return exitUsage
 	}
 	switch args[0] {
@@ -28,12 +28,8 @@ func cmdImpact(root string, args []string) int {
 		return cmdImpactReport(root, args[1:])
 	case "walk":
 		return cmdImpactWalk(root, args[1:])
-	case "predict":
-		return cmdImpactPredict(root, args[1:])
-	case "compare":
-		return cmdImpactCompare(root, args[1:])
 	default:
-		fmt.Fprintf(os.Stderr, "impact: unknown subcommand %q (want finding|alternative|report|walk|predict|compare)\n", args[0])
+		fmt.Fprintf(os.Stderr, "impact: unknown subcommand %q (want finding|alternative|report|walk)\n", args[0])
 		return exitUsage
 	}
 }
@@ -231,6 +227,12 @@ func cmdImpactAlternativeRecommend(root string, args []string) int {
 	}
 	defer st.Close()
 
+	if resolved, err := svc.ResolveRef(context.Background(), domain.EntityDecision, *decisionID); err == nil {
+		*decisionID = resolved
+	}
+	if resolved, err := svc.ResolveRef(context.Background(), "alternative", *id); err == nil {
+		*id = resolved
+	}
 	if err := svc.SetRecommendedAlternative(context.Background(), *decisionID, *id); err != nil {
 		fmt.Fprintf(os.Stderr, "impact: %v\n", err)
 		return exitFail
@@ -267,6 +269,7 @@ func cmdImpactReport(root string, args []string) int {
 	_ = json.NewEncoder(os.Stdout).Encode(map[string]any{
 		"ok":                  true,
 		"decision_id":         rep.Decision.ID,
+		"short_id":            rep.Decision.ShortID,
 		"affected_task_ids":   rep.AffectedTaskIDs,
 		"findings":            rep.Findings,
 		"alternatives":        rep.Alternatives,
@@ -327,9 +330,6 @@ func cmdImpactWalk(root string, args []string) int {
 		return exitFail
 	}
 	defer st.Close()
-	if code := failCLIDenied(domain.New(st), "impact", "impact"); code != exitOK {
-		return code
-	}
 
 	eng := retrieval.New(st)
 	res, err := eng.ImpactWalk(context.Background(), walkSeeds, *depth)
@@ -350,91 +350,11 @@ func cmdImpactWalk(root string, args []string) int {
 	return exitOK
 }
 
-func cmdImpactPredict(root string, args []string) int {
-	fs := flag.NewFlagSet("impact predict", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	changeID := fs.String("change", "", "change UUID")
-	depth := fs.Int("depth", retrieval.DefaultImpactDepth(), "BFS depth 1..2 (default 2)")
-	if err := fs.Parse(args); err != nil {
-		return exitUsage
-	}
-	if strings.TrimSpace(*changeID) == "" {
-		fmt.Fprintf(os.Stderr, "usage: trace impact predict --change <id> [--depth 1|2]\n")
-		return exitUsage
-	}
-
-	svc, st, code := openImpact(root)
-	if code != exitOK {
-		return code
-	}
-	defer st.Close()
-
-	row, err := svc.PredictImpactForChange(context.Background(), *changeID, *depth)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "impact: %v\n", err)
-		return exitFail
-	}
-	var payload domain.PredictedImpactPayload
-	_ = json.Unmarshal([]byte(row.PredictedJSON), &payload)
-	_ = json.NewEncoder(os.Stdout).Encode(map[string]any{
-		"ok":                 true,
-		"change_id":          row.ChangeID,
-		"depth":              row.Depth,
-		"seeds":              payload.Seeds,
-		"blast_keys":         payload.BlastKeys,
-		"affected_test_keys": payload.AffectedTestKeys,
-		"blast_total":        payload.BlastTotal,
-		"blast_kept":         payload.BlastKept,
-		"truncated":          payload.Truncated,
-		"created_at":         row.CreatedAt,
-	})
-	return exitOK
-}
-
-func cmdImpactCompare(root string, args []string) int {
-	fs := flag.NewFlagSet("impact compare", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	changeID := fs.String("change", "", "change UUID")
-	if err := fs.Parse(args); err != nil {
-		return exitUsage
-	}
-	if strings.TrimSpace(*changeID) == "" {
-		fmt.Fprintf(os.Stderr, "usage: trace impact compare --change <id>\n")
-		return exitUsage
-	}
-
-	svc, st, code := openImpact(root)
-	if code != exitOK {
-		return code
-	}
-	defer st.Close()
-
-	res, err := svc.CompareActualImpact(context.Background(), *changeID)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "impact: %v\n", err)
-		return exitFail
-	}
-	_ = json.NewEncoder(os.Stdout).Encode(map[string]any{
-		"ok":          true,
-		"change_id":   res.ChangeID,
-		"matched":     res.Delta.Matched,
-		"unexpected":  res.Delta.Unexpected,
-		"missed":      res.Delta.Missed,
-		"compared_at": res.ComparedAt,
-	})
-	return exitOK
-}
-
 func openImpact(root string) (*domain.Service, *store.Store, int) {
 	svc, st, code := openDomain(root)
 	if code != exitOK {
 		return nil, nil, code
 	}
-	if code := failCLIDenied(svc, "impact", "impact"); code != exitOK {
-		st.Close()
-		return nil, nil, code
-	}
-	retrieval.WireDomainImpactWalker(svc, retrieval.New(st))
 	return svc, st, exitOK
 }
 
