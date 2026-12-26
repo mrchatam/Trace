@@ -80,12 +80,6 @@ var (
 			"trace.loop.gate.v1 envelope as gate. Mirrors `trace loop`.",
 		join(loopActions), join(loopGateFors))
 
-	descAgents = fmt.Sprintf(
-		"Harness agent catalog: action=%s. describe requires slug; recommend requires task_id or phase (+ optional "+
-			"keywords). Returns the standard list envelope. An empty result carries the install hint. Mirrors `trace agents`. "+
-			"Recommend-only — no spawn.",
-		join(agentActions))
-
 	descPlan = fmt.Sprintf(
 		"Progressive planner: action=%s. Bootstrap recovers PlanExists from plan_changes. Mirrors `trace plan`.",
 		join(planActions))

@@ -80,7 +80,7 @@ After `seed import`, tasks are **PENDING** (default export omits reviews, transi
 | Surface | Binary / command | Role |
 |---------|------------------|------|
 | **CLI** | `trace` | Canonical operator interface (`init`, `add`, `index`, `search`, `context`, `loop`, `plan`, …) |
-| **MCP** | `trace-mcp` (stdio) | Same graph for **any MCP-capable coding agent** — tools `trace_why`, `trace_context`, `trace_search`, `trace_loop`, `trace_plan`, `trace_explore`, … (19 tools; confirm with `trace_version`) |
+| **MCP** | `trace-mcp` (stdio) | Same graph for **any MCP-capable coding agent** — tools `trace_why`, `trace_context`, `trace_search`, `trace_loop`, `trace_plan`, `trace_explore`, … (18 tools; confirm with `trace_version`) |
 | **HTTP / GUI** | `trace serve` / `trace gui` | **Opt-in** loopback API + embedded Explore SPA (default `127.0.0.1:7432`; not a daemon) |
 
 ### Wire Trace into your coding agent (MCP)
@@ -170,8 +170,8 @@ Details: [`docs/gui-quickstart.md`](docs/gui-quickstart.md). See also `trace ins
 | Planning | `plan create-coarse\|deep\|show\|bootstrap\|…` |
 | Index | `index` / `index status` / `index watch` (file-local incremental) |
 | Portable graph | `seed import\|export` → `trace/graph.json` |
-| Impact / caps | `impact`, `capability`, `agents recommend` |
-| Install adapters | `install detect\|cursor\|claude\|cursor-hook\|git-hook\|agents` (MCP helpers for multiple agents) |
+| Impact / caps | `impact`, `capability` |
+| Install adapters | `install detect\|cursor\|claude\|cursor-hook\|git-hook` (MCP helpers for multiple agents) |
 | Local HTTP/GUI | `serve`, `gui` (embedded SPA) |
 
 For command truth, prefer `trace --help` and MCP `Instructions` / `trace_version` over older blog-style docs.

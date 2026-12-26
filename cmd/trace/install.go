@@ -15,7 +15,7 @@ const installCursorReloadTip = install.CursorReloadTip
 
 func cmdInstall(root string, args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintf(os.Stderr, "usage: trace install detect|uninstall <target>|agents|cursor|claude|cursor-hook|git-hook …\n")
+		fmt.Fprintf(os.Stderr, "usage: trace install detect|uninstall <target>|cursor|claude|cursor-hook|git-hook …\n")
 		return exitUsage
 	}
 	abs, err := resolveRoot(root)
@@ -36,36 +36,11 @@ func cmdInstall(root string, args []string) int {
 		return cmdInstallGitHook(abs, args[1:])
 	case install.TargetCursorHook:
 		return cmdInstallCursorHook(abs, args[1:])
-	case "agents":
-		return cmdInstallAgents(abs, args[1:])
 	default:
 		fmt.Fprintf(os.Stderr, "unknown install target: %s\n", args[0])
-		fmt.Fprintf(os.Stderr, "usage: trace install detect|uninstall <target>|agents|cursor|claude|cursor-hook|git-hook …\n")
+		fmt.Fprintf(os.Stderr, "usage: trace install detect|uninstall <target>|cursor|claude|cursor-hook|git-hook …\n")
 		return exitUsage
 	}
-}
-
-func cmdInstallAgents(projectRoot string, args []string) int {
-	fs := flag.NewFlagSet("install agents", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	args = flagsFirst(args, nil)
-	if err := fs.Parse(args); err != nil {
-		return exitUsage
-	}
-	if fs.NArg() != 0 {
-		fmt.Fprintf(os.Stderr, "usage: trace install agents\n")
-		return exitUsage
-	}
-	opts := install.InstallOpts{
-		Write:       true,
-		ProjectRoot: projectRoot,
-		ErrOut:      os.Stderr,
-	}
-	if err := install.InstallAgentDefaults(opts); err != nil {
-		fmt.Fprintf(os.Stderr, "install: %v\n", err)
-		return exitFail
-	}
-	return exitOK
 }
 
 func cmdInstallDetect(projectRoot string, args []string) int {

@@ -21,9 +21,8 @@ Global:
 Commands:
   help | -h | --help    Show this help (exit 0)
   version | --version   Print build identity (version[+commit]; exit 0)
-  init [--with-agent-defaults]
-                        Create/open .trace/trace.db (not project-root trace.db);
-                        print DB path; optional bundled harness agent catalog install
+  init                  Create/open .trace/trace.db (not project-root trace.db);
+                        print DB path
   index [--force] [paths...]  Index supported files (file-local incremental; empty argv walks tree, skips unchanged content_hash unless --force; stderr: indexed / hash_skipped / skipped / removed)
   index status          JSON: head, last_indexed_commit, stale, hook_installed,
                         supported_languages (see docs/INDEX_LANG_POLICY.md)
@@ -104,19 +103,13 @@ Commands:
   loop gate --task <id> [--for orient|edit|execute|done|export]
                         Check deliberation gate; emits trace.loop.gate.v1 JSON on stdout.
                         Exit 0 allowed, 1 blocked, 2 usage or internal error (default --for edit)
-  agents list           List harness agent catalog profiles; JSON array on stdout
-  agents describe <slug>
-                        Full agent profile + requirements + registry metadata
-  agents recommend (--task <id> | --phase <PHASE>) [--goal-keywords "kw ..."]
-                        Ranked harness agent recommendations (max 4); no spawn
   migrate status        Report applied / embed migration versions
   backup -o <path>      Snapshot .trace/trace.db (optional --include-token)
   restore <path>        Install snapshot into .trace/trace.db ([--force])
   auth set|clear|status Local .trace/access.token gate (TRACE_ACCESS_TOKEN)
-  install detect|uninstall <target>|agents|cursor|claude|cursor-hook|git-hook …
+  install detect|uninstall <target>|cursor|claude|cursor-hook|git-hook …
                         Marker-gated install registry: detect (JSON, no writes);
-                        install agents (upsert bundled harness agent catalog into
-                        .trace/); install cursor [--write] [--bin] [--mcp-json]
+                        install cursor [--write] [--bin] [--mcp-json]
                         (MCP + project enforcement rules .cursor/rules/trace-enforcement.mdc
                         + AGENTS.md block; print: MCP JSON stdout, rules hint stderr);
                         install claude [--write] (CONDITIONAL: needs .claude/ or

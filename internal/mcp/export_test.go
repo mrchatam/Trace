@@ -66,10 +66,6 @@ func CallLoop(s *Server, ctx context.Context, in LoopInput) (*sdkmcp.CallToolRes
 	return s.toolLoop(ctx, nil, in)
 }
 
-func CallAgents(s *Server, ctx context.Context, in AgentsInput) (*sdkmcp.CallToolResult, any, error) {
-	return s.toolAgents(ctx, nil, in)
-}
-
 func CallPlan(s *Server, ctx context.Context, in PlanInput) (*sdkmcp.CallToolResult, any, error) {
 	return s.toolPlan(ctx, nil, in)
 }
@@ -117,7 +113,6 @@ func ToolDescriptions() map[string]string {
 		"trace_changes":     descChanges,
 		"trace_regressions": descRegressions,
 		"trace_loop":        descLoop,
-		"trace_agents":      descAgents,
 		"trace_plan":        descPlan,
 		"trace_explore":     descExplore,
 		"trace_record":      descRecord,

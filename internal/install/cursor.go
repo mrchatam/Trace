@@ -10,7 +10,7 @@ import (
 )
 
 // CursorReloadTip is the shared DF-22/50 stderr line (print and --write).
-const CursorReloadTip = "install: tip: rebuild trace-mcp, prefer absolute --bin, then reload/restart Cursor MCP (or reload window) so the stdio process is not stale; partial tool list (9/19) means stale stdio — call trace_version after reload"
+const CursorReloadTip = "install: tip: rebuild trace-mcp, prefer absolute --bin, then reload/restart Cursor MCP (or reload window) so the stdio process is not stale; partial tool list (9/18) means stale stdio — call trace_version after reload"
 
 // cursorMCPServer is the Cursor mcp.json entry for Trace (stdio + workspace -C).
 type cursorMCPServer struct {

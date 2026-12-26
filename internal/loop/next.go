@@ -2,13 +2,10 @@ package loop
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
 
-	"github.com/mrchatam/Trace/internal/agents"
 	"github.com/mrchatam/Trace/internal/compiler"
 	"github.com/mrchatam/Trace/internal/deliberation"
 	"github.com/mrchatam/Trace/internal/domain"
@@ -71,17 +68,10 @@ type NextPacket struct {
 	SimilarChanges               SimilarChangesSection          `json:"similar_changes"`
 	RiskHints                    RiskHintsSection               `json:"risk_hints"`
 	WorkConflicts                WorkConflictsSection           `json:"work_conflicts"`
-	HarnessRecommendations       HarnessRecommendationsSection  `json:"harness_recommendations"`
 }
 
 // PromotionCandidate mirrors domain.PromotionCandidate for NextPacket JSON.
 type PromotionCandidate = domain.PromotionCandidate
-
-// HarnessRecommendationsSection surfaces ranked harness agent suggestions (UNTRUSTED_DATA).
-type HarnessRecommendationsSection struct {
-	Freshness string                  `json:"freshness"`
-	Items     []agents.Recommendation `json:"items"`
-}
 
 // PlanningEvidenceSection surfaces task-scoped evaluations, reflections, and mixed planning signals.
 type PlanningEvidenceSection struct {
@@ -347,15 +337,6 @@ func BuildNextPacket(ctx context.Context, in BuildNextInput) (NextPacket, error)
 		return NextPacket{}, fmt.Errorf("loop next: work conflicts: %w", err)
 	}
 
-	goalTitle := ""
-	if g, err := in.Store.GetGoal(goalID); err == nil {
-		goalTitle = g.Title
-	}
-	harnessRecs, err := buildHarnessRecommendationsSection(ctx, dom, in.Store, recommended, task.Title, goalKeywordsFromTitle(goalTitle))
-	if err != nil {
-		return NextPacket{}, fmt.Errorf("loop next: harness recommendations: %w", err)
-	}
-
 	return NextPacket{
 		SchemaVersion: NextSchemaVersion,
 		GeneratedAt:   time.Now().UTC(),
@@ -400,7 +381,6 @@ func BuildNextPacket(ctx context.Context, in BuildNextInput) (NextPacket, error)
 		SimilarChanges:               similarChanges,
 		RiskHints:                    riskHints,
 		WorkConflicts:                workConflicts,
-		HarnessRecommendations:       harnessRecs,
 		LoopHints: LoopHintsSection{
 			Freshness:         FreshnessUnknown,
 			Available:         false,
@@ -590,84 +570,6 @@ func buildSimilarChangesSection(ctx context.Context, dom *domain.Service, st *st
 		items = []domain.SimilarChangeRow{}
 	}
 	return SimilarChangesSection{Freshness: freshness, Items: items}, nil
-}
-
-const subagentHookSlug = "hook:harness:subagent"
-
-func buildHarnessRecommendationsSection(
-	ctx context.Context,
-	dom *domain.Service,
-	st *store.Store,
-	phase deliberation.Phase,
-	taskTitle string,
-	goalKeywords []string,
-) (HarnessRecommendationsSection, error) {
-	catalog, err := st.ListHarnessAgents()
-	if err != nil {
-		return HarnessRecommendationsSection{}, err
-	}
-	if len(catalog) == 0 {
-		return HarnessRecommendationsSection{
-			Freshness: FreshnessUnknown,
-			Items:     []agents.Recommendation{},
-		}, nil
-	}
-
-	harnessCaps, err := loadHarnessCapsForRouting(ctx, dom, st)
-	if err != nil {
-		return HarnessRecommendationsSection{}, err
-	}
-
-	recs, err := agents.RecommendAgents(ctx, st, agents.RecommendInput{
-		Phase:        string(phase),
-		TaskTitle:    taskTitle,
-		GoalKeywords: goalKeywords,
-		HarnessCaps:  harnessCaps,
-	})
-	if err != nil {
-		return HarnessRecommendationsSection{}, err
-	}
-	if recs == nil {
-		recs = []agents.Recommendation{}
-	}
-	return HarnessRecommendationsSection{
-		Freshness: FreshnessFresh,
-		Items:     recs,
-	}, nil
-}
-
-func loadHarnessCapsForRouting(ctx context.Context, dom *domain.Service, st *store.Store) (map[string]string, error) {
-	slugSet := map[string]struct{}{subagentHookSlug: {}}
-	agents, err := st.ListHarnessAgents()
-	if err != nil {
-		return nil, err
-	}
-	for _, agent := range agents {
-		reqs, err := st.ListHarnessAgentRequirements(agent.ID)
-		if err != nil {
-			return nil, err
-		}
-		for _, req := range reqs {
-			slugSet[req.RequiredCapabilitySlug] = struct{}{}
-		}
-	}
-
-	caps := make(map[string]string, len(slugSet))
-	for slug := range slugSet {
-		cap, err := dom.GetCapabilityBySlug(ctx, slug)
-		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				caps[slug] = store.CapabilityStatusUnknown
-				continue
-			}
-			return nil, err
-		}
-		caps[slug] = cap.Status
-	}
-	if status, ok := caps[subagentHookSlug]; ok {
-		caps["harness:subagent"] = status
-	}
-	return caps, nil
 }
 
 func goalKeywordsFromTitle(title string) []string {

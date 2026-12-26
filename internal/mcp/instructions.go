@@ -21,10 +21,10 @@ Use progressive caps; never request full graph dump; trace_tasks all=true is har
 trace_explore task_id=<uuid> [query=<optional>] — unified capped read compose (task packet + search + why + neighborhood).
 Optional shortcut only; does not replace trace_tasks → trace_context moat path or manual compose for fine control.
 
-## Stale server hygiene (9/19)
+## Stale server hygiene (9/18)
 
 After rebuilding trace-mcp: call trace_version; reload Cursor MCP / restart window.
-Partial tool list (e.g. 9/19) = stale stdio process — not intentional surface reduction.
+Partial tool list (e.g. 9/18) = stale stdio process — not intentional surface reduction.
 
 ## Codegraph complement (optional)
 

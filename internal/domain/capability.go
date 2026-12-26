@@ -87,7 +87,7 @@ func BuiltinMCPCapabilitySpecs() []CapabilitySpec {
 		"trace_link", "trace_transition", "trace_review",
 		"trace_tasks", "trace_capability", "trace_impact", "trace_version",
 		"trace_search", "trace_changes", "trace_regressions", "trace_loop",
-		"trace_agents", "trace_plan", "trace_explore",
+		"trace_plan", "trace_explore",
 		"trace_record", "trace_timeline",
 	}
 	out := make([]CapabilitySpec, 0, len(names))
@@ -108,7 +108,7 @@ func BuiltinMCPCapabilitySpecs() []CapabilitySpec {
 func BuiltinCLICapabilitySpecs() []CapabilitySpec {
 	titles := []string{
 		"add", "link", "transition", "review", "why", "context",
-		"tasks", "seed", "impact", "plan", "index", "loop", "agents", "changes", "patterns", "knowledge", "search", "explore", "test", "tests", "verify", "eval", "outcomes", "regressions", "graph", "record", "timeline",
+		"tasks", "seed", "impact", "plan", "index", "loop", "changes", "patterns", "knowledge", "search", "explore", "test", "tests", "verify", "eval", "outcomes", "regressions", "graph", "record", "timeline",
 	}
 	out := make([]CapabilitySpec, 0, len(titles))
 	for _, t := range titles {

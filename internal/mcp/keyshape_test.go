@@ -96,14 +96,6 @@ func TestNoToolResponseKeyContainsUppercase(t *testing.T) {
 		{"trace_regressions", func() (any, any, error) {
 			return tracemcp.CallRegressions(srv, ctx, tracemcp.RegressionsInput{Action: "list"})
 		}},
-		{"trace_agents list", func() (any, any, error) {
-			return tracemcp.CallAgents(srv, ctx, tracemcp.AgentsInput{Action: "list"})
-		}},
-		{"trace_agents describe", func() (any, any, error) {
-			return tracemcp.CallAgents(srv, ctx, tracemcp.AgentsInput{
-				Action: "describe", Slug: "agent:code-reviewer",
-			})
-		}},
 		{"trace_why", func() (any, any, error) {
 			return tracemcp.CallWhy(srv, ctx, tracemcp.WhyInput{
 				EntityType: "task", ID: fx.taskIDs[0],
@@ -229,11 +221,6 @@ func seedKeyShapeFixture(t *testing.T, dir string) keyShapeFixture {
 	}
 
 	if err := st.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	// The harness agent catalog, so trace_agents describe resolves a slug.
-	if err := installAgentCatalog(t, dir); err != nil {
 		t.Fatal(err)
 	}
 

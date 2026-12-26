@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"go/build"
-	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -14,7 +13,6 @@ import (
 
 	"github.com/mrchatam/Trace/internal/compiler"
 	"github.com/mrchatam/Trace/internal/domain"
-	"github.com/mrchatam/Trace/internal/install"
 	"github.com/mrchatam/Trace/internal/loop"
 	tracemcp "github.com/mrchatam/Trace/internal/mcp"
 	"github.com/mrchatam/Trace/internal/planner"
@@ -516,10 +514,10 @@ func TestToolNamesRegistered(t *testing.T) {
 		"trace_link", "trace_transition", "trace_review",
 		"trace_tasks", "trace_capability", "trace_impact", "trace_version",
 		"trace_search", "trace_changes", "trace_regressions", "trace_loop",
-		"trace_agents", "trace_plan", "trace_explore",
+		"trace_plan", "trace_explore",
 	}
-	if len(names) != 19 {
-		t.Fatalf("want 19 tools, got %d: %v", len(names), names)
+	if len(names) != 18 {
+		t.Fatalf("want 18 tools, got %d: %v", len(names), names)
 	}
 	for i, n := range want {
 		if names[i] != n {
@@ -593,7 +591,7 @@ func TestServerInstructionsExploreOptional(t *testing.T) {
 
 func TestServerInstructionsStaleHygiene(t *testing.T) {
 	instr := tracemcp.ServerInstructions()
-	for _, want := range []string{"trace_version", "9/19", "stale", "reload"} {
+	for _, want := range []string{"trace_version", "9/18", "stale", "reload"} {
 		if !strings.Contains(instr, want) {
 			t.Fatalf("instructions missing stale hygiene token %q", want)
 		}
@@ -1135,111 +1133,6 @@ func TestMCPLoopGate_MatchesCLI(t *testing.T) {
 	}
 }
 
-func TestMCPAgentsList(t *testing.T) {
-	dir := t.TempDir()
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	st.Close()
-	if err := installAgentCatalog(t, dir); err != nil {
-		t.Fatal(err)
-	}
-
-	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
-	ctx := context.Background()
-	res, _, err := callAgents(srv, ctx, tracemcp.AgentsInput{Action: "list"})
-	if err != nil {
-		t.Fatalf("trace_agents list: %v", err)
-	}
-	text := mustText(t, res)
-	var env map[string]any
-	if err := json.Unmarshal([]byte(text), &env); err != nil {
-		t.Fatalf("json: %v\n%s", err, text)
-	}
-	if env["ok"] != true {
-		t.Fatalf("want ok=true: %s", text)
-	}
-	items, _ := env["items"].([]any)
-	if len(items) != 6 {
-		t.Fatalf("want 6 agents, got %d: %s", len(items), text)
-	}
-	if _, hasHint := env["hint"]; hasHint {
-		t.Fatalf("non-empty catalog must omit hint: %s", text)
-	}
-}
-
-func TestMCPAgentsListEmptyHint(t *testing.T) {
-	dir := t.TempDir()
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	st.Close()
-	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
-	res, _, err := callAgents(srv, context.Background(), tracemcp.AgentsInput{Action: "list"})
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
-	text := mustText(t, res)
-	var env map[string]any
-	if err := json.Unmarshal([]byte(text), &env); err != nil {
-		t.Fatal(err)
-	}
-	if env["ok"] != true || env["count"] != float64(0) {
-		t.Fatalf("%s", text)
-	}
-	hint, _ := env["hint"].(string)
-	if hint == "" || !strings.Contains(hint, "trace install agents") {
-		t.Fatalf("want install hint, got %q", hint)
-	}
-}
-
-func TestMCPAgentsRecommend(t *testing.T) {
-	dir := t.TempDir()
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	st.Close()
-	if err := installAgentCatalog(t, dir); err != nil {
-		t.Fatal(err)
-	}
-
-	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
-	ctx := context.Background()
-	res, _, err := callAgents(srv, ctx, tracemcp.AgentsInput{Action: "recommend", Phase: "CRITIQUE"})
-	if err != nil {
-		t.Fatalf("trace_agents recommend: %v", err)
-	}
-	text := mustText(t, res)
-	var env struct {
-		OK        bool             `json:"ok"`
-		Items     []map[string]any `json:"items"`
-		Count     int              `json:"count"`
-		Truncated bool             `json:"truncated"`
-	}
-	if err := json.Unmarshal([]byte(text), &env); err != nil {
-		t.Fatalf("json: %v\n%s", err, text)
-	}
-	if !env.OK || env.Truncated || env.Count != len(env.Items) {
-		t.Fatalf("envelope: %s", text)
-	}
-	recs := env.Items
-	if len(recs) == 0 || recs[0]["agent_slug"] != "agent:code-reviewer" {
-		t.Fatalf("recommendations: %s", text)
-	}
-}
-
-func installAgentCatalog(t *testing.T, dir string) error {
-	t.Helper()
-	return install.InstallAgentDefaults(install.InstallOpts{
-		Write:       true,
-		ProjectRoot: dir,
-		ErrOut:      io.Discard,
-	})
-}
-
 // TestMCPUnprefixedDecideGatesCallTool: unprefixed DecideTool DENIED gates CallTool Name (DF-78).
 func TestMCPUnprefixedDecideGatesCallTool(t *testing.T) {
 	dir := t.TempDir()
@@ -1643,8 +1536,8 @@ func TestTraceVersion(t *testing.T) {
 
 func TestRegisteredToolNames_IncludesTracePlan(t *testing.T) {
 	names := tracemcp.RegisteredToolNames()
-	if len(names) != 19 {
-		t.Fatalf("want 19 tools, got %d", len(names))
+	if len(names) != 18 {
+		t.Fatalf("want 18 tools, got %d", len(names))
 	}
 	if names[len(names)-3] != "trace_explore" {
 		t.Fatalf("third-last tool=%q want trace_explore", names[len(names)-3])
@@ -1933,9 +1826,6 @@ func callRegressions(s *tracemcp.Server, ctx context.Context, in tracemcp.Regres
 }
 func callLoop(s *tracemcp.Server, ctx context.Context, in tracemcp.LoopInput) (any, any, error) {
 	return tracemcp.CallLoop(s, ctx, in)
-}
-func callAgents(s *tracemcp.Server, ctx context.Context, in tracemcp.AgentsInput) (any, any, error) {
-	return tracemcp.CallAgents(s, ctx, in)
 }
 func callPlan(s *tracemcp.Server, ctx context.Context, in tracemcp.PlanInput) (any, any, error) {
 	return tracemcp.CallPlan(s, ctx, in)

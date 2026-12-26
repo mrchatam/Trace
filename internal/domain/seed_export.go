@@ -42,7 +42,6 @@ type SeedDocument struct {
 	Reflections              []SeedReflection              `json:"reflections,omitempty"`
 	ChangePatterns           []SeedChangePattern           `json:"change_patterns,omitempty"`
 	EngineeringKnowledge     []SeedEngineeringKnowledge    `json:"engineering_knowledge,omitempty"`
-	HarnessAgents            []SeedHarnessAgent            `json:"harness_agents,omitempty"`
 	EvalRulesPath            string                        `json:"eval_rules_path,omitempty"`
 	ExportedAtCommit         string                        `json:"exported_at_commit,omitempty"`
 	Transitions              []SeedTransition              `json:"transitions,omitempty"`
@@ -338,27 +337,6 @@ type SeedEngineeringKnowledge struct {
 	SourceType      string  `json:"source_type"`
 	CreatedAt       string  `json:"created_at"`
 	UpdatedAt       string  `json:"updated_at"`
-}
-
-type SeedHarnessAgent struct {
-	ID                 string                        `json:"id"`
-	Slug               string                        `json:"slug"`
-	Title              string                        `json:"title"`
-	Description        string                        `json:"description"`
-	SubagentType       string                        `json:"subagent_type"`
-	DeliberationPhases string                        `json:"deliberation_phases"`
-	TaskKeywords       string                        `json:"task_keywords"`
-	RecommendSubagent  bool                          `json:"recommend_subagent"`
-	RegistrySource     string                        `json:"registry_source"`
-	RegistryVersion    string                        `json:"registry_version"`
-	ExternalURL        string                        `json:"external_url,omitempty"`
-	CreatedAt          string                        `json:"created_at"`
-	UpdatedAt          string                        `json:"updated_at"`
-	Requirements       []SeedHarnessAgentRequirement `json:"requirements,omitempty"`
-}
-
-type SeedHarnessAgentRequirement struct {
-	RequiredCapabilitySlug string `json:"required_capability_slug"`
 }
 
 // ExportOpts controls seed export behavior.
@@ -766,31 +744,6 @@ func BuildSeedDocument(ctx context.Context, st *store.Store, opts ExportOpts) (S
 			ID: k.ID, Title: k.Title, BodyJSON: k.BodyJSON, Topic: k.Topic,
 			EvidenceIDsJSON: k.EvidenceIDsJSON, Confidence: k.Confidence, Status: k.Status,
 			SourceType: k.SourceType, CreatedAt: k.CreatedAt, UpdatedAt: k.UpdatedAt,
-		})
-	}
-
-	harnessAgents, err := st.ListAllHarnessAgents()
-	if err != nil {
-		return SeedDocument{}, err
-	}
-	reqsByAgent := map[string][]SeedHarnessAgentRequirement{}
-	allReqs, err := st.ListAllHarnessAgentRequirements()
-	if err != nil {
-		return SeedDocument{}, err
-	}
-	for _, r := range allReqs {
-		reqsByAgent[r.AgentID] = append(reqsByAgent[r.AgentID], SeedHarnessAgentRequirement{
-			RequiredCapabilitySlug: r.RequiredCapabilitySlug,
-		})
-	}
-	for _, a := range harnessAgents {
-		doc.HarnessAgents = append(doc.HarnessAgents, SeedHarnessAgent{
-			ID: a.ID, Slug: a.Slug, Title: a.Title, Description: a.Description,
-			SubagentType: a.SubagentType, DeliberationPhases: a.DeliberationPhases,
-			TaskKeywords: a.TaskKeywords, RecommendSubagent: a.RecommendSubagent,
-			RegistrySource: a.RegistrySource, RegistryVersion: a.RegistryVersion,
-			ExternalURL: a.ExternalURL, CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
-			Requirements: reqsByAgent[a.ID],
 		})
 	}
 

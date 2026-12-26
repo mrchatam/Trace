@@ -63,8 +63,6 @@ func run(args []string) int {
 		return cmdExplore(root, cmdArgs)
 	case "loop":
 		return cmdLoop(root, cmdArgs)
-	case "agents":
-		return cmdAgents(root, cmdArgs)
 	case "migrate":
 		return cmdMigrate(root, cmdArgs)
 	case "backup":

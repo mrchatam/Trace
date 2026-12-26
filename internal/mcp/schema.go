@@ -84,7 +84,6 @@ var (
 	reviewResults     = []string{"PASS", "FAIL", "UNCERTAIN"}
 	changeActions     = []string{"list", "show", "compare"}
 	regressionAction  = []string{"list"}
-	agentActions      = []string{"list", "describe", "recommend"}
 	planActions       = []string{"create-coarse", "set-current", "deep", "show", "bootstrap"}
 	impactActions     = []string{"finding", "alternative", "report", "walk"}
 	impactOps         = []string{"add", "list", "recommend"}

@@ -252,11 +252,6 @@ func (s *Service) importSeedDocumentBody(ctx context.Context, doc SeedDocument, 
 			return err
 		}
 	}
-	for _, a := range doc.HarnessAgents {
-		if _, err := s.ImportSeedHarnessAgent(ctx, a); err != nil {
-			return err
-		}
-	}
 	if doc.EvalRulesPath != "" {
 		if _, err := s.store.UpsertEvalRuleSet(store.EvalRuleSet{
 			ID:         store.EvalRuleSetDefaultID,
@@ -1042,32 +1037,6 @@ func (s *Service) ImportSeedChangePattern(ctx context.Context, in SeedChangePatt
 		ChangeKind: in.ChangeKind, OutcomeKind: in.OutcomeKind,
 		CountPositive: in.CountPositive, CountNegative: in.CountNegative, LastSeen: in.LastSeen,
 	}, nil
-}
-
-// ImportSeedHarnessAgent upserts a harness agent and its requirements by id.
-func (s *Service) ImportSeedHarnessAgent(ctx context.Context, in SeedHarnessAgent) (store.HarnessAgent, error) {
-	_ = ctx
-	phases := in.DeliberationPhases
-	if phases == "" {
-		phases = "[]"
-	}
-	keywords := in.TaskKeywords
-	if keywords == "" {
-		keywords = "[]"
-	}
-	reqs := make([]string, 0, len(in.Requirements))
-	for _, r := range in.Requirements {
-		if slug := strings.TrimSpace(r.RequiredCapabilitySlug); slug != "" {
-			reqs = append(reqs, slug)
-		}
-	}
-	return s.UpsertHarnessAgent(ctx, HarnessAgentInput{
-		ID: in.ID, Slug: in.Slug, Title: in.Title, Description: in.Description,
-		SubagentType: in.SubagentType, DeliberationPhases: phases, TaskKeywords: keywords,
-		RecommendSubagent: in.RecommendSubagent, RegistrySource: in.RegistrySource,
-		RegistryVersion: in.RegistryVersion, ExternalURL: in.ExternalURL,
-		Requirements: reqs,
-	})
 }
 
 // ImportSeedEngineeringKnowledge upserts an engineering_knowledge row by id.

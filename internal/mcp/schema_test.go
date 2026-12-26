@@ -57,8 +57,8 @@ func toolListSchemas(t *testing.T) map[string]map[string]any {
 // must carry real enum/range keywords, not only free-text descriptions.
 func TestToolSchemasCarryEnumsAndRanges(t *testing.T) {
 	schemas := toolListSchemas(t)
-	if len(schemas) != 19 {
-		t.Fatalf("want 19 tools, got %d", len(schemas))
+	if len(schemas) != 18 {
+		t.Fatalf("want 18 tools, got %d", len(schemas))
 	}
 
 	enumCases := []struct {
@@ -236,12 +236,6 @@ func TestListEnvelopeIsUniform(t *testing.T) {
 		{"trace_regressions list", func() (any, any, error) {
 			return tracemcp.CallRegressions(srv, ctx, tracemcp.RegressionsInput{Action: "list"})
 		}},
-		{"trace_agents list", func() (any, any, error) {
-			return tracemcp.CallAgents(srv, ctx, tracemcp.AgentsInput{Action: "list"})
-		}},
-		{"trace_agents recommend", func() (any, any, error) {
-			return tracemcp.CallAgents(srv, ctx, tracemcp.AgentsInput{Action: "recommend", Phase: "CRITIQUE"})
-		}},
 		{"trace_tasks", func() (any, any, error) {
 			return tracemcp.CallTasks(srv, ctx, tracemcp.TasksInput{})
 		}},
@@ -270,28 +264,6 @@ func TestListEnvelopeIsUniform(t *testing.T) {
 				t.Fatalf("count %v must equal len(items) %d: %s", env["count"], len(items), raw)
 			}
 		})
-	}
-}
-
-// TestAgentsRecommendEmptyCarriesHint proves the recommend action surfaces the
-// same empty-catalog remedy the list action already did.
-func TestAgentsRecommendEmptyCarriesHint(t *testing.T) {
-	dir, ctx := writeFixture(t)
-	srv := addServer(t, dir)
-	res, _, err := tracemcp.CallAgents(srv, ctx, tracemcp.AgentsInput{
-		Action: "recommend", Phase: "CRITIQUE",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var env struct {
-		Hint string `json:"hint"`
-	}
-	if err := json.Unmarshal([]byte(tracemcp.ResultText(t, res)), &env); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(env.Hint, "trace install agents") {
-		t.Fatalf("empty recommendation must carry the install hint, got %q", env.Hint)
 	}
 }
 

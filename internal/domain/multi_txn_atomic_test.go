@@ -116,49 +116,6 @@ func TestApplyDeliberationTransitionAtomicOnMidpathFailure(t *testing.T) {
 	}
 }
 
-// Regression for #91: delete+reinsert requirements must be atomic.
-func TestUpsertHarnessAgentAtomicOnMidpathFailure(t *testing.T) {
-	st, err := store.Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
-	svc := New(st)
-	ctx := context.Background()
-
-	agentID := "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
-	if _, err := svc.UpsertHarnessAgent(ctx, HarnessAgentInput{
-		ID: agentID, Slug: "agent:atomic", Title: "A",
-		SubagentType: "generalPurpose", DeliberationPhases: `["ORIENT"]`,
-		Requirements: []string{"skill:one", "skill:two"},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	reqs, err := st.ListHarnessAgentRequirements(agentID)
-	if err != nil || len(reqs) != 2 {
-		t.Fatalf("seed reqs: %+v err=%v", reqs, err)
-	}
-
-	injected := errors.New("injected fail after delete requirements")
-	svc.afterHarnessDeleteHook = func() error { return injected }
-
-	_, err = svc.UpsertHarnessAgent(ctx, HarnessAgentInput{
-		ID: agentID, Slug: "agent:atomic", Title: "A",
-		SubagentType: "generalPurpose", DeliberationPhases: `["ORIENT"]`,
-		Requirements: []string{"skill:three"},
-	})
-	if !errors.Is(err, injected) {
-		t.Fatalf("want injected, got %v", err)
-	}
-	reqs, err = st.ListHarnessAgentRequirements(agentID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(reqs) != 2 {
-		t.Fatalf("requirements must roll back to 2, got %+v", reqs)
-	}
-}
-
 // Regression for #92: SetReviewResult / CreateReview / MarkStale entity+event atomic.
 func TestSetReviewResultAtomicOnMidpathFailure(t *testing.T) {
 	st, err := store.Open(t.TempDir())
