@@ -264,6 +264,9 @@ func (s *Server) impactReport(ctx context.Context, in ImpactInput) (*sdkmcp.Call
 		"overall_uncertainty": rep.OverallUncertainty,
 		"has_unknown":         rep.HasUnknown,
 		"incomplete":          rep.Incomplete,
+		"declared_applies_to": rep.DeclaredAppliesTo,
+		"observed_files":      rep.ObservedFiles,
+		"observed_count":      rep.ObservedCount,
 	})
 	if err != nil {
 		return nil, nil, err

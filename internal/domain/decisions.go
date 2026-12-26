@@ -553,7 +553,14 @@ func (s *Service) changeDecision(ctx context.Context, in ChangeInput, propose bo
 	if err != nil {
 		return DecisionView{}, err
 	}
-	return s.viewWithWarnings(succ)
+	view, err := s.viewWithWarnings(succ)
+	if err != nil {
+		return DecisionView{}, err
+	}
+	if w := s.observedBlastWarning(old.ID); w != "" {
+		view.Warnings = append(view.Warnings, w)
+	}
+	return view, nil
 }
 
 // applySupersession marks old superseded by succ and flags descendants.

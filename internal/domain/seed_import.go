@@ -188,6 +188,19 @@ func (s *Service) importSeedDocumentBody(ctx context.Context, doc SeedDocument, 
 		}
 	}
 
+	for _, o := range doc.DecisionObservedFiles {
+		if o.DecisionID == "" || o.Path == "" {
+			return &ErrValidation{Msg: "seed decision_observed_files requires decision_id and path"}
+		}
+		if err := s.store.RestoreDecisionObservedFile(store.DecisionObservedFile{
+			DecisionID: o.DecisionID, Path: o.Path, FirstSeenAt: o.FirstSeenAt,
+			LastSeenAt: o.LastSeenAt, TouchCount: o.TouchCount,
+			LastCommit: o.LastCommit, LastSource: o.LastSource,
+		}); err != nil {
+			return err
+		}
+	}
+
 	for _, r := range doc.DecisionReconsiderations {
 		if _, err := s.ImportSeedDecisionReconsideration(ctx, r); err != nil {
 			return err

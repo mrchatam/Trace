@@ -48,67 +48,75 @@ const ParentOrchestratorRule = `Parent orchestrator TRACE_TASK_ID ownership (INT
 
 Implementation path: see CursorLoopGateHookScript in internal/install/enforcement.go.`
 
+// ContinuityLoopMarkdown is the shared agent-decision continuity loop
+// installed into every agent instruction surface (AGENTS.md, CLAUDE.md,
+// Cursor rules). Trace is not only a record of the user's decisions:
+// agents record their own shaping decisions so consistency survives an
+// agent or session change.
+func ContinuityLoopMarkdown() string {
+	return `## Trace continuity loop (every agent, every session)
+
+Trace keeps decisions consistent across agents and sessions — the
+user's decisions and your own. A new session inherits settled choices
+as rules with reasons, instead of re-deciding or silently undoing them.
+
+1. **Rules before edits (unconditional):** before editing a path, run
+   ` + "`trace rules --for <path>`" + ` (or MCP ` + "`trace_rules`" + `) and follow the
+   governing decisions, ancestors first — including decisions previous
+   agents recorded. Never silently break or drift from one: if reality
+   contradicts a decision, propose a change with why
+   (` + "`trace propose <id> --why …`" + ` / MCP ` + "`trace_decide action=propose`" + `)
+   and keep following the current rule until it is accepted.
+   ` + "`needs_review`" + ` rules must be re-confirmed before you rely on them.
+2. **Decide as you shape:** when you settle a project-shaping choice
+   (skeleton, pages, contents, styles, architecture, auth, data model),
+   record your own decision before building on it:
+   ` + "`trace decide \"<title>\" --rule \"…\" --why \"…\" --applies-to '<glob>' --authority agent|user --by agent:<you>`" + `
+   (or MCP ` + "`trace_decide action=decide`" + `). Rule = the enforceable
+   statement, why = the reason the next agent needs, applies_to = the
+   code it governs. Agent-authority decisions bind immediately;
+   user-authority decisions you can only propose — the user accepts or
+   rejects, with the reason recorded. Changing an agent decision:
+   supersede it with a recorded why, never edit history away.
+3. **Record consequential actions:** ` + "`trace record`" + ` / MCP
+   ` + "`trace_record`" + ` each consequential action as it happens
+   (session.started/ended, tool.call, command.run, file.edited).
+   Trace does not capture what nobody reports.
+4. **Gate before done:** ` + "`trace gate --for done`" + ` (add
+   ` + "`--task \"$TRACE_TASK_ID\"`" + ` when a seed task is active) and resolve
+   ` + "`violations[]`" + `, including ` + "`needs_review`" + ` governance, before
+   marking work DONE. Before edits under an active task, also
+   ` + "`trace gate --task \"$TRACE_TASK_ID\" --for edit`" + `.
+
+Secondary task mechanics: when a Trace seed task is active, set
+` + "`TRACE_TASK_ID`" + ` to its UUID; ` + "`--enforce`" + ` on DONE / seed export and
+` + "`.trace/config.json`" + ` ` + "`enforce`" + ` (default off) are opt-in strictness.
+`
+}
+
 // EnforcementRulesMarkdown returns the shared enforcement rules body (stderr hint / docs).
 func EnforcementRulesMarkdown() string {
-	return `## Trace enforcement (installed by trace install)
-
-When ` + "`TRACE_TASK_ID`" + ` is set for the active seed task:
-
-1. Before product code edits, run ` + "`trace gate --task \"$TRACE_TASK_ID\" --for edit`" + `.
-2. Before DONE, run ` + "`trace gate --task \"$TRACE_TASK_ID\" --for done`" + ` and resolve any ` + "`violations[]`" + `.
-3. Use ` + "`--enforce`" + ` on transition DONE and ` + "`seed export --strict --enforce`" + ` only when the team opts in.
-
-Environment: ` + "`TRACE_TASK_ID`" + ` (active task UUID), ` + "`TRACE_PROJECT_ROOT`" + ` (optional -C root).
-See docs/phases/phase-23-enforcement-choke-points/ENFORCEMENT.md. Local config: ` + "`.trace/config.json`" + ` (` + "`enforce`" + `, default off).
+	return ContinuityLoopMarkdown() + `
+Installed by trace install. Environment: ` + "`TRACE_TASK_ID`" + ` (active task UUID, when a seed task is active), ` + "`TRACE_PROJECT_ROOT`" + ` (optional -C root). Local config: ` + "`.trace/config.json`" + ` (` + "`enforce`" + `, default off).
 `
 }
 
 // AgentsEnforcementBlock returns the AGENTS.md / CLAUDE.md marker-delimited block.
 func AgentsEnforcementBlock() string {
-	return enforcementBeginMarker + `
-## Trace enforcement (harness)
-
-When a Trace seed task is active, set ` + "`TRACE_TASK_ID`" + ` to its UUID.
-
-- **Before edits:** ` + "`trace gate --task \"$TRACE_TASK_ID\" --for edit`" + ` (exit 0 = proceed).
-- **Before DONE:** ` + "`trace gate --task \"$TRACE_TASK_ID\" --for done`" + ` — resolve non-empty ` + "`violations[]`" + `.
-- **Opt-in strict:** ` + "`--enforce`" + ` on ` + "`trace transition … --to DONE`" + `; ` + "`trace seed export --strict --enforce`" + ` for CI.
-- **Config:** ` + "`.trace/config.json`" + ` → ` + "`{ \"enforce\": \"off\"|\"warn\"|\"strict\" }`" + ` (default off).
-
-Product design: docs/phases/phase-23-enforcement-choke-points/ENFORCEMENT.md
-` + "\n" + GapPassPrompt + "\n" + ParentOrchestratorRule + "\n" + enforcementEndMarker + "\n"
+	return enforcementBeginMarker + "\n" + ContinuityLoopMarkdown() + "\n" + GapPassPrompt + "\n" + ParentOrchestratorRule + "\n" + enforcementEndMarker + "\n"
 }
 
 func cursorRulesMDCContent() string {
 	return `---
-description: Trace gate — pre-edit enforcement for active tasks
+description: Trace continuity loop — rules before edits, decide as you shape
 alwaysApply: true
 ---
 
-## Trace enforcement (installed by trace install cursor --write)
-
-When ` + "`TRACE_TASK_ID`" + ` is set for the active seed task:
-
-1. Before product code edits, run ` + "`trace gate --task \"$TRACE_TASK_ID\" --for edit`" + `.
-2. Before DONE, run ` + "`trace gate --task \"$TRACE_TASK_ID\" --for done`" + ` and resolve any ` + "`violations[]`" + `.
-3. Use ` + "`--enforce`" + ` on transition DONE and ` + "`seed export --strict --enforce`" + ` only when the team opts in.
-
-See docs/phases/phase-23-enforcement-choke-points/ENFORCEMENT.md. Local config: ` + "`.trace/config.json`" + ` (` + "`enforce`" + `, default off).
-` + "\n" + GapPassPrompt + "\n" + ParentOrchestratorRule + "\n"
+` + ContinuityLoopMarkdown() + "\n" + GapPassPrompt + "\n" + ParentOrchestratorRule + "\n"
 }
 
 func claudeFallbackRulesContent() string {
-	return `# Trace enforcement rules (installed by trace install claude --write)
-
-When ` + "`TRACE_TASK_ID`" + ` is set for the active seed task:
-
-1. Before product code edits, run ` + "`trace gate --task \"$TRACE_TASK_ID\" --for edit`" + `.
-2. Before DONE, run ` + "`trace gate --task \"$TRACE_TASK_ID\" --for done`" + ` and resolve any ` + "`violations[]`" + `.
-3. Use ` + "`--enforce`" + ` on transition DONE and ` + "`seed export --strict --enforce`" + ` only when the team opts in.
-
-Environment: ` + "`TRACE_TASK_ID`" + `, ` + "`TRACE_PROJECT_ROOT`" + ` (optional).
-See docs/phases/phase-23-enforcement-choke-points/ENFORCEMENT.md.
-` + "\n" + GapPassPrompt + "\n" + ParentOrchestratorRule + "\n"
+	return "# Trace continuity loop (installed by trace install claude --write)\n\n" + ContinuityLoopMarkdown() + "\n" + GapPassPrompt + "\n" + ParentOrchestratorRule + "\n"
 }
 
 // CursorLoopGateHookScript is the preToolUse shell script body.

@@ -25,6 +25,7 @@ type SeedDocument struct {
 	Scopes                   []SeedScope                   `json:"scopes,omitempty"`
 	DecisionReconsiderations []SeedDecisionReconsideration `json:"decision_reconsiderations,omitempty"`
 	DecisionRelations        []SeedDecisionRelation        `json:"decision_relations,omitempty"`
+	DecisionObservedFiles    []SeedDecisionObservedFile    `json:"decision_observed_files,omitempty"`
 	ExportedAtCommit         string                        `json:"exported_at_commit,omitempty"`
 	Transitions              []SeedTransition              `json:"transitions,omitempty"`
 	// Events is the flight-recorder history. Opt-in only
@@ -74,6 +75,18 @@ type SeedDecisionRelation struct {
 	ToID      string `json:"to_id"`
 	Kind      string `json:"kind"`
 	CreatedAt string `json:"created_at,omitempty"`
+}
+
+// SeedDecisionObservedFile is one observed-affects row (file actually
+// touched under a governing decision), preserved verbatim.
+type SeedDecisionObservedFile struct {
+	DecisionID  string `json:"decision_id"`
+	Path        string `json:"path"`
+	FirstSeenAt string `json:"first_seen_at"`
+	LastSeenAt  string `json:"last_seen_at"`
+	TouchCount  int    `json:"touch_count"`
+	LastCommit  string `json:"last_commit,omitempty"`
+	LastSource  string `json:"last_source,omitempty"`
 }
 
 // SeedTask is portable identity (id, title, body, goal_id). Default export
@@ -250,6 +263,18 @@ func BuildSeedDocument(ctx context.Context, st *store.Store, opts ExportOpts) (S
 	for _, r := range decisionRelations {
 		doc.DecisionRelations = append(doc.DecisionRelations, SeedDecisionRelation{
 			FromID: r.FromID, ToID: r.ToID, Kind: r.Kind, CreatedAt: r.CreatedAt,
+		})
+	}
+
+	observedFiles, err := st.ListAllDecisionObservedFiles()
+	if err != nil {
+		return SeedDocument{}, err
+	}
+	for _, o := range observedFiles {
+		doc.DecisionObservedFiles = append(doc.DecisionObservedFiles, SeedDecisionObservedFile{
+			DecisionID: o.DecisionID, Path: o.Path, FirstSeenAt: o.FirstSeenAt,
+			LastSeenAt: o.LastSeenAt, TouchCount: o.TouchCount,
+			LastCommit: o.LastCommit, LastSource: o.LastSource,
 		})
 	}
 

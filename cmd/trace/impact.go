@@ -277,6 +277,9 @@ func cmdImpactReport(root string, args []string) int {
 		"overall_uncertainty": rep.OverallUncertainty,
 		"has_unknown":         rep.HasUnknown,
 		"incomplete":          rep.Incomplete,
+		"declared_applies_to": rep.DeclaredAppliesTo,
+		"observed_files":      rep.ObservedFiles,
+		"observed_count":      rep.ObservedCount,
 	})
 	return exitOK
 }

@@ -124,3 +124,34 @@ func TestGateDecisionRulesAndNeedsReview(t *testing.T) {
 		t.Fatalf("after reconfirm: %+v err=%v", res, err)
 	}
 }
+
+func TestGateEditObservesTouchedPaths(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	svc := domain.New(st)
+	auth, err := svc.Decide(ctx, domain.DecideInput{
+		Title: "Unified auth", Rule: "One signup/login", Why: "one identity",
+		Authority: "user", AppliesTo: []string{"auth/**"}, Actor: "user:ali",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := st.UpsertTask(store.Task{Title: "work", WorkState: store.WorkStateInProgress})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := gate.Evaluate(ctx, st, gate.Input{
+		TaskID: task.ID, For: gate.ForEdit,
+		Paths: []string{"auth/login.go", "README.md"},
+	})
+	if err != nil || !res.Allowed {
+		t.Fatalf("gate: %+v err=%v", res, err)
+	}
+	obs, err := st.ListDecisionObservedFiles(auth.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(obs) != 1 || obs[0].Path != "auth/login.go" || obs[0].LastSource != "gate" {
+		t.Fatalf("observed=%+v, want auth/login.go via gate only", obs)
+	}
+}
