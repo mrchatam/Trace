@@ -17,6 +17,15 @@ govern via `applies_to` path globs, and changeable only through a
 recorded protocol with explicit authority — some decisions only the
 user may change, others an agent may supersede on its judgement with
 recorded why. Binding, not frozen; silent drift is the failure mode.
+
+This is not only a record of the user's decisions. **Agents record
+their own decisions too** — the choices they make while shaping and
+building the project, with the why and the how — so their decisions
+stay consistent across the whole project even when the agent or the
+session changes. A new session (or a different agent) reads the
+governing rules and their reasons before editing, instead of
+re-deciding, contradicting, or silently undoing what a previous
+agent settled.
 It is deliberately **not** another general knowledge graph or
 agent-memory system: a registry plus a compiler, not retrieval.
 
