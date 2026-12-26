@@ -90,6 +90,11 @@ func (c *Compiler) compileAtDepth(ctx context.Context, taskID string, depth int,
 		return Packet{}, fmt.Errorf("compiler: taskID required")
 	}
 
+	// Task ref may be a short id (T<n>), UUID, UUID prefix, or exact title.
+	taskID, err := c.store.ResolveRef("task", taskID)
+	if err != nil {
+		return Packet{}, err
+	}
 	task, err := c.store.GetTask(taskID)
 	if err != nil {
 		return Packet{}, err
@@ -101,6 +106,7 @@ func (c *Compiler) compileAtDepth(ctx context.Context, taskID string, depth int,
 	items = append(items, Item{
 		EntityType: "task",
 		EntityID:   task.ID,
+		ShortID:    task.ShortID,
 		Title:      task.Title,
 		Excerpt:    excerptBody(task.Body),
 		ReasonCode: retrieval.ReasonDirectTaskScope,
@@ -127,6 +133,7 @@ func (c *Compiler) compileAtDepth(ctx context.Context, taskID string, depth int,
 			items = append(items, Item{
 				EntityType: "goal",
 				EntityID:   g.ID,
+				ShortID:    g.ShortID,
 				Title:      g.Title,
 				Excerpt:    excerptBody(g.Body),
 				ReasonCode: retrieval.ReasonGoalHasTask,

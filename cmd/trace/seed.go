@@ -45,7 +45,7 @@ var seedImportAllowedKeys = map[string]bool{
 
 func cmdSeed(root string, args []string) int {
 	if len(args) < 1 {
-		fmt.Fprintf(os.Stderr, "usage: trace seed import <file> | trace seed export [-o <file>] [--strict] [--enforce] [--task <id>] [--include-events]\n")
+		fmt.Fprintf(os.Stderr, "usage: trace seed import [--merge] <file> | trace seed export [-o <file>] [--strict] [--enforce] [--task <id>] [--include-events]\n")
 		return exitUsage
 	}
 	switch args[0] {
@@ -54,7 +54,7 @@ func cmdSeed(root string, args []string) int {
 	case "export":
 		return cmdSeedExport(root, args[1:])
 	default:
-		fmt.Fprintf(os.Stderr, "usage: trace seed import <file> | trace seed export [-o <file>] [--strict] [--enforce] [--task <id>] [--include-events]\n")
+		fmt.Fprintf(os.Stderr, "usage: trace seed import [--merge] <file> | trace seed export [-o <file>] [--strict] [--enforce] [--task <id>] [--include-events]\n")
 		return exitUsage
 	}
 }
@@ -103,6 +103,11 @@ func collectExportViolations(
 	}
 
 	if taskFilter != "" {
+		resolved, err := st.ResolveRef("task", taskFilter)
+		if err != nil {
+			return nil, fmt.Errorf("task %q: %w", taskFilter, err)
+		}
+		taskFilter = resolved
 		if _, err := st.GetTask(taskFilter); err != nil {
 			return nil, fmt.Errorf("task %q not found: %w", taskFilter, err)
 		}
@@ -244,11 +249,17 @@ func cmdSeedExport(root string, args []string) int {
 }
 
 func cmdSeedImport(root string, args []string) int {
-	if len(args) != 1 {
-		fmt.Fprintf(os.Stderr, "usage: trace seed import <file>\n")
+	fs := flag.NewFlagSet("seed import", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	merge := fs.Bool("merge", false, "Union into the existing store without overwriting: identical records skip, differing same-id records are reported as conflicts (exit nonzero), links/scopes/relations union")
+	if err := fs.Parse(flagsFirst(args, map[string]bool{})); err != nil {
 		return exitUsage
 	}
-	path, err := resolveSeedPath(root, args[0])
+	if fs.NArg() != 1 {
+		fmt.Fprintf(os.Stderr, "usage: trace seed import [--merge] <file>\n")
+		return exitUsage
+	}
+	path, err := resolveSeedPath(root, fs.Arg(0))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "seed: %v\n", err)
 		return exitFail
@@ -316,6 +327,29 @@ func cmdSeedImport(root string, args []string) int {
 		doc.Links[i].ToID = ""
 	}
 
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	if *merge {
+		summary, err := svc.MergeSeedDocument(ctx, doc)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "seed: import --merge: %v\n", err)
+			var val *domain.ErrValidation
+			if errors.As(err, &val) {
+				return exitUsage
+			}
+			return exitFail
+		}
+		_ = enc.Encode(summary)
+		if summary.HasConflicts() {
+			for _, c := range summary.Conflicts {
+				fmt.Fprintf(os.Stderr, "seed merge conflict: %s %s (%s) fields differ: %s; stored row unchanged\n",
+					c.Kind, c.ID, c.ShortID, strings.Join(c.Fields, ","))
+			}
+			fmt.Fprintf(os.Stderr, "seed merge: %d conflict(s); non-conflicting records applied\n", len(summary.Conflicts))
+			return exitFail
+		}
+		return exitOK
+	}
 	summary, err := svc.ImportSeedDocument(ctx, doc)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "seed: import: %v\n", err)
@@ -325,8 +359,6 @@ func cmdSeedImport(root string, args []string) int {
 		}
 		return exitFail
 	}
-	enc := json.NewEncoder(os.Stdout)
-	enc.SetIndent("", "  ")
 	_ = enc.Encode(summary)
 	return exitOK
 }

@@ -15,6 +15,7 @@ import (
 // taskListRow is the DF-02 cold-start list shape (id/title/work_state/goal_id).
 type taskListRow struct {
 	ID        string  `json:"id"`
+	ShortID   string  `json:"short_id,omitempty"`
 	Title     string  `json:"title"`
 	WorkState string  `json:"work_state"`
 	GoalID    *string `json:"goal_id"`
@@ -64,8 +65,17 @@ func cmdTasksList(root string, args []string) int {
 	}
 	defer st.Close()
 
+	goalFilter := *goalID
+	if goalFilter != "" {
+		resolved, err := st.ResolveRef("goal", goalFilter)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "tasks: %v\n", err)
+			return exitFail
+		}
+		goalFilter = resolved
+	}
 	filt := store.TaskListFilter{
-		GoalID:     *goalID,
+		GoalID:     goalFilter,
 		WorkStates: []string(workStates),
 		Cursor:     *cursor,
 	}
@@ -83,7 +93,7 @@ func cmdTasksList(root string, args []string) int {
 	outRows := make([]taskListRow, 0, len(res.Tasks))
 	for _, t := range res.Tasks {
 		outRows = append(outRows, taskListRow{
-			ID: t.ID, Title: t.Title, WorkState: t.WorkState, GoalID: t.GoalID,
+			ID: t.ID, ShortID: t.ShortID, Title: t.Title, WorkState: t.WorkState, GoalID: t.GoalID,
 		})
 	}
 	payload := map[string]any{

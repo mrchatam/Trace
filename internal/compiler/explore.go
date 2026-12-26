@@ -52,6 +52,7 @@ func (o ExploreOpts) withDefaults() ExploreOpts {
 // TaskSummary is the required Layer-0 task identity section.
 type TaskSummary struct {
 	TaskID    string `json:"task_id"`
+	ShortID   string `json:"short_id,omitempty"`
 	Title     string `json:"title,omitempty"`
 	WorkState string `json:"work_state,omitempty"`
 }
@@ -88,6 +89,11 @@ func Explore(ctx context.Context, comp *Compiler, eng ExploreEngine, opts Explor
 		return ExploreResult{}, fmt.Errorf("compiler: Explore: engine is nil")
 	}
 
+	taskID, err := comp.store.ResolveRef("task", opts.TaskID)
+	if err != nil {
+		return ExploreResult{}, err
+	}
+	opts.TaskID = taskID
 	pkt, err := comp.TaskContext(ctx, opts.TaskID, ContextOptions{Query: opts.Query})
 	if err != nil {
 		return ExploreResult{}, err
@@ -97,6 +103,7 @@ func Explore(ctx context.Context, comp *Compiler, eng ExploreEngine, opts Explor
 	for _, it := range pkt.Items {
 		if it.EntityType == "task" && it.EntityID == opts.TaskID {
 			summary.Title = it.Title
+			summary.ShortID = it.ShortID
 		}
 		if it.EntityType == "task_state" && it.EntityID == opts.TaskID {
 			summary.WorkState = it.Excerpt

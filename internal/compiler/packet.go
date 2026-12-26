@@ -37,6 +37,7 @@ type Provenance struct {
 type Item struct {
 	EntityType     string      `json:"entity_type"`
 	EntityID       string      `json:"entity_id"`
+	ShortID        string      `json:"short_id,omitempty"`
 	Title          string      `json:"title,omitempty"`
 	Excerpt        string      `json:"excerpt,omitempty"`
 	ReasonCode     string      `json:"reason_code"`

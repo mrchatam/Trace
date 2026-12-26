@@ -21,9 +21,28 @@ func run(args []string) int {
 
 	cmd := rest[0]
 	cmdArgs := rest[1:]
+	// --json is accepted by every command. Governance commands and
+	// timeline define it themselves (human default -> JSON); all other
+	// commands already emit JSON (or plain text) by default, so the
+	// flag is a no-op there and stripped before dispatch.
+	switch cmd {
+	case "decide", "rules", "decisions", "propose", "supersede", "accept", "reject", "timeline", "config":
+	default:
+		cmdArgs = stripJSONFlag(cmdArgs)
+	}
 
+	if key, ok := helpRequest(cmd, cmdArgs); ok {
+		printCommandUsage(os.Stdout, key)
+		return exitOK
+	}
 	switch cmd {
 	case "help", "-h", "--help":
+		if len(cmdArgs) > 0 {
+			if _, ok := commandUsage[cmdArgs[0]]; ok {
+				printCommandUsage(os.Stdout, strings.Join(cmdArgs, " "))
+				return exitOK
+			}
+		}
 		printHelp(os.Stdout)
 		return exitOK
 	case "version", "--version", "-version":
@@ -85,6 +104,8 @@ func run(args []string) int {
 		return cmdAcceptReject(root, cmdArgs, true)
 	case "reject":
 		return cmdAcceptReject(root, cmdArgs, false)
+	case "config":
+		return cmdConfig(root, cmdArgs)
 	case "record":
 		return cmdRecord(root, cmdArgs)
 	case "timeline":

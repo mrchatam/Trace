@@ -209,6 +209,9 @@ func cmdReviewCreate(root string, args []string) int {
 	}
 	out := map[string]any{"ok": true, "id": r.ID, "type": domain.EntityReview, "result": r.Result}
 	if *taskID != "" {
+		if resolved, err := svc.ResolveRef(ctx, domain.EntityTask, *taskID); err == nil {
+			*taskID = resolved
+		}
 		out["task"] = *taskID
 		out["rel"] = domain.RelReviewJudgesTask
 	}
@@ -246,6 +249,9 @@ func cmdReviewSet(root string, args []string) int {
 	}
 	defer st.Close()
 	svc := domain.New(st)
+	if resolved, err := svc.ResolveRef(context.Background(), domain.EntityReview, *id); err == nil {
+		*id = resolved
+	}
 	err = svc.SetReviewResult(context.Background(), *id, strings.ToUpper(*result), domain.ReviewResultOptions{
 		Actor: *actor, Reason: *reason,
 	})

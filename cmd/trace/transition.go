@@ -60,6 +60,9 @@ func cmdTransition(root string, args []string) int {
 	defer st.Close()
 	svc := domain.New(st)
 	ctx := context.Background()
+	if resolved, err := svc.ResolveRef(ctx, domain.EntityTask, *taskID); err == nil {
+		*taskID = resolved
+	} // unknown/ambiguous: gate/transition below reports it clearly
 
 	load := config.LoadEnforceModeDetail(abs)
 	config.WarnInvalidEnforce(load, os.Stderr)

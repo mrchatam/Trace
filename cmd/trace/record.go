@@ -34,6 +34,11 @@ func cmdRecord(root string, args []string) int {
 		return exitUsage
 	}
 
+	cfg, code := loadCaptureConfig(root, "record")
+	if code != exitOK {
+		return code
+	}
+	*actor = cfg.ApplyActorDefault(*actor)
 	abs, err := resolveRoot(root)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "record: %v\n", err)
@@ -81,11 +86,12 @@ func cmdTimeline(root string, args []string) int {
 	entityType := fs.String("entity-type", "", "entity type (with --entity-id)")
 	entityID := fs.String("entity-id", "", "entity id (with --entity-type)")
 	limit := fs.Int("limit", 0, "max entries (default 50, cap 500)")
+	asJSON := fs.Bool("json", false, "JSON output (default: one human-readable line per event)")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
 	if fs.NArg() != 0 {
-		fmt.Fprintf(os.Stderr, "usage: trace timeline [--task <id>] [--entity-type <t> --entity-id <id>] [--limit N]\n")
+		fmt.Fprintf(os.Stderr, "usage: trace timeline [--task <id>] [--entity-type <t> --entity-id <id>] [--limit N] [--json]\n")
 		return exitUsage
 	}
 
@@ -115,10 +121,33 @@ func cmdTimeline(root string, args []string) int {
 	if events == nil {
 		events = []domain.RecordedEvent{}
 	}
-	resp := map[string]any{"ok": true, "events": events, "count": len(events)}
-	if err := json.NewEncoder(os.Stdout).Encode(resp); err != nil {
-		fmt.Fprintf(os.Stderr, "timeline: %v\n", err)
-		return exitFail
+	if *asJSON {
+		resp := map[string]any{"ok": true, "events": events, "count": len(events)}
+		if err := json.NewEncoder(os.Stdout).Encode(resp); err != nil {
+			fmt.Fprintf(os.Stderr, "timeline: %v\n", err)
+			return exitFail
+		}
+		return exitOK
+	}
+	for _, ev := range events {
+		var payload map[string]any
+		_ = json.Unmarshal(ev.Payload, &payload)
+		actor, _ := payload["actor"].(string)
+		detail, _ := payload["summary"].(string)
+		if detail == "" {
+			detail, _ = payload["title"].(string)
+		}
+		if why, _ := payload["why"].(string); why != "" && detail != "" {
+			detail += " — " + why
+		}
+		line := ev.TS + "  " + ev.Type
+		if actor != "" {
+			line += "  " + actor
+		}
+		if detail != "" {
+			line += "  " + detail
+		}
+		fmt.Println(line)
 	}
 	return exitOK
 }
