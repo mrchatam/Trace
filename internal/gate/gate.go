@@ -190,6 +190,13 @@ func Evaluate(ctx context.Context, st *store.Store, in Input) (Result, error) {
 	}
 
 	res.Allowed = len(res.Violations) == 0
+	// Observed-affects: an allowed edit gate means these paths are
+	// about to be touched under their governing decisions.
+	if res.Allowed && forWhat == ForEdit && len(in.Paths) > 0 {
+		if err := svc.ObserveTouchedPaths(ctx, in.Paths, "gate", ""); err != nil {
+			return Result{}, fmt.Errorf("gate: observe touched paths: %w", err)
+		}
+	}
 	return res, nil
 }
 

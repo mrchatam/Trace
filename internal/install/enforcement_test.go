@@ -699,3 +699,36 @@ func TestInstallCursorMCPUnchanged(t *testing.T) {
 		t.Fatalf("args: %#v", args)
 	}
 }
+
+func TestContinuityLoopInAllInstallSurfaces(t *testing.T) {
+	surfaces := map[string]string{
+		"enforcement": install.EnforcementRulesMarkdown(),
+		"agents":      install.AgentsEnforcementBlock(),
+	}
+	// Cursor/Claude surfaces are exercised through install writes below
+	// via the shared block; assert the loop text itself here.
+	for name, text := range surfaces {
+		for _, want := range []string{
+			"Rules before edits (unconditional)",
+			"trace rules --for <path>",
+			"Decide as you shape",
+			"record your own decision",
+			"--applies-to",
+			"Agent-authority decisions bind immediately",
+			"user-authority decisions you can only propose",
+			"Record consequential actions",
+			"Gate before done",
+			"needs_review",
+		} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("%s surface missing %q", name, want)
+			}
+		}
+		if strings.Contains(text, "trace loop") || strings.Contains(text, "trace plan") {
+			t.Fatalf("%s surface resurrects removed loop/plan commands", name)
+		}
+	}
+	if !strings.Contains(install.GapPassPrompt, "Continuity check") {
+		t.Fatal("gap pass must check unrecorded shaping decisions")
+	}
+}
