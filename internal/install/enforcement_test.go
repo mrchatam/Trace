@@ -91,8 +91,8 @@ func TestInstallCursorIncludesLoopGateRule(t *testing.T) {
 	if !strings.Contains(body, "Worker inheritance") {
 		t.Error("cursor rules missing Worker inheritance guidance (FM-04)")
 	}
-	if !(strings.Contains(body, "trace gap --task") || strings.Contains(body, "trace gate --for done")) {
-		t.Fatalf("missing trace gap/loop status command guidance: %s", body)
+	if !(strings.Contains(body, "trace gate --task") && strings.Contains(body, "--for done") && !strings.Contains(body, "trace gap")) {
+		t.Fatalf("missing gate done command guidance: %s", body)
 	}
 }
 
@@ -130,8 +130,8 @@ func TestInstallAgentsMDEnforcementBlock(t *testing.T) {
 	if !strings.Contains(body, "Parent orchestrator") {
 		t.Error("AGENTS.md missing Parent orchestrator rule (INT-04 / FM-04)")
 	}
-	if !(strings.Contains(body, "trace gap --task") || strings.Contains(body, "trace gate --for done")) {
-		t.Fatalf("missing trace gap/loop status command guidance: %s", body)
+	if !(strings.Contains(body, "trace gate --task") && strings.Contains(body, "--for done") && !strings.Contains(body, "trace gap")) {
+		t.Fatalf("missing gate done command guidance: %s", body)
 	}
 }
 
@@ -265,7 +265,7 @@ func TestInstallClaudeIncludesLoopGateRule(t *testing.T) {
 		}
 		if strings.Contains(body, "mandatory gap pass") &&
 			strings.Contains(body, "TRACE_TASK_ID") &&
-			(strings.Contains(body, "trace gap --task") || strings.Contains(body, "trace gate --for done")) {
+			(strings.Contains(body, "trace gate --task") && strings.Contains(body, "--for done") && !strings.Contains(body, "trace gap")) {
 			foundGapPass = true
 		}
 	}

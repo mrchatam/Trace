@@ -98,6 +98,7 @@ func (e *Engine) Expand(ctx context.Context, seeds []Hit, depth int) ([]Hit, err
 		}
 		return out[i].EntityID < out[j].EntityID
 	})
+	e.enrichShortIDs(out)
 	return out, nil
 }
 

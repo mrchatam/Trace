@@ -109,3 +109,11 @@ func ToolDescriptions() map[string]string {
 		"trace_timeline":   descTimeline,
 	}
 }
+
+func CallRecord(s *Server, ctx context.Context, in RecordInput) (*sdkmcp.CallToolResult, any, error) {
+	return s.toolRecord(ctx, nil, in)
+}
+
+func CallTimeline(s *Server, ctx context.Context, in TimelineInput) (*sdkmcp.CallToolResult, any, error) {
+	return s.toolTimeline(ctx, nil, in)
+}

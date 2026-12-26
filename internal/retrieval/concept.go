@@ -34,7 +34,9 @@ func (e *Engine) SearchGraphLabels(ctx context.Context, intent Intent, opts Sear
 	if len(terms) == 0 {
 		return nil, nil
 	}
-	return e.searchGraphLabelsMultiOr(terms, limit)
+	hits, err := e.searchGraphLabelsMultiOr(terms, limit)
+	e.enrichShortIDs(hits)
+	return hits, err
 }
 
 func (e *Engine) searchGraphLabelsMultiOr(terms []string, limit int) ([]Hit, error) {

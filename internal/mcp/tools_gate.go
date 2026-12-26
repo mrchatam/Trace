@@ -13,7 +13,7 @@ import (
 // GateInput mirrors `trace gate --task <id> --for edit|done|export`.
 type GateInput struct {
 	Project string   `json:"project,omitempty" jsonschema:"optional project root override"`
-	TaskID  string   `json:"task_id" jsonschema:"task UUID"`
+	TaskID  string   `json:"task_id" jsonschema:"task ref: short id T<n>, UUID, UUID prefix >=6 chars, or exact title"`
 	For     string   `json:"for,omitempty" jsonschema:"edit|done|export (default edit)"`
 	Paths   []string `json:"paths,omitempty" jsonschema:"project-relative paths the action touches"`
 }

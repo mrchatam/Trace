@@ -16,7 +16,7 @@ import (
 // ExploreInput is the argument schema for trace_explore.
 type ExploreInput struct {
 	Project  string  `json:"project,omitempty" jsonschema:"optional project root override (else server -C / cwd)"`
-	TaskID   string  `json:"task_id" jsonschema:"task UUID (required)"`
+	TaskID   string  `json:"task_id" jsonschema:"task ref: short id T<n>, UUID, UUID prefix >=6 chars, or exact title (required)"`
 	Query    string  `json:"query,omitempty" jsonschema:"optional agent query merged into task context (G1 path)"`
 	Limit    float64 `json:"limit,omitempty" jsonschema:"optional FTS max hits (default 32, cap 64)"`
 	MaxNodes float64 `json:"max_nodes,omitempty" jsonschema:"optional neighborhood max_nodes (default 100)"`

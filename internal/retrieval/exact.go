@@ -32,7 +32,18 @@ func (e *Engine) Exact(ctx context.Context, q ExactQuery) ([]Hit, error) {
 		if typ == "" {
 			return nil, fmt.Errorf("retrieval: Exact: EntityType required when EntityID set")
 		}
-		h, err := e.lookupEntity(typ, q.EntityID, ReasonExactID, 0, 1.0)
+		entityID := q.EntityID
+		if store.NormalizeRefKind(typ) != "" {
+			resolved, err := e.store.ResolveRef(typ, entityID)
+			if err != nil {
+				if isNotFound(err) {
+					return out, nil
+				}
+				return nil, err
+			}
+			entityID = resolved
+		}
+		h, err := e.lookupEntity(typ, entityID, ReasonExactID, 0, 1.0)
 		if err != nil {
 			if isNotFound(err) {
 				return out, nil
@@ -118,19 +129,19 @@ func (e *Engine) lookupEntity(entityType, id, reason string, distance int, score
 		if err != nil {
 			return Hit{}, err
 		}
-		return Hit{EntityType: "goal", EntityID: g.ID, Title: g.Title, Excerpt: excerpt(g.Body), ReasonCode: reason, Score: score, Distance: distance}, nil
+		return Hit{EntityType: "goal", EntityID: g.ID, ShortID: g.ShortID, Title: g.Title, Excerpt: excerpt(g.Body), ReasonCode: reason, Score: score, Distance: distance}, nil
 	case "task":
 		t, err := e.store.GetTask(id)
 		if err != nil {
 			return Hit{}, err
 		}
-		return Hit{EntityType: "task", EntityID: t.ID, Title: t.Title, Excerpt: excerpt(t.Body), ReasonCode: reason, Score: score, Distance: distance}, nil
+		return Hit{EntityType: "task", EntityID: t.ID, ShortID: t.ShortID, Title: t.Title, Excerpt: excerpt(t.Body), ReasonCode: reason, Score: score, Distance: distance}, nil
 	case "decision":
 		d, err := e.store.GetDecision(id)
 		if err != nil {
 			return Hit{}, err
 		}
-		return Hit{EntityType: "decision", EntityID: d.ID, Title: d.Title, Excerpt: excerpt(d.Body), ReasonCode: reason, Score: score, Distance: distance}, nil
+		return Hit{EntityType: "decision", EntityID: d.ID, ShortID: d.ShortID, Title: d.Title, Excerpt: excerpt(d.Body), ReasonCode: reason, Score: score, Distance: distance}, nil
 	case "assumption":
 		a, err := e.store.GetAssumption(id)
 		if err != nil {
@@ -219,7 +230,7 @@ func isNotFound(err error) bool {
 	if err == nil {
 		return false
 	}
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, store.ErrNotFound) {
 		return true
 	}
 	msg := err.Error()

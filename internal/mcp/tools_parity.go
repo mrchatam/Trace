@@ -16,7 +16,7 @@ import (
 // TasksInput mirrors `trace tasks [--goal] [--limit] [--cursor] [--work-state] [--all]`.
 type TasksInput struct {
 	Project    string   `json:"project,omitempty" jsonschema:"optional project root override"`
-	GoalID     string   `json:"goal_id,omitempty" jsonschema:"optional goal UUID filter (mirrors --goal)"`
+	GoalID     string   `json:"goal_id,omitempty" jsonschema:"optional goal ref filter (mirrors --goal): short id G<n>, UUID, UUID prefix >=6 chars, or exact title"`
 	Limit      float64  `json:"limit,omitempty" jsonschema:"optional max rows (default 50, cap 500); when all=true, limit is MaxTaskListLimit (500). Rows are ordered by created_at ASC then id ASC; rows created in the same second tie-break on id, so use cursor for stable paging"`
 	Cursor     string   `json:"cursor,omitempty" jsonschema:"opaque pagination cursor from next_cursor"`
 	WorkState  string   `json:"work_state,omitempty" jsonschema:"optional single work_state filter: PENDING|IN_PROGRESS|AWAITING_REVIEW|BLOCKED|FAILED|DONE|STALE|SKIPPED"`
@@ -30,6 +30,7 @@ type VersionInput struct{}
 // taskListRow matches CLI `trace tasks` JSON (DF-21).
 type taskListRow struct {
 	ID        string  `json:"id"`
+	ShortID   string  `json:"short_id,omitempty"`
 	Title     string  `json:"title"`
 	WorkState string  `json:"work_state"`
 	GoalID    *string `json:"goal_id"`
@@ -63,9 +64,11 @@ func (s *Server) toolTasks(ctx context.Context, _ *sdkmcp.CallToolRequest, in Ta
 	if goalID != "" {
 		// Fail closed on a goal that does not exist (#154 class): an empty task
 		// list is only authoritative when the goal is real.
-		if _, err := domain.New(st).GetGoal(ctx, goalID); err != nil {
-			return nil, nil, wrapToolErr("trace_tasks", err)
+		resolved, err := domain.New(st).ResolveRef(ctx, domain.EntityGoal, goalID)
+		if err != nil {
+			return nil, nil, wrapToolErr("trace_tasks", fmt.Errorf("no goal %q: %w", goalID, err))
 		}
+		goalID = resolved
 	}
 	filt := store.TaskListFilter{
 		GoalID:     goalID,
@@ -86,7 +89,7 @@ func (s *Server) toolTasks(ctx context.Context, _ *sdkmcp.CallToolRequest, in Ta
 	out := make([]taskListRow, 0, len(res.Tasks))
 	for _, t := range res.Tasks {
 		out = append(out, taskListRow{
-			ID: t.ID, Title: t.Title, WorkState: t.WorkState, GoalID: t.GoalID,
+			ID: t.ID, ShortID: t.ShortID, Title: t.Title, WorkState: t.WorkState, GoalID: t.GoalID,
 		})
 	}
 	payload := newListEnvelope(out, len(out), res.Truncated).withLimit(filt.Limit)
