@@ -81,8 +81,8 @@ var (
 		"Decision governance: action=%s; authority=%s. Record layered decisions as binding rules "+
 			"(title, rule, why, parent_id, applies_to path globs). Follow accepted rules; never silently drift — "+
 			"propose changes with why instead. user-authority decisions: agents may only propose, the user accepts/rejects; "+
-			"agent/provisional decisions may be superseded directly with recorded why. actor is a claimed string "+
-			"(user[:name] claims the user, else agent), not verified identity; action=decide defaults actor/authority/applies_to from .trace/config.json when omitted. Mirrors `trace decide|propose|supersede|accept|reject|decisions`.",
+			"agent/provisional decisions may be superseded directly with recorded why; retire ends governance without a successor, relayer moves a mis-filed layer (both why-required, audited). actor is a claimed string "+
+			"(user[:name] claims the user, else agent); when a user_public_key is configured (trace auth keygen), user-authority actions require an ed25519 signature (proof param, or server key via TRACE_USER_KEY) and unsigned user claims are rejected; action=decide defaults actor/authority/applies_to from .trace/config.json when omitted. Mirrors `trace decide|propose|supersede|accept|reject|decisions`.",
 		join(decideActions), join(authorities)) + refNote
 
 	descRules = "Governing accepted decisions for a path and/or task_id, ancestors first, with pending proposals and " +

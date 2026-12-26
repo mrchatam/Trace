@@ -72,7 +72,7 @@ func TestToolSchemasCarryEnumsAndRanges(t *testing.T) {
 		{"trace_tasks", "work_state", []string{"PENDING", "IN_PROGRESS", "AWAITING_REVIEW", "BLOCKED", "FAILED", "DONE", "STALE", "SKIPPED"}},
 		{"trace_transition", "to_state", []string{"DONE", "BLOCKED", "FAILED"}},
 		{"trace_context", "format", []string{"json", "markdown", "both"}},
-		{"trace_decide", "action", []string{"decide", "propose", "supersede", "accept", "reject", "reconfirm", "tree"}},
+		{"trace_decide", "action", []string{"decide", "propose", "supersede", "accept", "reject", "reconfirm", "retire", "relayer", "relate", "tree"}},
 		{"trace_decide", "authority", []string{"user", "agent", "provisional"}},
 	}
 	for _, tc := range enumCases {

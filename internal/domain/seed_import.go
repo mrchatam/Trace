@@ -367,9 +367,9 @@ func (s *Service) ImportSeedDecision(ctx context.Context, in SeedEntity) (store.
 		lifecycle = store.LifecycleAccepted
 	}
 	switch lifecycle {
-	case store.LifecycleProposed, store.LifecycleAccepted, store.LifecycleSuperseded, store.LifecycleRejected:
+	case store.LifecycleProposed, store.LifecycleAccepted, store.LifecycleSuperseded, store.LifecycleRejected, store.LifecycleRetired:
 	default:
-		return store.Decision{}, false, &ErrValidation{Msg: "seed decision lifecycle " + lifecycle + " must be proposed|accepted|superseded|rejected"}
+		return store.Decision{}, false, &ErrValidation{Msg: "seed decision lifecycle " + lifecycle + " must be proposed|accepted|superseded|rejected|retired"}
 	}
 	parentID, supersededByID := in.ParentID, in.SupersededByID
 	if parentID != "" {

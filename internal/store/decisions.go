@@ -17,6 +17,7 @@ const (
 	LifecycleAccepted   = "accepted"
 	LifecycleSuperseded = "superseded"
 	LifecycleRejected   = "rejected"
+	LifecycleRetired    = "retired"
 
 	RelKindRefines       = "refines"
 	RelKindConstrains    = "constrains"
@@ -66,9 +67,10 @@ func scanDecision(scan func(...any) error) (Decision, error) {
 	return d, nil
 }
 
-// ListDecisions returns all decisions ordered by layer, created_at, id.
+// ListDecisions returns all decisions ordered by layer, short-id
+// number (stable human order), created_at, id.
 func (s *Store) ListDecisions() ([]Decision, error) {
-	rows, err := s.db.Query(`SELECT ` + decisionCols + ` FROM decisions ORDER BY layer ASC, created_at ASC, id ASC`)
+	rows, err := s.db.Query(`SELECT ` + decisionCols + ` FROM decisions ORDER BY layer ASC, COALESCE(CAST(substr(short_id, 2) AS INTEGER), 999999999) ASC, created_at ASC, id ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("store: list decisions: %w", err)
 	}

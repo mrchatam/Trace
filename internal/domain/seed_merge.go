@@ -374,9 +374,9 @@ func (m *seedMerger) mergeDecision(ctx context.Context, in SeedEntity) error {
 		lifecycle = store.LifecycleAccepted
 	}
 	switch lifecycle {
-	case store.LifecycleProposed, store.LifecycleAccepted, store.LifecycleSuperseded, store.LifecycleRejected:
+	case store.LifecycleProposed, store.LifecycleAccepted, store.LifecycleSuperseded, store.LifecycleRejected, store.LifecycleRetired:
 	default:
-		return &ErrValidation{Msg: "seed decision lifecycle " + lifecycle + " must be proposed|accepted|superseded|rejected"}
+		return &ErrValidation{Msg: "seed decision lifecycle " + lifecycle + " must be proposed|accepted|superseded|rejected|retired"}
 	}
 	parentID, supersededByID := in.ParentID, in.SupersededByID
 	var err error

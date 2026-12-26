@@ -34,6 +34,7 @@ type AddInput struct {
 	Authority string   `json:"authority,omitempty" jsonschema:"user|agent|provisional (decision only)"`
 	AppliesTo []string `json:"applies_to,omitempty" jsonschema:"path globs this decision governs (decision only)"`
 	Actor     string   `json:"actor,omitempty" jsonschema:"claimed actor user[:name]|agent[:name] (decision only)"`
+	Proof     string   `json:"proof,omitempty" jsonschema:"base64 ed25519 user signature (decision only, when identity enforced)"`
 }
 
 // LinkInput mirrors `trace link <rel> --from --to`.
@@ -91,7 +92,10 @@ func (s *Server) toolAdd(ctx context.Context, _ *sdkmcp.CallToolRequest, in AddI
 		return nil, nil, err
 	}
 	defer st.Close()
-	svc := domain.New(st)
+	svc, err := domain.NewForProject(st, abs)
+	if err != nil {
+		return nil, nil, fmt.Errorf("trace_add: %w", err)
+	}
 
 	// Fail closed on an existing id: an explicit id is a claim about identity,
 	// and the upsert underneath would silently destroy the row (#150).
@@ -138,9 +142,16 @@ func (s *Server) toolAdd(ctx context.Context, _ *sdkmcp.CallToolRequest, in AddI
 			g := goalID
 			gid = &g
 		}
+		actor := in.Actor
+		if actor == "" {
+			if cfg, _, err := config.Load(abs); err == nil {
+				actor = cfg.Actor
+			}
+		}
 		t, err := svc.CreateTask(ctx, domain.TaskInput{
 			ID: entityID, GoalID: gid, Title: in.Title, Body: in.Body,
 			SourceType: in.SourceType, Confidence: in.Confidence, Status: in.Status,
+			Actor: actor,
 		})
 		if err != nil {
 			return nil, nil, fmt.Errorf("trace_add: %w", err)
@@ -160,10 +171,16 @@ func (s *Server) toolAdd(ctx context.Context, _ *sdkmcp.CallToolRequest, in AddI
 			return nil, nil, fmt.Errorf("trace_add: %w", err)
 		}
 		in.Actor, in.Authority, in.AppliesTo = cfg.ApplyDecisionDefaults(in.Actor, in.Authority, in.AppliesTo)
+		proof := in.Proof
+		if proof == "" {
+			proof, _ = domain.SignIfKeyAvailable(cfg.UserKeyPath, domain.UserAction{
+				Action: "decide", Actor: in.Actor, Title: in.Title, Rule: in.Rule, Why: rationale,
+			})
+		}
 		d, err := svc.Decide(ctx, domain.DecideInput{
 			ID: entityID, Title: in.Title, Rule: in.Rule, Why: rationale,
 			ParentID: in.ParentID, Layer: in.Layer, Authority: in.Authority,
-			AppliesTo: in.AppliesTo, Actor: in.Actor,
+			AppliesTo: in.AppliesTo, Actor: in.Actor, Proof: proof,
 		})
 		if err != nil {
 			return nil, nil, fmt.Errorf("trace_add: %w", err)

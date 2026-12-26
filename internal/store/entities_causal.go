@@ -9,7 +9,7 @@ import (
 
 // Decision is a recorded project choice. Governance fields (mig 030):
 // Body is the rationale (why); Rule is the enforceable statement;
-// Lifecycle is proposed|accepted|superseded|rejected (only accepted
+// Lifecycle is proposed|accepted|superseded|rejected|retired (only accepted
 // binds); ChangeAuthority is user|agent|provisional (who may change it);
 // ParentID/Layer form the layered skeleton tree. Status remains the
 // older provenance vocabulary (ACTIVE/STALE/...), not the lifecycle.

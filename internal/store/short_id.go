@@ -463,3 +463,33 @@ func (s *Store) ShortIDFor(kind, id string) string {
 	}
 	return shortID.String
 }
+
+// PeekNextShortIDs predicts the next n short ids for a kind without
+// allocating them (batch dry-run). Prediction matches allocation
+// unless another writer creates rows in between.
+func (s *Store) PeekNextShortIDs(kind string, n int) ([]string, error) {
+	rk, ok := refKinds[NormalizeRefKind(kind)]
+	if !ok || !rk.shortCol {
+		return nil, fmt.Errorf("store: kind %q has no short ids", kind)
+	}
+	var counter int
+	err := s.db.QueryRow(`SELECT last_value FROM short_id_counters WHERE kind = ?`, rk.kind).Scan(&counter)
+	if err != nil && err != sql.ErrNoRows {
+		return nil, fmt.Errorf("store: short_id counter %s: %w", rk.kind, err)
+	}
+	var maxExisting int
+	err = s.db.QueryRow(`SELECT COALESCE(MAX(CAST(substr(short_id, 2) AS INTEGER)), 0) FROM ` + rk.table +
+		` WHERE short_id IS NOT NULL AND short_id != ''`).Scan(&maxExisting)
+	if err != nil {
+		return nil, fmt.Errorf("store: short_id max %s: %w", rk.kind, err)
+	}
+	next := counter
+	if maxExisting > next {
+		next = maxExisting
+	}
+	out := make([]string, 0, n)
+	for i := 1; i <= n; i++ {
+		out = append(out, rk.shortPfx+strconv.Itoa(next+i))
+	}
+	return out, nil
+}

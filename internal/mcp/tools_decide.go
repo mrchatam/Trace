@@ -16,7 +16,7 @@ import (
 // identity: "user"/"user:<name>" claims the user, anything else is an agent.
 type DecideInput struct {
 	Project    string          `json:"project,omitempty" jsonschema:"optional project root override"`
-	Action     string          `json:"action" jsonschema:"decide|propose|supersede|accept|reject|reconfirm|tree"`
+	Action     string          `json:"action" jsonschema:"decide|propose|supersede|accept|reject|reconfirm|retire|relayer|relate|tree"`
 	DecisionID string          `json:"decision_id,omitempty" jsonschema:"target decision (propose/supersede) or proposal (accept/reject/reconfirm); ref: short id D<n>, UUID, UUID prefix >=6 chars, or exact title"`
 	Title      string          `json:"title,omitempty" jsonschema:"decision title (decide; successor title for propose/supersede)"`
 	Rule       string          `json:"rule,omitempty" jsonschema:"enforceable rule statement"`
@@ -29,6 +29,7 @@ type DecideInput struct {
 	AppliesTo  []string        `json:"applies_to,omitempty" jsonschema:"path globs this decision governs, e.g. auth/** (default: .trace/config.json default_applies_to)"`
 	Actor      string          `json:"actor,omitempty" jsonschema:"claimed actor: user[:name] | agent[:name] (default: .trace/config.json actor)"`
 	Propose    bool            `json:"propose,omitempty" jsonschema:"record as proposal instead of accepted (action=decide)"`
+	Proof      string          `json:"proof,omitempty" jsonschema:"base64 ed25519 user signature for user-authority actions when identity is enforced (user_public_key configured); omit when the server holds the key via TRACE_USER_KEY"`
 }
 
 // RelationInput is one typed decision->decision edge (trace_decide).
@@ -43,7 +44,24 @@ func (s *Server) toolDecide(ctx context.Context, _ *sdkmcp.CallToolRequest, in D
 		return nil, nil, err
 	}
 	defer st.Close()
-	svc := domain.New(st)
+	svc, err := domain.NewForProject(st, abs)
+	if err != nil {
+		return nil, nil, fmt.Errorf("trace_decide: %w", err)
+	}
+	// Transparent signing when this server process holds the user
+	// key (TRACE_USER_KEY / config user_key_path); otherwise the
+	// caller-supplied proof is used as-is.
+	sign := func(action domain.UserAction) string {
+		if in.Proof != "" {
+			return in.Proof
+		}
+		cfg, _, err := config.Load(abs)
+		if err != nil {
+			return ""
+		}
+		proof, _ := domain.SignIfKeyAvailable(cfg.UserKeyPath, action)
+		return proof
+	}
 
 	var out any
 	switch in.Action {
@@ -56,6 +74,7 @@ func (s *Server) toolDecide(ctx context.Context, _ *sdkmcp.CallToolRequest, in D
 		di := domain.DecideInput{
 			Title: in.Title, Rule: in.Rule, Why: in.Why, ParentID: in.ParentID,
 			Authority: in.Authority, AppliesTo: in.AppliesTo, Actor: in.Actor, Propose: in.Propose,
+			Proof: sign(domain.UserAction{Action: "decide", Actor: in.Actor, Title: in.Title, Rule: in.Rule, Why: in.Why}),
 		}
 		if in.Layer != nil {
 			layer := int(*in.Layer)
@@ -73,6 +92,7 @@ func (s *Server) toolDecide(ctx context.Context, _ *sdkmcp.CallToolRequest, in D
 		ci := domain.ChangeInput{
 			DecisionID: in.DecisionID, Title: in.Title, Rule: in.Rule, Why: in.Why,
 			Trigger: in.Trigger, Authority: in.Authority, Actor: in.Actor,
+			Proof: sign(domain.UserAction{Action: "supersede", Actor: in.Actor, Target: in.DecisionID, Title: in.Title, Rule: in.Rule, Why: in.Why}),
 		}
 		if in.AppliesTo != nil {
 			ci.AppliesTo = in.AppliesTo
@@ -89,12 +109,14 @@ func (s *Server) toolDecide(ctx context.Context, _ *sdkmcp.CallToolRequest, in D
 		}
 		out = map[string]any{"ok": true, "decision": v}
 	case "accept":
+		ctx = domain.WithUserProof(ctx, sign(domain.UserAction{Action: "accept", Actor: in.Actor, Target: in.DecisionID, Why: in.Why}))
 		v, err := svc.AcceptProposal(ctx, in.DecisionID, in.Actor, in.Why)
 		if err != nil {
 			return nil, nil, wrapToolErr("trace_decide", err)
 		}
 		out = map[string]any{"ok": true, "decision": v}
 	case "reject":
+		ctx = domain.WithUserProof(ctx, sign(domain.UserAction{Action: "reject", Actor: in.Actor, Target: in.DecisionID, Why: in.Why}))
 		v, err := svc.RejectProposal(ctx, in.DecisionID, in.Actor, in.Why)
 		if err != nil {
 			return nil, nil, wrapToolErr("trace_decide", err)
@@ -106,6 +128,39 @@ func (s *Server) toolDecide(ctx context.Context, _ *sdkmcp.CallToolRequest, in D
 			return nil, nil, wrapToolErr("trace_decide", err)
 		}
 		out = map[string]any{"ok": true, "decision": v}
+	case "retire":
+		ctx = domain.WithUserProof(ctx, sign(domain.UserAction{Action: "retire", Actor: in.Actor, Target: in.DecisionID, Why: in.Why}))
+		v, err := svc.RetireDecision(ctx, in.DecisionID, in.Actor, in.Why)
+		if err != nil {
+			return nil, nil, wrapToolErr("trace_decide", err)
+		}
+		out = map[string]any{"ok": true, "decision": v}
+	case "relayer":
+		if in.Layer == nil {
+			return nil, nil, fmt.Errorf("trace_decide: action=relayer requires layer")
+		}
+		ctx = domain.WithUserProof(ctx, sign(domain.UserAction{
+			Action: "relayer", Actor: in.Actor, Target: in.DecisionID, Why: in.Why,
+			Extra: fmt.Sprintf("layer=%d parent=%s", int(*in.Layer), in.ParentID),
+		}))
+		v, err := svc.RelayerDecision(ctx, in.DecisionID, int(*in.Layer), in.ParentID, in.Actor, in.Why)
+		if err != nil {
+			return nil, nil, wrapToolErr("trace_decide", err)
+		}
+		out = map[string]any{"ok": true, "decision": v}
+	case "relate":
+		if len(in.Relations) != 1 {
+			return nil, nil, fmt.Errorf("trace_decide: action=relate requires exactly one relations entry {kind,to_id} with decision_id as from")
+		}
+		rel := in.Relations[0]
+		ctx = domain.WithUserProof(ctx, sign(domain.UserAction{
+			Action: "relate", Actor: in.Actor, Target: in.DecisionID, Why: in.Why,
+			Extra: rel.Kind + " " + rel.ToID,
+		}))
+		if err := svc.AddDecisionRelation(ctx, in.DecisionID, rel.Kind, rel.ToID, in.Actor, in.Why); err != nil {
+			return nil, nil, wrapToolErr("trace_decide", err)
+		}
+		out = map[string]any{"ok": true, "from": in.DecisionID, "kind": rel.Kind, "to": rel.ToID}
 	case "tree":
 		tree, err := svc.DecisionTree(ctx)
 		if err != nil {

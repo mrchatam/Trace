@@ -128,6 +128,9 @@ func NormalizeSeverity(severity string) (string, error) {
 // Service is the work/causal API bound to a store.
 type Service struct {
 	store *store.Store
+	// userPubKey, when set, requires ed25519 signatures for
+	// user-authority actions (see identity.go). Nil = claim mode.
+	userPubKey []byte
 	// afterPassInvalidateHook runs inside TransitionTask's reopen transaction after
 	// PASS→UNCERTAIN invalidation and before UpsertTask. Tests only; nil in production.
 	afterPassInvalidateHook func() error
@@ -158,6 +161,7 @@ func New(st *store.Store) *Service {
 func (s *Service) withStore(st *store.Store) *Service {
 	return &Service{
 		store:                    st,
+		userPubKey:               s.userPubKey,
 		afterPassInvalidateHook:  s.afterPassInvalidateHook,
 		afterPromoteTaskHook:     s.afterPromoteTaskHook,
 		afterReviewMutateHook:    s.afterReviewMutateHook,
