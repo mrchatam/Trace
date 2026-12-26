@@ -59,12 +59,15 @@ func IsUserActor(actor string) bool {
 	return a == "user" || strings.HasPrefix(a, "user:")
 }
 
-func normalizeAuthority(a string, layer int) (string, error) {
+// normalizeAuthority resolves change authority. Explicit wins. Otherwise
+// the decider decides: a user actor's decision is user-locked at any
+// layer (the user choosing pages means pages are theirs to change).
+// For agent actors, layer 0 defaults user (recorded as a proposal —
+// agents cannot mint user-locked rules) and deeper layers agent.
+func normalizeAuthority(a string, layer int, actor string) (string, error) {
 	a = strings.TrimSpace(strings.ToLower(a))
 	if a == "" {
-		// Layer default: skeleton decisions are user-locked, deeper
-		// implementation decisions are agent-changeable. Explicit wins.
-		if layer <= 0 {
+		if IsUserActor(actor) || layer <= 0 {
 			return store.AuthorityUser, nil
 		}
 		return store.AuthorityAgent, nil
@@ -101,6 +104,7 @@ type DecisionRelationInput struct {
 // DecisionView is the wire shape of a governed decision.
 type DecisionView struct {
 	ID              string   `json:"id"`
+	ShortID         string   `json:"short_id,omitempty"`
 	Title           string   `json:"title"`
 	Rule            string   `json:"rule,omitempty"`
 	Why             string   `json:"why,omitempty"`
@@ -115,9 +119,18 @@ type DecisionView struct {
 	CreatedAt       string   `json:"created_at,omitempty"`
 }
 
+// shortLabel is the human handle for a decision: its short id when
+// assigned, else the UUID.
+func shortLabel(d store.Decision) string {
+	if d.ShortID != "" {
+		return d.ShortID
+	}
+	return d.ID
+}
+
 func decisionView(d store.Decision, scopes []string) DecisionView {
 	return DecisionView{
-		ID: d.ID, Title: d.Title, Rule: d.Rule, Why: d.Body,
+		ID: d.ID, ShortID: d.ShortID, Title: d.Title, Rule: d.Rule, Why: d.Body,
 		ParentID: d.ParentID, Layer: d.Layer, DecidedBy: d.DecidedBy,
 		ChangeAuthority: d.ChangeAuthority, Lifecycle: d.Lifecycle,
 		SupersededByID: d.SupersededByID, NeedsReview: d.NeedsReview,
@@ -157,39 +170,80 @@ func validRelationKind(k string) bool {
 	return false
 }
 
-// Decide records a decision. An agent actor recording a user-authority
-// decision gets a proposal, not a binding rule: agents cannot mint
-// user-locked rules.
-func (s *Service) Decide(ctx context.Context, in DecideInput) (DecisionView, error) {
-	_ = ctx
+// preparedDecision is a DecideInput with refs resolved and
+// layer/authority/lifecycle computed — validation done, nothing
+// written yet. Batch capture prepares every entry first, then
+// inserts them all in one transaction.
+type preparedDecision struct {
+	in        DecideInput // ParentID/Relations resolved to UUIDs
+	id        string
+	layer     int
+	authority string
+	lifecycle string
+}
+
+// prepareDecision validates one decision and resolves its refs.
+// earlier maps titles of already-prepared batch entries to them, so
+// parent/rel may name an earlier heading in the same file by title;
+// allTitles (batch only) turns a forward reference into a clear
+// "move it earlier" error instead of a bare not-found.
+func (s *Service) prepareDecision(in DecideInput, earlier map[string]*preparedDecision, allTitles map[string]bool) (*preparedDecision, error) {
 	if strings.TrimSpace(in.Title) == "" {
-		return DecisionView{}, &ErrValidation{Msg: "decide: title is required"}
+		return nil, &ErrValidation{Msg: "decide: title is required"}
+	}
+	resolveRef := func(ref string) (string, *preparedDecision, error) {
+		ref = strings.TrimSpace(ref)
+		if prev, ok := earlier[ref]; ok {
+			return prev.id, prev, nil
+		}
+		if ref == strings.TrimSpace(in.Title) && allTitles != nil {
+			return "", nil, &ErrValidation{Msg: fmt.Sprintf("decide: %q references itself", ref)}
+		}
+		if allTitles[ref] {
+			return "", nil, &ErrValidation{Msg: fmt.Sprintf("decide: reference %q is a later heading in the batch; move it earlier in the file", ref)}
+		}
+		id, err := s.resolve(EntityDecision, ref)
+		if err != nil && allTitles != nil && store.ValidShortID(EntityDecision, ref) {
+			return "", nil, fmt.Errorf("%w (short ids are assigned at creation; to reference an earlier heading in this file, use its exact title)", err)
+		}
+		return id, nil, err
 	}
 	layer := 0
 	if in.ParentID != "" {
-		parent, err := s.store.GetDecision(in.ParentID)
+		parentID, prev, err := resolveRef(in.ParentID)
 		if err != nil {
-			return DecisionView{}, err
+			return nil, err
 		}
-		layer = parent.Layer + 1
+		in.ParentID = parentID
+		if prev != nil {
+			layer = prev.layer + 1
+		} else {
+			parent, err := s.store.GetDecision(parentID)
+			if err != nil {
+				return nil, err
+			}
+			layer = parent.Layer + 1
+		}
 	}
 	if in.Layer != nil {
 		layer = *in.Layer
 	}
 	if layer < 0 {
-		return DecisionView{}, &ErrValidation{Msg: "decide: layer must be >= 0"}
+		return nil, &ErrValidation{Msg: "decide: layer must be >= 0"}
 	}
-	authority, err := normalizeAuthority(in.Authority, layer)
+	authority, err := normalizeAuthority(in.Authority, layer, in.Actor)
 	if err != nil {
-		return DecisionView{}, err
+		return nil, err
 	}
-	for _, r := range in.Relations {
+	for i, r := range in.Relations {
 		if !validRelationKind(r.Kind) {
-			return DecisionView{}, &ErrValidation{Msg: fmt.Sprintf("decide: relation kind %q must be refines|constrains|depends_on|conflicts_with|supersedes", r.Kind)}
+			return nil, &ErrValidation{Msg: fmt.Sprintf("decide: relation kind %q must be refines|constrains|depends_on|conflicts_with|supersedes", r.Kind)}
 		}
-		if _, err := s.store.GetDecision(r.ToID); err != nil {
-			return DecisionView{}, err
+		toID, _, err := resolveRef(r.ToID)
+		if err != nil {
+			return nil, err
 		}
+		in.Relations[i].ToID = toID
 	}
 	lifecycle := store.LifecycleAccepted
 	if in.Propose || (authority == store.AuthorityUser && !IsUserActor(in.Actor)) {
@@ -199,47 +253,139 @@ func (s *Service) Decide(ctx context.Context, in DecideInput) (DecisionView, err
 	if id == "" {
 		id = uuid.NewString()
 	}
+	return &preparedDecision{in: in, id: id, layer: layer, authority: authority, lifecycle: lifecycle}, nil
+}
+
+// insertPrepared writes one prepared decision inside the caller's
+// transaction (s.store must be tx-scoped).
+func (s *Service) insertPrepared(stx *store.Store, p *preparedDecision) (store.Decision, error) {
+	in := p.in
+	out, err := stx.UpsertDecision(store.Decision{
+		ID: p.id, Title: strings.TrimSpace(in.Title), Body: in.Why,
+		SourceType: DefaultSourceType, Status: store.StatusActive,
+		ParentID: in.ParentID, Layer: p.layer, Rule: strings.TrimSpace(in.Rule),
+		DecidedBy: strings.TrimSpace(in.Actor), ChangeAuthority: p.authority,
+		Lifecycle: p.lifecycle,
+	})
+	if err != nil {
+		return store.Decision{}, err
+	}
+	if err := stx.SetDecisionScopes(out.ID, in.AppliesTo); err != nil {
+		return store.Decision{}, err
+	}
+	if in.ParentID != "" {
+		if err := stx.InsertDecisionRelation(store.DecisionRelation{
+			FromID: out.ID, ToID: in.ParentID, Kind: store.RelKindRefines,
+		}); err != nil {
+			return store.Decision{}, err
+		}
+	}
+	for _, r := range in.Relations {
+		if err := stx.InsertDecisionRelation(store.DecisionRelation{
+			FromID: out.ID, ToID: r.ToID, Kind: r.Kind,
+		}); err != nil {
+			return store.Decision{}, err
+		}
+	}
+	typ := EventDecisionAccepted
+	if p.lifecycle == store.LifecycleProposed {
+		typ = EventDecisionProposed
+	}
+	if err := s.withStore(stx).appendDecisionEvent(typ, out, in.Actor, map[string]any{"rule": out.Rule}); err != nil {
+		return store.Decision{}, err
+	}
+	return out, nil
+}
+
+// Decide records a decision. An agent actor recording a user-authority
+// decision gets a proposal, not a binding rule: agents cannot mint
+// user-locked rules.
+func (s *Service) Decide(ctx context.Context, in DecideInput) (DecisionView, error) {
+	_ = ctx
+	p, err := s.prepareDecision(in, nil, nil)
+	if err != nil {
+		return DecisionView{}, err
+	}
 	var out store.Decision
 	err = s.store.WithTx(func(stx *store.Store) error {
-		tx := s.withStore(stx)
 		var err error
-		out, err = stx.UpsertDecision(store.Decision{
-			ID: id, Title: strings.TrimSpace(in.Title), Body: in.Why,
-			SourceType: DefaultSourceType, Status: store.StatusActive,
-			ParentID: in.ParentID, Layer: layer, Rule: strings.TrimSpace(in.Rule),
-			DecidedBy: strings.TrimSpace(in.Actor), ChangeAuthority: authority,
-			Lifecycle: lifecycle,
-		})
-		if err != nil {
-			return err
-		}
-		if err := stx.SetDecisionScopes(out.ID, in.AppliesTo); err != nil {
-			return err
-		}
-		if in.ParentID != "" {
-			if err := stx.InsertDecisionRelation(store.DecisionRelation{
-				FromID: out.ID, ToID: in.ParentID, Kind: store.RelKindRefines,
-			}); err != nil {
-				return err
-			}
-		}
-		for _, r := range in.Relations {
-			if err := stx.InsertDecisionRelation(store.DecisionRelation{
-				FromID: out.ID, ToID: r.ToID, Kind: r.Kind,
-			}); err != nil {
-				return err
-			}
-		}
-		typ := EventDecisionAccepted
-		if lifecycle == store.LifecycleProposed {
-			typ = EventDecisionProposed
-		}
-		return tx.appendDecisionEvent(typ, out, in.Actor, map[string]any{"rule": out.Rule})
+		out, err = s.insertPrepared(stx, p)
+		return err
 	})
 	if err != nil {
 		return DecisionView{}, err
 	}
 	return s.viewOf(out)
+}
+
+// DecideBatch records many decisions all-or-nothing: every entry is
+// validated first (titles unique within the batch; parent/rel refs
+// resolve to an existing decision or an earlier entry named by
+// title), then all are inserted in one transaction — any error
+// writes nothing. With dryRun, validation and the authority/
+// lifecycle outcome are computed exactly as for a real run, but
+// nothing is written and the returned views carry no short ids
+// (ids are provisional).
+func (s *Service) DecideBatch(ctx context.Context, inputs []DecideInput, dryRun bool) ([]DecisionView, error) {
+	_ = ctx
+	if len(inputs) == 0 {
+		return nil, &ErrValidation{Msg: "decide batch: no decisions"}
+	}
+	allTitles := map[string]bool{}
+	for _, in := range inputs {
+		title := strings.TrimSpace(in.Title)
+		if title != "" && allTitles[title] {
+			return nil, &ErrValidation{Msg: fmt.Sprintf("decide batch: duplicate title %q (titles must be unique within a batch so parent/rel title refs are unambiguous)", title)}
+		}
+		allTitles[title] = true
+	}
+	earlier := map[string]*preparedDecision{}
+	prepared := make([]*preparedDecision, 0, len(inputs))
+	for i, in := range inputs {
+		p, err := s.prepareDecision(in, earlier, allTitles)
+		if err != nil {
+			return nil, fmt.Errorf("decision %d %q: %w", i+1, strings.TrimSpace(in.Title), err)
+		}
+		prepared = append(prepared, p)
+		earlier[strings.TrimSpace(in.Title)] = p
+	}
+	if dryRun {
+		views := make([]DecisionView, 0, len(prepared))
+		for _, p := range prepared {
+			views = append(views, DecisionView{
+				ID: p.id, Title: strings.TrimSpace(p.in.Title),
+				Rule: strings.TrimSpace(p.in.Rule), Why: p.in.Why,
+				ParentID: p.in.ParentID, Layer: p.layer,
+				DecidedBy:       strings.TrimSpace(p.in.Actor),
+				ChangeAuthority: p.authority, Lifecycle: p.lifecycle,
+				AppliesTo: p.in.AppliesTo,
+			})
+		}
+		return views, nil
+	}
+	created := make([]store.Decision, 0, len(prepared))
+	err := s.store.WithTx(func(stx *store.Store) error {
+		for _, p := range prepared {
+			out, err := s.insertPrepared(stx, p)
+			if err != nil {
+				return fmt.Errorf("decision %q: %w", strings.TrimSpace(p.in.Title), err)
+			}
+			created = append(created, out)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	views := make([]DecisionView, 0, len(created))
+	for _, d := range created {
+		v, err := s.viewOf(d)
+		if err != nil {
+			return nil, err
+		}
+		views = append(views, v)
+	}
+	return views, nil
 }
 
 // ChangeInput proposes or directly supersedes an existing decision.
@@ -271,6 +417,11 @@ func (s *Service) changeDecision(ctx context.Context, in ChangeInput, propose bo
 	if strings.TrimSpace(in.Why) == "" {
 		return DecisionView{}, &ErrValidation{Msg: "change: --why is required (agents must know why a decision changed)"}
 	}
+	decisionID, err := s.resolve(EntityDecision, in.DecisionID)
+	if err != nil {
+		return DecisionView{}, err
+	}
+	in.DecisionID = decisionID
 	old, err := s.store.GetDecision(in.DecisionID)
 	if err != nil {
 		return DecisionView{}, err
@@ -291,7 +442,7 @@ func (s *Service) changeDecision(ctx context.Context, in ChangeInput, propose bo
 	}
 	authority := old.ChangeAuthority
 	if in.Authority != "" {
-		authority, err = normalizeAuthority(in.Authority, old.Layer)
+		authority, err = normalizeAuthority(in.Authority, old.Layer, in.Actor)
 		if err != nil {
 			return DecisionView{}, err
 		}
@@ -401,6 +552,10 @@ func (s *Service) predecessorOf(proposalID string) (store.Decision, bool, error)
 // user-authority decision, only a user actor may accept.
 func (s *Service) AcceptProposal(ctx context.Context, proposalID, actor, why string) (DecisionView, error) {
 	_ = ctx
+	proposalID, err := s.resolve(EntityDecision, proposalID)
+	if err != nil {
+		return DecisionView{}, err
+	}
 	prop, err := s.store.GetDecision(proposalID)
 	if err != nil {
 		return DecisionView{}, err
@@ -446,6 +601,10 @@ func (s *Service) AcceptProposal(ctx context.Context, proposalID, actor, why str
 // rejection (with reason) is recorded.
 func (s *Service) RejectProposal(ctx context.Context, proposalID, actor, why string) (DecisionView, error) {
 	_ = ctx
+	proposalID, err := s.resolve(EntityDecision, proposalID)
+	if err != nil {
+		return DecisionView{}, err
+	}
 	prop, err := s.store.GetDecision(proposalID)
 	if err != nil {
 		return DecisionView{}, err
@@ -488,6 +647,10 @@ func (s *Service) RejectProposal(ctx context.Context, proposalID, actor, why str
 // against its (new) ancestors.
 func (s *Service) ReconfirmDecision(ctx context.Context, id, actor string) (DecisionView, error) {
 	_ = ctx
+	id, err := s.resolve(EntityDecision, id)
+	if err != nil {
+		return DecisionView{}, err
+	}
 	d, err := s.store.GetDecision(id)
 	if err != nil {
 		return DecisionView{}, err
@@ -545,6 +708,11 @@ func (s *Service) RulesFor(ctx context.Context, path, taskID string) (RulesResul
 		}
 	}
 	if taskID != "" {
+		resolved, err := s.resolve(EntityTask, taskID)
+		if err != nil {
+			return RulesResult{}, err
+		}
+		taskID = resolved
 		if _, err := s.store.GetTask(taskID); err != nil {
 			return RulesResult{}, err
 		}
@@ -607,11 +775,11 @@ func (s *Service) RulesFor(ctx context.Context, path, taskID string) (RulesResul
 		res.Rules = append(res.Rules, v)
 		if d.NeedsReview {
 			res.Warnings = append(res.Warnings, fmt.Sprintf(
-				"decision %s (%s) is flagged needs_review: an ancestor changed; re-confirm it before relying on it", d.ID, d.Title))
+				"decision %s (%s) is flagged needs_review: an ancestor changed; re-confirm it before relying on it", shortLabel(d), d.Title))
 		}
 		if d.ChangeAuthority == store.AuthorityProvisional {
 			res.Warnings = append(res.Warnings, fmt.Sprintf(
-				"decision %s (%s) is provisional: placeholder until its layer is decided properly", d.ID, d.Title))
+				"decision %s (%s) is provisional: placeholder until its layer is decided properly", shortLabel(d), d.Title))
 		}
 	}
 	// Pending proposals that would supersede a governing decision.
@@ -681,4 +849,104 @@ func (s *Service) DecisionTree(ctx context.Context) ([]DecisionTreeNode, error) 
 		out = append(out, build(r, 0))
 	}
 	return out, nil
+}
+
+// CoreRules returns the always-on rule set: accepted decisions that are
+// layer 0 or user-authority. These are the rules an agent should carry in
+// every context window (AGENTS.md core block); path-scoped detail stays
+// in RulesFor. Sorted ancestors-first (layer, creation, id).
+func (s *Service) CoreRules(ctx context.Context) ([]DecisionView, error) {
+	_ = ctx
+	all, err := s.store.ListDecisions()
+	if err != nil {
+		return nil, err
+	}
+	out := []DecisionView{}
+	for _, d := range all {
+		if d.Lifecycle != store.LifecycleAccepted {
+			continue
+		}
+		if d.Layer != 0 && d.ChangeAuthority != store.AuthorityUser {
+			continue
+		}
+		v, err := s.viewOf(d)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Layer != out[j].Layer {
+			return out[i].Layer < out[j].Layer
+		}
+		if out[i].CreatedAt != out[j].CreatedAt {
+			return out[i].CreatedAt < out[j].CreatedAt
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out, nil
+}
+
+// CoreRulesMarkers delimit the generated block in AGENTS.md.
+const (
+	CoreRulesStart = "<!-- trace:core-rules:start -->"
+	CoreRulesEnd   = "<!-- trace:core-rules:end -->"
+)
+
+// RenderCoreRules renders the deterministic markdown core block (no
+// timestamps, so --check is stable). Includes the markers.
+func RenderCoreRules(rules []DecisionView) string {
+	var b strings.Builder
+	b.WriteString(CoreRulesStart + "\n")
+	b.WriteString("## Governing decisions (Trace core rules)\n\n")
+	b.WriteString("Generated by `trace rules --core --write`. Do not edit between the markers;\n")
+	b.WriteString("change decisions via `trace decide`/`trace propose` and regenerate.\n")
+	b.WriteString("Accepted decisions bind like rules. Never silently drift from one:\n")
+	b.WriteString("propose a change with why instead. Full packet: `trace rules --for <path>`.\n")
+	if len(rules) == 0 {
+		b.WriteString("\nNo core decisions recorded yet.\n")
+	}
+	for _, r := range rules {
+		label := r.Title
+		if r.ShortID != "" {
+			label = r.ShortID + " " + r.Title
+		}
+		fmt.Fprintf(&b, "\n- **%s** (layer %d, authority=%s)", label, r.Layer, r.ChangeAuthority)
+		if r.NeedsReview {
+			b.WriteString(" [needs_review]")
+		}
+		b.WriteString("\n")
+		if r.Rule != "" {
+			fmt.Fprintf(&b, "  Rule: %s\n", r.Rule)
+		}
+		if r.Why != "" {
+			fmt.Fprintf(&b, "  Why: %s\n", r.Why)
+		}
+		if len(r.AppliesTo) > 0 {
+			fmt.Fprintf(&b, "  Applies to: %s\n", strings.Join(r.AppliesTo, ", "))
+		}
+	}
+	b.WriteString("\n" + CoreRulesEnd + "\n")
+	return b.String()
+}
+
+// SpliceCoreRules returns content with the core block inserted or replaced
+// between markers. Idempotent: splicing the same block twice is a no-op.
+func SpliceCoreRules(content, block string) string {
+	start := strings.Index(content, CoreRulesStart)
+	end := strings.Index(content, CoreRulesEnd)
+	if start >= 0 && end > start {
+		end += len(CoreRulesEnd)
+		if end < len(content) && content[end] == '\n' {
+			end++
+		}
+		return content[:start] + block + content[end:]
+	}
+	if content != "" && !strings.HasSuffix(content, "\n") {
+		content += "\n"
+	}
+	if content != "" {
+		content += "\n"
+	}
+	return content + block
 }

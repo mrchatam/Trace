@@ -94,6 +94,10 @@ func (s *Service) InvalidateAssumption(ctx context.Context, assumptionID string,
 		return store.Assumption{}, nil, &ErrValidation{Msg: "status must be STALE or SUPERSEDED"}
 	}
 
+	assumptionID, err := s.resolve(EntityAssumption, assumptionID)
+	if err != nil {
+		return store.Assumption{}, nil, err
+	}
 	a, err := s.store.GetAssumption(assumptionID)
 	if err != nil {
 		return store.Assumption{}, nil, err
@@ -116,7 +120,8 @@ func (s *Service) InvalidateAssumption(ctx context.Context, assumptionID string,
 		if target != store.StatusSuperseded {
 			return store.Assumption{}, nil, &ErrValidation{Msg: "SupersededBy is only valid when status is SUPERSEDED"}
 		}
-		if _, err := s.store.GetAssumption(supersededBy); err != nil {
+		supersededBy, err = s.resolve(EntityAssumption, supersededBy)
+		if err != nil {
 			return store.Assumption{}, nil, err
 		}
 	}
@@ -212,16 +217,24 @@ func (s *Service) RecordDecisionReconsideration(ctx context.Context, decisionID 
 	if err != nil {
 		return store.DecisionReconsideration{}, err
 	}
-	if _, err := s.store.GetDecision(decisionID); err != nil {
+	decisionID, err = s.resolve(EntityDecision, decisionID)
+	if err != nil {
 		return store.DecisionReconsideration{}, err
+	}
+	relatedType, relatedID := strings.TrimSpace(in.RelatedType), strings.TrimSpace(in.RelatedID)
+	if relatedType != "" && relatedID != "" {
+		relatedType, relatedID, err = s.resolveEntityRefIfKnown(relatedType, relatedID)
+		if err != nil {
+			return store.DecisionReconsideration{}, err
+		}
 	}
 	row, err := s.store.InsertDecisionReconsideration(store.DecisionReconsideration{
 		DecisionID:   decisionID,
 		Trigger:      trigger,
 		Status:       status,
 		Reason:       in.Reason,
-		RelatedType:  strings.TrimSpace(in.RelatedType),
-		RelatedID:    strings.TrimSpace(in.RelatedID),
+		RelatedType:  relatedType,
+		RelatedID:    relatedID,
 		ReconsiderAt: strings.TrimSpace(in.ReconsiderAt),
 	})
 	if err != nil {

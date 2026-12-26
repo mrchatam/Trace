@@ -51,6 +51,13 @@ type taskConflictProfile struct {
 func (s *Service) DetectWorkConflicts(ctx context.Context, opts DetectWorkConflictsOpts) (WorkConflictsReport, error) {
 	_ = ctx
 	filterID := strings.TrimSpace(opts.TaskID)
+	if filterID != "" {
+		resolved, err := s.resolve(EntityTask, filterID)
+		if err != nil {
+			return WorkConflictsReport{}, err
+		}
+		filterID = resolved
+	}
 
 	activeStates := []string{
 		store.WorkStatePending,

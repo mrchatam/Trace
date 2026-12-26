@@ -20,6 +20,17 @@ type SeedImportSummary struct {
 	Alternatives int                 `json:"alternatives"`
 	Transitions  int                 `json:"transitions"`
 	Events       int                 `json:"events"`
+	// ShortIDRemaps lists seed short ids that collided with a different
+	// UUID already in the store and were assigned a fresh short id.
+	ShortIDRemaps []ShortIDRemap `json:"short_id_remaps,omitempty"`
+}
+
+// ShortIDRemap is one seed short-id collision reassignment.
+type ShortIDRemap struct {
+	Kind      string `json:"kind"`
+	ID        string `json:"id"`
+	Requested string `json:"requested_short_id"`
+	Assigned  string `json:"assigned_short_id"`
 }
 
 // ImportSeedDocument idempotently imports seed JSON v1 (DF-81/83/84).
@@ -39,6 +50,7 @@ func (s *Service) ImportSeedDocument(ctx context.Context, doc SeedDocument) (See
 		summary.Alternatives = 0
 		summary.Transitions = 0
 		summary.Events = 0
+		summary.ShortIDRemaps = nil
 		return summary, err
 	}
 	return summary, nil
@@ -55,6 +67,13 @@ func (s *Service) importSeedDocumentBody(ctx context.Context, doc SeedDocument, 
 			summary.Created[kind] = append(summary.Created[kind], id)
 		}
 	}
+	addRemap := func(kind, id, requested, assigned string) {
+		if requested != "" && !strings.EqualFold(requested, assigned) {
+			summary.ShortIDRemaps = append(summary.ShortIDRemaps, ShortIDRemap{
+				Kind: kind, ID: id, Requested: strings.ToUpper(requested), Assigned: assigned,
+			})
+		}
+	}
 
 	for _, g := range doc.Goals {
 		ent, inserted, err := s.ImportSeedGoal(ctx, g)
@@ -62,6 +81,7 @@ func (s *Service) importSeedDocumentBody(ctx context.Context, doc SeedDocument, 
 			return err
 		}
 		addCreated(EntityGoal, ent.ID, inserted)
+		addRemap(EntityGoal, ent.ID, g.ShortID, ent.ShortID)
 	}
 	for _, t := range doc.Tasks {
 		var gid *string
@@ -70,12 +90,13 @@ func (s *Service) importSeedDocumentBody(ctx context.Context, doc SeedDocument, 
 			gid = &g
 		}
 		ent, inserted, err := s.ImportSeedTask(ctx, SeedTask{
-			ID: t.ID, GoalID: t.GoalID, Title: t.Title, Body: t.Body,
+			ID: t.ID, ShortID: t.ShortID, GoalID: t.GoalID, Title: t.Title, Body: t.Body,
 		}, gid)
 		if err != nil {
 			return err
 		}
 		addCreated(EntityTask, ent.ID, inserted)
+		addRemap(EntityTask, ent.ID, t.ShortID, ent.ShortID)
 	}
 	for _, d := range doc.Decisions {
 		ent, inserted, err := s.ImportSeedDecision(ctx, d)
@@ -83,6 +104,7 @@ func (s *Service) importSeedDocumentBody(ctx context.Context, doc SeedDocument, 
 			return err
 		}
 		addCreated(EntityDecision, ent.ID, inserted)
+		addRemap(EntityDecision, ent.ID, d.ShortID, ent.ShortID)
 	}
 	for _, a := range doc.Assumptions {
 		ent, inserted, err := s.ImportSeedAssumption(ctx, a)
@@ -268,7 +290,7 @@ func (s *Service) ImportSeedGoal(ctx context.Context, in SeedEntity) (store.Goal
 		return store.Goal{}, false, err
 	}
 	g, err := s.store.UpsertGoal(store.Goal{
-		ID: id, Title: strings.TrimSpace(in.Title), Body: in.Body,
+		ID: id, ShortID: in.ShortID, Title: strings.TrimSpace(in.Title), Body: in.Body,
 		SourceType: src, Status: status,
 	})
 	if err != nil {
@@ -295,8 +317,18 @@ func (s *Service) ImportSeedTask(ctx context.Context, in SeedTask, goalID *strin
 	if err != nil {
 		return store.Task{}, false, err
 	}
+	if goalID != nil && strings.TrimSpace(*goalID) != "" {
+		// Seed goal refs are UUIDs; also accept G<n>/title when the goal
+		// is already imported. Unknown refs stay verbatim (legacy
+		// dangling goal_id behavior for partial seeds).
+		resolved, err := s.resolveIfKnown(EntityGoal, *goalID)
+		if err != nil {
+			return store.Task{}, false, err
+		}
+		goalID = &resolved
+	}
 	t, err := s.store.UpsertTaskFromSeed(store.Task{
-		ID: id, GoalID: goalID, Title: strings.TrimSpace(in.Title), Body: in.Body,
+		ID: id, ShortID: in.ShortID, GoalID: goalID, Title: strings.TrimSpace(in.Title), Body: in.Body,
 		SourceType: src, Status: status, WorkState: store.WorkStatePending,
 	})
 	if err != nil {
@@ -327,7 +359,7 @@ func (s *Service) ImportSeedDecision(ctx context.Context, in SeedEntity) (store.
 	if authority == "" {
 		authority = store.AuthorityAgent
 	}
-	if _, err := normalizeAuthority(authority, in.Layer); err != nil {
+	if _, err := normalizeAuthority(authority, in.Layer, in.DecidedBy); err != nil {
 		return store.Decision{}, false, err
 	}
 	lifecycle := in.Lifecycle
@@ -339,12 +371,25 @@ func (s *Service) ImportSeedDecision(ctx context.Context, in SeedEntity) (store.
 	default:
 		return store.Decision{}, false, &ErrValidation{Msg: "seed decision lifecycle " + lifecycle + " must be proposed|accepted|superseded|rejected"}
 	}
+	parentID, supersededByID := in.ParentID, in.SupersededByID
+	if parentID != "" {
+		parentID, err = s.resolveIfKnown(EntityDecision, parentID)
+		if err != nil {
+			return store.Decision{}, false, err
+		}
+	}
+	if supersededByID != "" {
+		supersededByID, err = s.resolveIfKnown(EntityDecision, supersededByID)
+		if err != nil {
+			return store.Decision{}, false, err
+		}
+	}
 	d, err := s.store.UpsertDecision(store.Decision{
-		ID: id, Title: strings.TrimSpace(in.Title), Body: in.Body,
+		ID: id, ShortID: in.ShortID, Title: strings.TrimSpace(in.Title), Body: in.Body,
 		SourceType: src, Status: status,
-		ParentID: in.ParentID, Layer: in.Layer, Rule: in.Rule,
+		ParentID: parentID, Layer: in.Layer, Rule: in.Rule,
 		DecidedBy: in.DecidedBy, ChangeAuthority: authority,
-		Lifecycle: lifecycle, SupersededByID: in.SupersededByID,
+		Lifecycle: lifecycle, SupersededByID: supersededByID,
 		NeedsReview: in.NeedsReview,
 	})
 	if err == nil && in.AppliesTo != nil {
@@ -501,6 +546,13 @@ func (s *Service) ImportSeedEvidence(ctx context.Context, in SeedEntity) (store.
 
 // ImportSeedLink idempotently imports a seed link (duplicate endpoints no-op).
 func (s *Service) ImportSeedLink(ctx context.Context, l SeedLink) error {
+	_, err := s.importSeedLink(ctx, l)
+	return err
+}
+
+// importSeedLink is ImportSeedLink reporting whether a new link row (or,
+// for goal_has_task, a changed goal_id) was written.
+func (s *Service) importSeedLink(ctx context.Context, l SeedLink) (bool, error) {
 	_ = ctx
 	from := strings.TrimSpace(l.From)
 	if from == "" {
@@ -511,7 +563,7 @@ func (s *Service) ImportSeedLink(ctx context.Context, l SeedLink) error {
 		to = strings.TrimSpace(l.ToID)
 	}
 	if from == "" || to == "" {
-		return &ErrValidation{Msg: "link endpoints required (from/to or from_id/to_id)"}
+		return false, &ErrValidation{Msg: "link endpoints required (from/to or from_id/to_id)"}
 	}
 	meta := LinkMeta{}
 	if st := strings.TrimSpace(l.SourceType); st != "" {
@@ -540,41 +592,52 @@ func (s *Service) ImportSeedLink(ctx context.Context, l SeedLink) error {
 	case RelBlocks:
 		return s.importSeedEntityLink(ctx, EntityTask, from, RelBlocks, EntityTask, to, meta)
 	default:
-		return &ErrValidation{Msg: "unknown link rel " + l.Rel}
+		return false, &ErrValidation{Msg: "unknown link rel " + l.Rel}
 	}
 }
 
-func (s *Service) importSeedGoalTaskLink(ctx context.Context, goalID, taskID string, meta LinkMeta) error {
+func (s *Service) importSeedGoalTaskLink(ctx context.Context, goalID, taskID string, meta LinkMeta) (bool, error) {
 	_ = ctx
 	if goalID == "" || taskID == "" {
-		return &ErrValidation{Msg: "goalID and taskID are required"}
+		return false, &ErrValidation{Msg: "goalID and taskID are required"}
 	}
-	if _, err := s.store.GetGoal(goalID); err != nil {
-		return err
+	var err error
+	if goalID, err = s.resolve(EntityGoal, goalID); err != nil {
+		return false, err
+	}
+	if taskID, err = s.resolve(EntityTask, taskID); err != nil {
+		return false, err
 	}
 	task, err := s.store.GetTask(taskID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if task.GoalID != nil && *task.GoalID == goalID {
-		return nil
+		return false, nil
 	}
 	gid := goalID
 	task.GoalID = &gid
 	if _, err := s.store.UpsertTaskFromSeed(task); err != nil {
-		return err
+		return false, err
 	}
 	meta = meta.withDefaults()
-	return s.appendLinked(EntityGoal, goalID, RelGoalHasTaskEvent, EntityTask, taskID, meta)
+	if err := s.appendLinked(EntityGoal, goalID, RelGoalHasTaskEvent, EntityTask, taskID, meta); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
-func (s *Service) importSeedEntityLink(ctx context.Context, fromType, fromID, rel, toType, toID string, meta LinkMeta) error {
+func (s *Service) importSeedEntityLink(ctx context.Context, fromType, fromID, rel, toType, toID string, meta LinkMeta) (bool, error) {
 	_ = ctx
 	if fromID == "" || toID == "" {
-		return &ErrValidation{Msg: "link endpoints required"}
+		return false, &ErrValidation{Msg: "link endpoints required"}
 	}
-	if err := s.validateLinkEndpoints(fromType, fromID, toType, toID); err != nil {
-		return err
+	var err error
+	if fromType, fromID, err = s.resolveEntityRef(fromType, fromID); err != nil {
+		return false, err
+	}
+	if toType, toID, err = s.resolveEntityRef(toType, toID); err != nil {
+		return false, err
 	}
 	meta = meta.withDefaults()
 	inserted, _, err := s.store.InsertLinkOrIgnore(store.EntityLink{
@@ -583,56 +646,15 @@ func (s *Service) importSeedEntityLink(ctx context.Context, fromType, fromID, re
 		SourceType: meta.SourceType, Confidence: meta.Confidence,
 	})
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !inserted {
-		return nil
+		return false, nil
 	}
-	return s.appendLinked(fromType, fromID, rel, toType, toID, meta)
-}
-
-func (s *Service) validateLinkEndpoints(fromType, fromID, toType, toID string) error {
-	if err := s.validateEntityExists(fromType, fromID); err != nil {
-		return err
+	if err := s.appendLinked(fromType, fromID, rel, toType, toID, meta); err != nil {
+		return false, err
 	}
-	return s.validateEntityExists(toType, toID)
-}
-
-func (s *Service) validateEntityExists(entityType, id string) error {
-	switch entityType {
-	case EntityDecision:
-		_, err := s.store.GetDecision(id)
-		return err
-	case EntityDiscovery:
-		_, err := s.store.GetDiscovery(id)
-		return err
-	case EntityClaim:
-		_, err := s.store.GetClaim(id)
-		return err
-	case EntityTask:
-		_, err := s.store.GetTask(id)
-		return err
-	case EntityPlanChange:
-		_, err := s.store.GetPlanChange(id)
-		return err
-	case EntityEvidence:
-		_, err := s.store.GetEvidence(id)
-		return err
-	case EntityGoal:
-		_, err := s.store.GetGoal(id)
-		return err
-	case EntityAssumption:
-		_, err := s.store.GetAssumption(id)
-		return err
-	case EntityReview:
-		_, err := s.store.GetReview(id)
-		return err
-	case EntityScope:
-		_, err := s.store.GetScope(id)
-		return err
-	default:
-		return &ErrValidation{Msg: "unsupported link entity type " + entityType}
-	}
+	return true, nil
 }
 
 // ImportSeedScope upserts a thin graph scope; entity.created only on first insert.
@@ -681,19 +703,19 @@ func (s *Service) ImportSeedScope(ctx context.Context, in SeedScope) (store.Scop
 	return sc, !existed, nil
 }
 
-func (s *Service) importSeedScopeMemberLink(ctx context.Context, fromID, scopeID string, meta LinkMeta) error {
+func (s *Service) importSeedScopeMemberLink(ctx context.Context, fromID, scopeID string, meta LinkMeta) (bool, error) {
 	_ = ctx
-	fromType, err := s.resolveLinkableEntityType(fromID)
+	fromType, fromID, err := s.resolveLinkableEntity(fromID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	return s.importSeedEntityLink(ctx, fromType, fromID, RelScopeMember, EntityScope, scopeID, meta)
 }
 
-func (s *Service) importSeedImplementsLink(ctx context.Context, fromID, toTaskID string, meta LinkMeta) error {
-	fromType, err := s.resolveTaskOrDecision(fromID)
+func (s *Service) importSeedImplementsLink(ctx context.Context, fromID, toTaskID string, meta LinkMeta) (bool, error) {
+	fromType, fromID, err := s.resolveTaskOrDecision(fromID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	return s.importSeedEntityLink(ctx, fromType, fromID, RelImplements, EntityTask, toTaskID, meta)
 }
@@ -713,7 +735,8 @@ func (s *Service) ImportSeedFinding(ctx context.Context, decisionID string, in S
 	if err != nil {
 		return store.DecisionImpactFinding{}, err
 	}
-	if _, err := s.store.GetDecision(decisionID); err != nil {
+	decisionID, err = s.resolve(EntityDecision, decisionID)
+	if err != nil {
 		return store.DecisionImpactFinding{}, err
 	}
 	return s.store.UpsertDecisionImpactFinding(store.DecisionImpactFinding{
@@ -730,7 +753,8 @@ func (s *Service) ImportSeedAlternative(ctx context.Context, decisionID string, 
 	if title == "" {
 		return store.DecisionAlternative{}, &ErrValidation{Msg: "alternative title is required"}
 	}
-	if _, err := s.store.GetDecision(decisionID); err != nil {
+	decisionID, err := s.resolve(EntityDecision, decisionID)
+	if err != nil {
 		return store.DecisionAlternative{}, err
 	}
 	return s.store.UpsertDecisionAlternative(store.DecisionAlternative{
@@ -741,6 +765,11 @@ func (s *Service) ImportSeedAlternative(ctx context.Context, decisionID string, 
 
 // ImportSeedPlanPhase upserts a plan phase by id.
 func (s *Service) ImportSeedTransition(ctx context.Context, tr SeedTransition) error {
+	taskID, err := s.resolve(EntityTask, tr.TaskID)
+	if err != nil {
+		return err
+	}
+	tr.TaskID = taskID
 	task, err := s.store.GetTask(tr.TaskID)
 	if err != nil {
 		return err
@@ -763,8 +792,12 @@ func (s *Service) ImportSeedTransition(ctx context.Context, tr SeedTransition) e
 // ImportSeedDecisionReconsideration upserts a decision reconsideration by id.
 func (s *Service) ImportSeedDecisionReconsideration(ctx context.Context, in SeedDecisionReconsideration) (store.DecisionReconsideration, error) {
 	_ = ctx
+	decisionID, err := s.resolveIfKnown(EntityDecision, in.DecisionID)
+	if err != nil {
+		return store.DecisionReconsideration{}, err
+	}
 	return s.store.UpsertDecisionReconsideration(store.DecisionReconsideration{
-		ID: in.ID, DecisionID: in.DecisionID, Trigger: in.Trigger, Status: in.Status,
+		ID: in.ID, DecisionID: decisionID, Trigger: in.Trigger, Status: in.Status,
 		Reason: in.Reason, RelatedType: in.RelatedType, RelatedID: in.RelatedID,
 		ReconsiderAt: in.ReconsiderAt, CreatedAt: in.CreatedAt,
 	})

@@ -115,10 +115,26 @@ func (s *Service) RecordEvent(ctx context.Context, in RecordInput) (RecordedEven
 		if entityType != "" && entityType != EntityTask {
 			return RecordedEvent{}, &ErrValidation{Msg: "record: task_id conflicts with entity_type " + entityType}
 		}
-		if entityID != "" && entityID != taskID {
-			return RecordedEvent{}, &ErrValidation{Msg: "record: task_id conflicts with entity_id"}
+		resolved, err := s.resolve(EntityTask, taskID)
+		if err != nil {
+			return RecordedEvent{}, err
 		}
-		entityType, entityID = EntityTask, taskID
+		if entityID != "" {
+			other, err := s.resolve(EntityTask, entityID)
+			if err != nil {
+				return RecordedEvent{}, err
+			}
+			if other != resolved {
+				return RecordedEvent{}, &ErrValidation{Msg: "record: task_id conflicts with entity_id"}
+			}
+		}
+		entityType, entityID = EntityTask, resolved
+	} else if entityType != "" && entityID != "" {
+		var err error
+		entityType, entityID, err = s.resolveEntityRef(entityType, entityID)
+		if err != nil {
+			return RecordedEvent{}, err
+		}
 	}
 	if entityType == "" && entityID == "" && strings.TrimSpace(in.SessionID) != "" {
 		entityType, entityID = "session", strings.TrimSpace(in.SessionID)
@@ -192,7 +208,17 @@ func (s *Service) Timeline(ctx context.Context, in TimelineInput) ([]RecordedEve
 	entityType := strings.TrimSpace(in.EntityType)
 	entityID := strings.TrimSpace(in.EntityID)
 	if taskID := strings.TrimSpace(in.TaskID); taskID != "" {
-		entityType, entityID = EntityTask, taskID
+		resolved, err := s.resolve(EntityTask, taskID)
+		if err != nil {
+			return nil, err
+		}
+		entityType, entityID = EntityTask, resolved
+	} else if entityType != "" && entityID != "" {
+		var err error
+		entityType, entityID, err = s.resolveEntityRef(entityType, entityID)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	var events []store.Event

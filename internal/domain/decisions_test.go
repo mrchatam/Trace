@@ -287,3 +287,83 @@ func TestDecisionSeedRoundTrip(t *testing.T) {
 		t.Fatalf("old seed defaults: %+v", d)
 	}
 }
+
+func TestAuthorityDefaultFollowsDecider(t *testing.T) {
+	ctx := context.Background()
+	svc := newGovernanceService(t)
+	root, err := svc.Decide(ctx, DecideInput{Title: "Skeleton", Actor: "user:ali"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// User deciding at layer 1: user-locked, not agent-changeable.
+	pages, err := svc.Decide(ctx, DecideInput{Title: "Pages", ParentID: root.ID, Actor: "user:ali"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pages.Layer != 1 || pages.ChangeAuthority != store.AuthorityUser || pages.Lifecycle != store.LifecycleAccepted {
+		t.Fatalf("pages = %+v, want layer1/user/accepted", pages)
+	}
+	// Agent deciding deeper: agent authority, accepted.
+	detail, err := svc.Decide(ctx, DecideInput{Title: "Grid", ParentID: pages.ID, Actor: "agent:claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.ChangeAuthority != store.AuthorityAgent || detail.Lifecycle != store.LifecycleAccepted {
+		t.Fatalf("detail = %+v, want agent/accepted", detail)
+	}
+	// Agent at layer 0: user authority, but only as a proposal.
+	idea, err := svc.Decide(ctx, DecideInput{Title: "Agent skeleton idea", Actor: "agent:claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if idea.ChangeAuthority != store.AuthorityUser || idea.Lifecycle != store.LifecycleProposed {
+		t.Fatalf("idea = %+v, want user/proposed", idea)
+	}
+	// Explicit authority always wins over decider default.
+	open, err := svc.Decide(ctx, DecideInput{Title: "User leaves open", ParentID: root.ID, Authority: "agent", Actor: "user:ali"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if open.ChangeAuthority != store.AuthorityAgent {
+		t.Fatalf("open = %+v, want explicit agent", open)
+	}
+}
+
+func TestCoreRulesAndSplice(t *testing.T) {
+	svc := newGovernanceService(t)
+	ctx := context.Background()
+	mk := func(title string, layer int, authority, actor string) {
+		l := layer
+		if _, err := svc.Decide(ctx, DecideInput{Title: title, Rule: "r-" + title, Why: "w", Layer: &l, Authority: authority, Actor: actor, AppliesTo: []string{"**"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk("Skeleton", 0, "", "user")
+	mk("Pages", 1, "", "user") // user decider -> user authority -> core
+	mk("Detail", 2, "", "agent:x")
+	mk("Placeholder", 1, "provisional", "agent:x")
+	core, err := svc.CoreRules(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	titles := []string{}
+	for _, r := range core {
+		titles = append(titles, r.Title)
+	}
+	if len(titles) != 2 || titles[0] != "Skeleton" || titles[1] != "Pages" {
+		t.Fatalf("core=%v want [Skeleton Pages]", titles)
+	}
+	block := RenderCoreRules(core)
+	once := SpliceCoreRules("# Hi\n", block)
+	twice := SpliceCoreRules(once, block)
+	if once != twice {
+		t.Fatalf("splice not idempotent:\n%s\n---\n%s", once, twice)
+	}
+	if !strings.Contains(once, "# Hi") || !strings.Contains(once, "Rule: r-Skeleton") {
+		t.Fatalf("splice lost content:\n%s", once)
+	}
+	changed := SpliceCoreRules(once, RenderCoreRules(core[:1]))
+	if strings.Contains(changed, "Pages") {
+		t.Fatalf("splice replace kept stale rule:\n%s", changed)
+	}
+}

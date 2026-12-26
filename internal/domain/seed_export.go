@@ -46,9 +46,13 @@ type SeedEvent struct {
 }
 
 type SeedEntity struct {
-	ID    string `json:"id"`
-	Title string `json:"title"`
-	Body  string `json:"body"`
+	ID string `json:"id"`
+	// ShortID is the human short id (D<n> decisions, G<n> goals; absent
+	// for other kinds and in old seeds). Import preserves it when free,
+	// allocates fresh + reports a remap on collision with another UUID.
+	ShortID string `json:"short_id,omitempty"`
+	Title   string `json:"title"`
+	Body    string `json:"body"`
 	// Decision governance (decisions only; absent in old seeds, which
 	// import with lifecycle=accepted, authority=agent defaults).
 	ParentID        string   `json:"parent_id,omitempty"`
@@ -72,10 +76,12 @@ type SeedDecisionRelation struct {
 // SeedTask is portable identity (id, title, body, goal_id). Default export
 // omits work_state so clone import lands PENDING (DF-88; keep TestSeedExportOmitsDeniedSurfaces).
 type SeedTask struct {
-	ID     string `json:"id"`
-	Title  string `json:"title"`
-	Body   string `json:"body"`
-	GoalID string `json:"goal_id"`
+	ID string `json:"id"`
+	// ShortID is the human short id T<n>; see SeedEntity.ShortID.
+	ShortID string `json:"short_id,omitempty"`
+	Title   string `json:"title"`
+	Body    string `json:"body"`
+	GoalID  string `json:"goal_id"`
 }
 
 type SeedLink struct {
@@ -182,7 +188,7 @@ func BuildSeedDocument(ctx context.Context, st *store.Store, opts ExportOpts) (S
 		return SeedDocument{}, err
 	}
 	for _, g := range goals {
-		doc.Goals = append(doc.Goals, SeedEntity{ID: g.ID, Title: g.Title, Body: g.Body})
+		doc.Goals = append(doc.Goals, SeedEntity{ID: g.ID, ShortID: g.ShortID, Title: g.Title, Body: g.Body})
 	}
 
 	tasks, err := st.ListAllTasks()
@@ -190,7 +196,7 @@ func BuildSeedDocument(ctx context.Context, st *store.Store, opts ExportOpts) (S
 		return SeedDocument{}, err
 	}
 	for _, t := range tasks {
-		st := SeedTask{ID: t.ID, Title: t.Title, Body: t.Body}
+		st := SeedTask{ID: t.ID, ShortID: t.ShortID, Title: t.Title, Body: t.Body}
 		if t.GoalID != nil {
 			st.GoalID = *t.GoalID
 		}
@@ -218,7 +224,7 @@ func BuildSeedDocument(ctx context.Context, st *store.Store, opts ExportOpts) (S
 	}
 	for _, d := range decisions {
 		doc.Decisions = append(doc.Decisions, SeedEntity{
-			ID: d.ID, Title: d.Title, Body: d.Body,
+			ID: d.ID, ShortID: d.ShortID, Title: d.Title, Body: d.Body,
 			ParentID: d.ParentID, Layer: d.Layer, Rule: d.Rule,
 			DecidedBy: d.DecidedBy, ChangeAuthority: d.ChangeAuthority,
 			Lifecycle: d.Lifecycle, SupersededByID: d.SupersededByID,

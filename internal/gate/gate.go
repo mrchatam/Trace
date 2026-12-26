@@ -95,18 +95,25 @@ func Evaluate(ctx context.Context, st *store.Store, in Input) (Result, error) {
 	}
 	res := Result{For: string(forWhat), TaskID: in.TaskID, Violations: []Violation{}}
 
-	task, err := st.GetTask(in.TaskID)
+	// Task ref may be a short id (T<n>), UUID, UUID prefix, or exact title.
+	taskID, err := st.ResolveRef("task", in.TaskID)
 	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
+		if errors.Is(err, store.ErrNotFound) || store.IsAmbiguousRef(err) {
 			res.Violations = append(res.Violations, Violation{
 				Code:       "gate_failed",
 				For:        string(forWhat),
-				Message:    fmt.Sprintf("gate failed: task %q not found", in.TaskID),
+				Message:    fmt.Sprintf("gate failed: %v", err),
 				ReasonCode: "task_not_found",
-				Remedy:     "list tasks with `trace tasks` (MCP trace_tasks) and retry with a real task id",
+				Remedy:     "list tasks with `trace tasks` (MCP trace_tasks) and retry with a real task id (short id T<n>, UUID, or exact title)",
 			})
 			return res, nil
 		}
+		return Result{}, fmt.Errorf("gate: resolve task: %w", err)
+	}
+	in.TaskID = taskID
+	res.TaskID = taskID
+	task, err := st.GetTask(in.TaskID)
+	if err != nil {
 		return Result{}, fmt.Errorf("gate: load task: %w", err)
 	}
 
@@ -154,8 +161,8 @@ func Evaluate(ctx context.Context, st *store.Store, in Input) (Result, error) {
 					Code:       "decision_needs_review",
 					For:        string(forWhat),
 					ReasonCode: "decision_needs_review",
-					Message:    fmt.Sprintf("%s blocked: governing decision %s (%s) is flagged needs_review — an ancestor decision changed", forWhat, r.ID, r.Title),
-					Remedy:     "re-check it against its ancestors, then `trace decisions reconfirm " + r.ID + "` (or supersede it with recorded why)",
+					Message:    fmt.Sprintf("%s blocked: governing decision %s (%s) is flagged needs_review — an ancestor decision changed", forWhat, decisionLabel(r), r.Title),
+					Remedy:     "re-check it against its ancestors, then `trace decisions reconfirm " + decisionLabel(r) + "` (or supersede it with recorded why)",
 				})
 			}
 		}
@@ -165,7 +172,7 @@ func Evaluate(ctx context.Context, st *store.Store, in Input) (Result, error) {
 			}
 			seenPending[p.ID] = true
 			res.Warnings = append(res.Warnings, fmt.Sprintf(
-				"pending proposal %s (%s) would change a governing decision; current rule still binds until accepted", p.ID, p.Title))
+				"pending proposal %s (%s) would change a governing decision; current rule still binds until accepted", decisionLabel(p), p.Title))
 		}
 		res.Warnings = append(res.Warnings, rr.Warnings...)
 	}
@@ -184,6 +191,13 @@ func Evaluate(ctx context.Context, st *store.Store, in Input) (Result, error) {
 
 	res.Allowed = len(res.Violations) == 0
 	return res, nil
+}
+
+func decisionLabel(v domain.DecisionView) string {
+	if v.ShortID != "" {
+		return v.ShortID
+	}
+	return v.ID
 }
 
 func isTerminal(ws string) bool {
