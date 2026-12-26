@@ -27,7 +27,6 @@ jobs:
           - { goos: linux, goarch: amd64, runner: ubuntu-latest }
           - { goos: linux, goarch: arm64, runner: ubuntu-24.04-arm }
           - { goos: darwin, goarch: arm64, runner: macos-latest }
-          - { goos: darwin, goarch: amd64, runner: macos-latest }
           - { goos: windows, goarch: amd64, runner: windows-latest }
     steps:
       - uses: actions/checkout@v7
@@ -45,19 +44,25 @@ jobs:
           set -euo pipefail
           VERSION="${GITHUB_REF_NAME#v}"
           EXT=""; [ "$GOOS" = windows ] && EXT=".exe"
-          if [ "$GOOS" = darwin ] && [ "$GOARCH" = amd64 ]; then
-            export CC="clang -arch x86_64" CXX="clang++ -arch x86_64"
-          fi
-          mkdir -p dist/stage
-          CGO_ENABLED=1 go build -trimpath -ldflags "-s -w -X github.com/mrchatam/Trace/internal/buildmeta.Version=v${VERSION}" -o "dist/stage/trace${EXT}" ./cmd/trace
-          CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/mrchatam/Trace/internal/buildmeta.Version=v${VERSION}" -o "dist/stage/trace-mcp${EXT}" ./cmd/trace-mcp
-          cp README.md LICENSE dist/stage/
-          NAME="trace_${VERSION}_${GOOS}_${GOARCH}"
-          if [ "$GOOS" = windows ]; then
-            (cd dist/stage && 7z a -tzip "../${NAME}.zip" . >/dev/null)
-          else
-            tar -czf "dist/${NAME}.tar.gz" -C dist/stage .
-          fi
+          # darwin: one macOS runner builds both arches (clang -arch);
+          # two mac jobs hit ARM runner-pool capacity (v0.1.3).
+          ARCHES="$GOARCH"; [ "$GOOS" = darwin ] && ARCHES="arm64 amd64"
+          for ARCH in $ARCHES; do
+            if [ "$GOOS" = darwin ]; then
+              if [ "$ARCH" = amd64 ]; then export CC="clang -arch x86_64" CXX="clang++ -arch x86_64";
+              else export CC="clang -arch arm64" CXX="clang++ -arch arm64"; fi
+            fi
+            rm -rf dist/stage && mkdir -p dist/stage
+            GOARCH=$ARCH CGO_ENABLED=1 go build -trimpath -ldflags "-s -w -X github.com/mrchatam/Trace/internal/buildmeta.Version=v${VERSION}" -o "dist/stage/trace${EXT}" ./cmd/trace
+            GOARCH=$ARCH CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/mrchatam/Trace/internal/buildmeta.Version=v${VERSION}" -o "dist/stage/trace-mcp${EXT}" ./cmd/trace-mcp
+            cp README.md LICENSE dist/stage/
+            NAME="trace_${VERSION}_${GOOS}_${ARCH}"
+            if [ "$GOOS" = windows ]; then
+              (cd dist/stage && 7z a -tzip "../${NAME}.zip" . >/dev/null)
+            else
+              tar -czf "dist/${NAME}.tar.gz" -C dist/stage .
+            fi
+          done
           ls -la dist
       - uses: actions/upload-artifact@v4
         with:
