@@ -11,13 +11,14 @@
 //     because only the transition call knows which claim is being made.
 //   - export: the task exists.
 //
-// Decision-rules enforcement plugs in here next: Evaluate already
-// receives the paths an edit/done/export touches (Input.Paths), so the
-// future `trace rules` check — resolve governing accepted decisions for
-// those paths and block on conflicts the caller lacks authority to
-// change — attaches inside Evaluate without changing any caller
-// (CLI `trace gate`, MCP trace_gate, cursor hook, transition --enforce,
-// seed export --strict).
+// Decision-rules enforcement: Evaluate resolves governing accepted
+// decisions for Input.Paths (plus task-linked decisions) and returns
+// them in Result.Rules. It blocks when a governing decision is flagged
+// needs_review (an ancestor changed; governance is stale until
+// re-confirmed). Pending proposals touching governed paths are
+// warnings, not violations: the current rule still binds. The gate
+// cannot judge semantic conflict from a path list, so it surfaces the
+// rules and blocks on stale governance only.
 package gate
 
 import (
@@ -27,6 +28,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/mrchatam/Trace/internal/domain"
 	"github.com/mrchatam/Trace/internal/indexwalk"
 	"github.com/mrchatam/Trace/internal/store"
 )
@@ -68,18 +70,22 @@ type Violation struct {
 	Remedy     string `json:"remedy,omitempty"`
 }
 
-// Result is the gate verdict.
+// Result is the gate verdict. Rules are the governing accepted
+// decisions for the touched paths/task (ancestors first); Warnings are
+// non-blocking governance notices (pending proposals, provisional rules).
 type Result struct {
-	Allowed    bool        `json:"allowed"`
-	For        string      `json:"for"`
-	TaskID     string      `json:"task_id,omitempty"`
-	Violations []Violation `json:"violations"`
+	Allowed    bool                  `json:"allowed"`
+	For        string                `json:"for"`
+	TaskID     string                `json:"task_id,omitempty"`
+	Violations []Violation           `json:"violations"`
+	Rules      []domain.DecisionView `json:"rules,omitempty"`
+	Warnings   []string              `json:"warnings,omitempty"`
 }
 
 // Evaluate runs the gate. A missing task is a violation, not an error;
 // errors are reserved for store/index failures.
 func Evaluate(ctx context.Context, st *store.Store, in Input) (Result, error) {
-	_ = ctx // reserved for the decision-rules check
+
 	if st == nil {
 		return Result{}, fmt.Errorf("gate: store is required")
 	}
@@ -131,8 +137,50 @@ func Evaluate(ctx context.Context, st *store.Store, in Input) (Result, error) {
 		// Existence is the whole export gate today.
 	}
 
-	// Decision-rules seam: governing-rule conflicts for in.Paths will be
-	// appended here as violations (code "decision_rule_conflict").
+	// Decision governance: surface governing rules; block on stale
+	// (needs_review) governance; warn on pending proposals.
+	svc := domain.New(st)
+	seenRule := map[string]bool{}
+	seenPending := map[string]bool{}
+	collect := func(rr domain.RulesResult) {
+		for _, r := range rr.Rules {
+			if seenRule[r.ID] {
+				continue
+			}
+			seenRule[r.ID] = true
+			res.Rules = append(res.Rules, r)
+			if r.NeedsReview {
+				res.Violations = append(res.Violations, Violation{
+					Code:       "decision_needs_review",
+					For:        string(forWhat),
+					ReasonCode: "decision_needs_review",
+					Message:    fmt.Sprintf("%s blocked: governing decision %s (%s) is flagged needs_review — an ancestor decision changed", forWhat, r.ID, r.Title),
+					Remedy:     "re-check it against its ancestors, then `trace decisions reconfirm " + r.ID + "` (or supersede it with recorded why)",
+				})
+			}
+		}
+		for _, p := range rr.Pending {
+			if seenPending[p.ID] {
+				continue
+			}
+			seenPending[p.ID] = true
+			res.Warnings = append(res.Warnings, fmt.Sprintf(
+				"pending proposal %s (%s) would change a governing decision; current rule still binds until accepted", p.ID, p.Title))
+		}
+		res.Warnings = append(res.Warnings, rr.Warnings...)
+	}
+	if rr, err := svc.RulesFor(ctx, "", in.TaskID); err == nil {
+		collect(rr)
+	} else {
+		return Result{}, fmt.Errorf("gate: rules for task: %w", err)
+	}
+	for _, path := range in.Paths {
+		rr, err := svc.RulesFor(ctx, path, "")
+		if err != nil {
+			return Result{}, fmt.Errorf("gate: rules for %q: %w", path, err)
+		}
+		collect(rr)
+	}
 
 	res.Allowed = len(res.Violations) == 0
 	return res, nil

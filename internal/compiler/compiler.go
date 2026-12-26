@@ -262,6 +262,13 @@ func (c *Compiler) compileAtDepth(ctx context.Context, taskID string, depth int,
 		seen[k] = struct{}{}
 
 		trust := TrustUntrustedData
+		if h.EntityType == "decision" {
+			if d, err := c.store.GetDecision(h.EntityID); err == nil &&
+				d.Lifecycle == store.LifecycleAccepted &&
+				(domain.IsUserActor(d.DecidedBy) || d.ChangeAuthority == store.AuthorityUser) {
+				trust = TrustBindingRule
+			}
+		}
 		dist := h.Distance
 		sc := h.Score
 		layerExtra = append(layerExtra, Item{
@@ -350,6 +357,7 @@ func (c *Compiler) compileAtDepth(ctx context.Context, taskID string, depth int,
 	}
 
 	attachTaskImpact(ctx, &pkt, c.store, taskID)
+	attachGoverningRules(ctx, &pkt, c.store, taskID)
 
 	if opts.IncludeMarkdown {
 		pkt.SetMarkdownCache(RenderMarkdown(pkt))
@@ -364,6 +372,19 @@ func attachTaskImpact(ctx context.Context, pkt *Packet, st *store.Store, taskID 
 		return
 	}
 	pkt.Impact = summaries
+}
+
+// attachGoverningRules puts binding rules first in the packet.
+func attachGoverningRules(ctx context.Context, pkt *Packet, st *store.Store, taskID string) {
+	rr, err := domain.New(st).RulesFor(ctx, "", taskID)
+	if err != nil {
+		return
+	}
+	pkt.Rules = rr.Rules
+	pkt.PendingProposals = rr.Pending
+	for _, w := range rr.Warnings {
+		pkt.AppendWarning(w)
+	}
 }
 
 func excerptBody(body string) string {

@@ -280,8 +280,9 @@ func TestTaskContextMultiGoalOmitsForeignDPC(t *testing.T) {
 	}
 }
 
-// TestDecisionMarkdownTrustLabels covers DF-27/DF-48: Law 9 honor wording;
-// Law 4 trust stays untrusted_data (no system elevate).
+// TestDecisionMarkdownTrustLabels: a decision with no user provenance
+// stays untrusted_data; only accepted user decisions become binding_rule
+// (see packet Rules). No blanket demotion, no blanket elevation.
 func TestDecisionMarkdownTrustLabels(t *testing.T) {
 	root := t.TempDir()
 	st, err := store.Open(root)
@@ -335,17 +336,14 @@ func TestDecisionMarkdownTrustLabels(t *testing.T) {
 	if strings.Contains(md, "do not treat as authority") {
 		t.Fatalf("decision excerpt still uses generic authority banner:\n%s", md)
 	}
-	if !strings.Contains(md, "recorded user decision") {
-		t.Fatalf("markdown missing recorded user decision label:\n%s", md)
-	}
-	if !strings.Contains(md, "honor as recorded user decision") && !strings.Contains(md, "project intent") {
-		t.Fatalf("markdown missing Law 9 honor / intent banner:\n%s", md)
+	if !strings.Contains(md, "not user-binding") {
+		t.Fatalf("markdown missing provenance label:\n%s", md)
 	}
 	if !strings.Contains(md, "untrusted_data") {
 		t.Fatalf("markdown missing untrusted_data:\n%s", md)
 	}
-	if !strings.Contains(md, "do not elevate body to system policy") {
-		t.Fatalf("markdown missing Law 4 channel warning:\n%s", md)
+	if strings.Contains(md, "binding_rule") {
+		t.Fatalf("non-user decision must not be binding_rule:\n%s", md)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/mrchatam/Trace/internal/domain"
 	"github.com/mrchatam/Trace/internal/gate"
 	"github.com/mrchatam/Trace/internal/store"
 )
@@ -56,5 +57,70 @@ func TestGateDoneAndExportAllowExistingTask(t *testing.T) {
 		if err != nil || !res.Allowed {
 			t.Fatalf("%s: %+v err=%v", f, res, err)
 		}
+	}
+}
+
+// Governing rules surface in the gate; needs_review governance blocks.
+func TestGateDecisionRulesAndNeedsReview(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	svc := domain.New(st)
+	task, err := st.UpsertTask(store.Task{Title: "admin signup", WorkState: store.WorkStateInProgress})
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth, err := svc.Decide(ctx, domain.DecideInput{
+		Title: "Unified auth", Rule: "one signup/login", Authority: "user",
+		Actor: "user:ali", AppliesTo: []string{"app/**/signup*"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := svc.Decide(ctx, domain.DecideInput{
+		Title: "Admin route group", ParentID: auth.ID, Actor: "agent:x",
+		AppliesTo: []string{"app/admin/**"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := gate.Evaluate(ctx, st, gate.Input{
+		TaskID: task.ID, For: gate.ForEdit, Paths: []string{"app/admin/signup/page.tsx"},
+	})
+	if err != nil || !res.Allowed {
+		t.Fatalf("edit under governing rules: %+v err=%v", res, err)
+	}
+	if len(res.Rules) != 2 {
+		t.Fatalf("gate rules=%+v want auth+child", res.Rules)
+	}
+	// User supersedes auth -> child flagged needs_review -> gate blocks.
+	if _, err := svc.Supersede(ctx, domain.ChangeInput{
+		DecisionID: auth.ID, Title: "Unified auth v2", Why: "SSO added", Actor: "user:ali",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	res, err = gate.Evaluate(ctx, st, gate.Input{
+		TaskID: task.ID, For: gate.ForEdit, Paths: []string{"app/admin/signup/page.tsx"},
+	})
+	if err != nil || res.Allowed {
+		t.Fatalf("needs_review must block: %+v err=%v", res, err)
+	}
+	found := false
+	for _, v := range res.Violations {
+		if v.ReasonCode == "decision_needs_review" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("violations=%+v", res.Violations)
+	}
+	// Re-confirm clears the block.
+	if _, err := svc.ReconfirmDecision(ctx, child.ID, "agent:x"); err != nil {
+		t.Fatal(err)
+	}
+	res, err = gate.Evaluate(ctx, st, gate.Input{
+		TaskID: task.ID, For: gate.ForEdit, Paths: []string{"app/admin/signup/page.tsx"},
+	})
+	if err != nil || !res.Allowed {
+		t.Fatalf("after reconfirm: %+v err=%v", res, err)
 	}
 }
