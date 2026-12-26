@@ -236,6 +236,9 @@ func cmdDecideBatch(root, fromFile string, dryRun, asJSON bool, flagActor, flagA
 			in.AppliesTo = flagApplies
 		}
 		in.Actor, in.Authority, in.AppliesTo = cfg.ApplyDecisionDefaults(in.Actor, in.Authority, in.AppliesTo)
+		in.Proof = signUserAction(root, domain.UserAction{
+			Action: "decide", Actor: in.Actor, Title: in.Title, Rule: in.Rule, Why: in.Why,
+		})
 		inputs[i] = in
 	}
 	st, svc, code := openGovernance(root, "decide")
@@ -263,7 +266,7 @@ func cmdDecideBatch(root, fromFile string, dryRun, asJSON bool, flagActor, flagA
 			if v.Lifecycle == "proposed" && v.ChangeAuthority == "user" && !domain.IsUserActor(v.DecidedBy) && !entries[i].in.Propose {
 				note = " (agent recording a user-authority decision → proposal; current rules keep binding until the user accepts)"
 			}
-			fmt.Printf("- [%s · authority=%s · layer %d] %s%s\n", v.Lifecycle, v.ChangeAuthority, v.Layer, v.Title, note)
+			fmt.Printf("- %s [%s · authority=%s · layer %d] %s%s\n", v.ShortID, v.Lifecycle, v.ChangeAuthority, v.Layer, v.Title, note)
 			fmt.Printf("  rule: %s\n", v.Rule)
 			if entries[i].parentRef != "" {
 				fmt.Printf("  parent: %s\n", entries[i].parentRef)

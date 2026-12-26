@@ -105,6 +105,11 @@ func printConfig(abs string, cfg config.Config, exists, asJSON bool) int {
 	fmt.Printf("default_applies_to: %s\n", applies)
 	fmt.Printf("default_authority: %s\n", authority)
 	fmt.Printf("enforce: %s\n", enforce)
+	identity := "claim mode (no user_public_key)"
+	if cfg.UserPublicKey != "" {
+		identity = "enforced (user_public_key set)"
+	}
+	fmt.Printf("user_identity: %s\n", identity)
 	return exitOK
 }
 

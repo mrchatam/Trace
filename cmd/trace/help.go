@@ -83,7 +83,8 @@ Commands:
                         Recommended commit path: trace/graph.json (.trace/ stays local).
                         Sets exported_at_commit (git SHA evidence, not identity)
                         when -C root is a git repo.
-                        Default export omits reviews, transitions, and task work_state.
+                        Default export omits reviews, transitions, and task work_state;
+                        flight-recorder events are included (--no-events opts out).
                         After seed import, clone tasks are PENDING until the clone
                         operator transitions them.
                         --strict validates export honesty (export gate per active
@@ -116,7 +117,15 @@ Commands:
   migrate status        Report applied / embed migration versions
   backup -o <path>      Snapshot .trace/trace.db (optional --include-token)
   restore <path>        Install snapshot into .trace/trace.db ([--force])
-  auth set|clear|status Local .trace/access.token gate (TRACE_ACCESS_TOKEN)
+  auth keygen [--key <path>] [--force]
+                        Create user ed25519 keypair: private key outside
+                        repo (~/.config/trace/user.key), public key in
+                        .trace/config.json. Then user-authority actions
+                        require a signature; unsigned --by user is
+                        rejected (agents propose). Without a key, actor
+                        is a claimed string (claim mode).
+  auth set|clear|status Local .trace/access.token gate (TRACE_ACCESS_TOKEN);
+                        status also reports user-identity mode
   install detect|uninstall <target>|cursor|claude|cursor-hook|git-hook …
                         Marker-gated install registry: detect (JSON, no writes);
                         install cursor [--write] [--bin] [--mcp-json]
@@ -140,7 +149,9 @@ Commands:
                         (any layer); for agents layer 0=user, deeper agent.
                         An agent
                         recording a user-authority decision gets a proposal.
-                        --by is a claimed actor, not verified identity.
+                        --by is a claimed actor; with a user key configured
+                        (trace auth keygen) user-authority actions require
+                        a signature and unsigned --by user is rejected.
                         --by/--authority/--applies-to default from
                         .trace/config.json (trace config) when omitted.
   decide --from-file decisions.md [--dry-run] [--json]
@@ -163,6 +174,21 @@ Commands:
                         [provisional — undecided], [needs_review], [proposed]
   decisions reconfirm <id> [--by <actor>] [--json]
                         Clear needs_review after re-checking vs ancestors
+  decisions retire <id> --why "…" [--by <actor>] [--json]
+                        Stop governing (leaves rules/core/gate) without a
+                        successor; history kept, descendants needs_review.
+                        User-authority decisions retire only by the user.
+  decisions relayer <id> --layer N [--parent <ref>|-] --why "…" [--by <actor>]
+                        Move a mis-filed decision to another layer/parent;
+                        audited (decision.relayered), rule untouched
+  decisions relate <from> <kind> <to> [--why "…"] [--by <actor>]
+                        Record refines|constrains|depends_on|conflicts_with
+                        between existing decisions (possible-conflict
+                        warning remedy when they compose)
+  decisions conflicts [--json]
+                        List possible-conflict pairs: same layer,
+                        overlapping applies_to, no relation (advisory;
+                        rule-text contradiction is not judged)
   propose <decision-id> --why "…" [--title …] [--rule …] [--by <actor>] [--json]
                         Propose a successor; current rule binds until accepted
   supersede <decision-id> --why "…" [--title …] [--rule …] [--by <actor>] [--json]

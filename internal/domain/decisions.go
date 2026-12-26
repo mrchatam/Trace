@@ -34,6 +34,8 @@ const (
 	EventDecisionSuperseded = "decision.superseded"
 	EventDecisionRejected   = "decision.rejected"
 	EventDecisionReconfirm  = "decision.reconfirmed"
+	EventDecisionRetired    = "decision.retired"
+	EventDecisionRelayered  = "decision.relayered"
 )
 
 // ErrAuthority is returned when an actor tries to change a decision above
@@ -92,6 +94,7 @@ type DecideInput struct {
 	AppliesTo []string // path globs
 	Relations []DecisionRelationInput
 	Actor     string // claimed actor; recorded as decided_by
+	Proof     string // base64 user signature when identity enforced
 	Propose   bool   // record as proposal instead of accepted
 }
 
@@ -116,11 +119,28 @@ type DecisionView struct {
 	SupersededByID  string   `json:"superseded_by_id,omitempty"`
 	NeedsReview     bool     `json:"needs_review,omitempty"`
 	AppliesTo       []string `json:"applies_to,omitempty"`
+	Warnings        []string `json:"warnings,omitempty"` // possible-conflict notices (decide/accept/supersede)
 	CreatedAt       string   `json:"created_at,omitempty"`
 }
 
 // shortLabel is the human handle for a decision: its short id when
 // assigned, else the UUID.
+// shortNum is the numeric part of a short id (0 when absent), for
+// stable human ordering (D2 before D10).
+func shortNum(shortID string) int {
+	if len(shortID) < 2 {
+		return 0
+	}
+	n := 0
+	for _, c := range shortID[1:] {
+		if c < '0' || c > '9' {
+			return 0
+		}
+		n = n*10 + int(c-'0')
+	}
+	return n
+}
+
 func shortLabel(d store.Decision) string {
 	if d.ShortID != "" {
 		return d.ShortID
@@ -144,6 +164,22 @@ func (s *Service) viewOf(d store.Decision) (DecisionView, error) {
 		return DecisionView{}, err
 	}
 	return decisionView(d, scopes), nil
+}
+
+// viewWithWarnings is viewOf plus possible-conflict warnings for
+// this decision (see conflict_warnings.go). Used on write surfaces;
+// rules packets carry warnings once at packet level instead.
+func (s *Service) viewWithWarnings(d store.Decision) (DecisionView, error) {
+	v, err := s.viewOf(d)
+	if err != nil {
+		return v, err
+	}
+	warnings, err := s.conflictWarningsInvolving(d)
+	if err != nil {
+		return v, err
+	}
+	v.Warnings = warnings
+	return v, nil
 }
 
 func (s *Service) appendDecisionEvent(typ string, d store.Decision, actor string, extra map[string]any) error {
@@ -301,10 +337,16 @@ func (s *Service) insertPrepared(stx *store.Store, p *preparedDecision) (store.D
 // decision gets a proposal, not a binding rule: agents cannot mint
 // user-locked rules.
 func (s *Service) Decide(ctx context.Context, in DecideInput) (DecisionView, error) {
-	_ = ctx
 	p, err := s.prepareDecision(in, nil, nil)
 	if err != nil {
 		return DecisionView{}, err
+	}
+	if p.authority == store.AuthorityUser && p.lifecycle == store.LifecycleAccepted {
+		if err := s.requireUserProof(UserAction{
+			Action: "decide", Actor: in.Actor, Title: in.Title, Rule: in.Rule, Why: in.Why,
+		}, proofFrom(ctx, in.Proof)); err != nil {
+			return DecisionView{}, err
+		}
 	}
 	var out store.Decision
 	err = s.store.WithTx(func(stx *store.Store) error {
@@ -315,7 +357,7 @@ func (s *Service) Decide(ctx context.Context, in DecideInput) (DecisionView, err
 	if err != nil {
 		return DecisionView{}, err
 	}
-	return s.viewOf(out)
+	return s.viewWithWarnings(out)
 }
 
 // DecideBatch records many decisions all-or-nothing: every entry is
@@ -327,7 +369,6 @@ func (s *Service) Decide(ctx context.Context, in DecideInput) (DecisionView, err
 // nothing is written and the returned views carry no short ids
 // (ids are provisional).
 func (s *Service) DecideBatch(ctx context.Context, inputs []DecideInput, dryRun bool) ([]DecisionView, error) {
-	_ = ctx
 	if len(inputs) == 0 {
 		return nil, &ErrValidation{Msg: "decide batch: no decisions"}
 	}
@@ -349,11 +390,24 @@ func (s *Service) DecideBatch(ctx context.Context, inputs []DecideInput, dryRun 
 		prepared = append(prepared, p)
 		earlier[strings.TrimSpace(in.Title)] = p
 	}
+	for _, p := range prepared {
+		if p.authority == store.AuthorityUser && p.lifecycle == store.LifecycleAccepted {
+			if err := s.requireUserProof(UserAction{
+				Action: "decide", Actor: p.in.Actor, Title: p.in.Title, Rule: p.in.Rule, Why: p.in.Why,
+			}, proofFrom(ctx, p.in.Proof)); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if dryRun {
+		predicted, err := s.store.PeekNextShortIDs(EntityDecision, len(prepared))
+		if err != nil {
+			return nil, err
+		}
 		views := make([]DecisionView, 0, len(prepared))
-		for _, p := range prepared {
+		for i, p := range prepared {
 			views = append(views, DecisionView{
-				ID: p.id, Title: strings.TrimSpace(p.in.Title),
+				ID: p.id, ShortID: predicted[i], Title: strings.TrimSpace(p.in.Title),
 				Rule: strings.TrimSpace(p.in.Rule), Why: p.in.Why,
 				ParentID: p.in.ParentID, Layer: p.layer,
 				DecidedBy:       strings.TrimSpace(p.in.Actor),
@@ -398,6 +452,7 @@ type ChangeInput struct {
 	Actor      string
 	Authority  string   // successor authority; defaults to predecessor's
 	AppliesTo  []string // successor scopes; nil = inherit predecessor's
+	Proof      string   // base64 user signature when identity enforced
 }
 
 // ProposeChange records a successor proposal. The current rule keeps
@@ -413,10 +468,10 @@ func (s *Service) Supersede(ctx context.Context, in ChangeInput) (DecisionView, 
 }
 
 func (s *Service) changeDecision(ctx context.Context, in ChangeInput, propose bool) (DecisionView, error) {
-	_ = ctx
 	if strings.TrimSpace(in.Why) == "" {
 		return DecisionView{}, &ErrValidation{Msg: "change: --why is required (agents must know why a decision changed)"}
 	}
+	targetRef := in.DecisionID
 	decisionID, err := s.resolve(EntityDecision, in.DecisionID)
 	if err != nil {
 		return DecisionView{}, err
@@ -458,6 +513,14 @@ func (s *Service) changeDecision(ctx context.Context, in ChangeInput, propose bo
 	if propose {
 		lifecycle = store.LifecycleProposed
 	}
+	if !propose && (old.ChangeAuthority == store.AuthorityUser || authority == store.AuthorityUser) {
+		if err := s.requireUserProof(UserAction{
+			Action: "supersede", Actor: in.Actor, Target: targetRef,
+			Title: in.Title, Rule: in.Rule, Why: in.Why,
+		}, proofFrom(ctx, in.Proof)); err != nil {
+			return DecisionView{}, err
+		}
+	}
 	var succ store.Decision
 	err = s.store.WithTx(func(stx *store.Store) error {
 		tx := s.withStore(stx)
@@ -490,7 +553,7 @@ func (s *Service) changeDecision(ctx context.Context, in ChangeInput, propose bo
 	if err != nil {
 		return DecisionView{}, err
 	}
-	return s.viewOf(succ)
+	return s.viewWithWarnings(succ)
 }
 
 // applySupersession marks old superseded by succ and flags descendants.
@@ -551,7 +614,7 @@ func (s *Service) predecessorOf(proposalID string) (store.Decision, bool, error)
 // AcceptProposal accepts a proposed decision. If it supersedes a
 // user-authority decision, only a user actor may accept.
 func (s *Service) AcceptProposal(ctx context.Context, proposalID, actor, why string) (DecisionView, error) {
-	_ = ctx
+	targetRef := proposalID
 	proposalID, err := s.resolve(EntityDecision, proposalID)
 	if err != nil {
 		return DecisionView{}, err
@@ -575,6 +638,13 @@ func (s *Service) AcceptProposal(ctx context.Context, proposalID, actor, why str
 			Msg: fmt.Sprintf("accept: proposal %s touches a user-authority decision; only the user may accept it (actor %q is not the user)", prop.ID, actor),
 		}
 	}
+	if needsUser {
+		if err := s.requireUserProof(UserAction{
+			Action: "accept", Actor: actor, Target: targetRef, Why: why,
+		}, proofFrom(ctx, "")); err != nil {
+			return DecisionView{}, err
+		}
+	}
 	if why == "" {
 		why = prop.Body
 	}
@@ -594,13 +664,13 @@ func (s *Service) AcceptProposal(ctx context.Context, proposalID, actor, why str
 		return DecisionView{}, err
 	}
 	prop.Lifecycle = store.LifecycleAccepted
-	return s.viewOf(prop)
+	return s.viewWithWarnings(prop)
 }
 
 // RejectProposal rejects a proposal; the current rule stands and the
 // rejection (with reason) is recorded.
 func (s *Service) RejectProposal(ctx context.Context, proposalID, actor, why string) (DecisionView, error) {
-	_ = ctx
+	targetRef := proposalID
 	proposalID, err := s.resolve(EntityDecision, proposalID)
 	if err != nil {
 		return DecisionView{}, err
@@ -622,6 +692,13 @@ func (s *Service) RejectProposal(ctx context.Context, proposalID, actor, why str
 		return DecisionView{}, &ErrAuthority{
 			DecisionID: prop.ID, Authority: store.AuthorityUser, Actor: actor,
 			Msg: fmt.Sprintf("reject: proposal %s touches a user-authority decision; only the user may reject it", prop.ID),
+		}
+	}
+	if needsUser {
+		if err := s.requireUserProof(UserAction{
+			Action: "reject", Actor: actor, Target: targetRef, Why: why,
+		}, proofFrom(ctx, "")); err != nil {
+			return DecisionView{}, err
 		}
 	}
 	err = s.store.WithTx(func(stx *store.Store) error {
@@ -667,6 +744,157 @@ func (s *Service) ReconfirmDecision(ctx context.Context, id, actor string) (Deci
 		return DecisionView{}, err
 	}
 	d.NeedsReview = false
+	return s.viewOf(d)
+}
+
+// RetireDecision ends a decision's governance without a successor:
+// lifecycle becomes retired, so it leaves rules/core/gate packets, but
+// the row and its history stay (curation, not deletion). Accepted
+// descendants are flagged needs_review — their ancestor stopped
+// governing, so they must be re-checked, not silently kept. Authority
+// rules match supersede: user-authority decisions retire only by the
+// user; --why is mandatory.
+func (s *Service) RetireDecision(ctx context.Context, id, actor, why string) (DecisionView, error) {
+	targetRef := id
+	if strings.TrimSpace(why) == "" {
+		return DecisionView{}, &ErrValidation{Msg: "retire: --why is required (agents must know why a decision stopped governing)"}
+	}
+	id, err := s.resolve(EntityDecision, id)
+	if err != nil {
+		return DecisionView{}, err
+	}
+	d, err := s.store.GetDecision(id)
+	if err != nil {
+		return DecisionView{}, err
+	}
+	if d.Lifecycle != store.LifecycleAccepted && d.Lifecycle != store.LifecycleProposed {
+		return DecisionView{}, &ErrValidation{Msg: fmt.Sprintf("retire: decision %s is %s, only accepted/proposed decisions can be retired", shortLabel(d), d.Lifecycle)}
+	}
+	if d.ChangeAuthority == store.AuthorityUser && !IsUserActor(actor) {
+		return DecisionView{}, &ErrAuthority{DecisionID: d.ID, Authority: d.ChangeAuthority, Actor: actor,
+			Msg: fmt.Sprintf("retire: decision %s has change_authority=user; actor %q may not retire it — propose a change instead and keep following the current rule until the user acts", shortLabel(d), actor)}
+	}
+	if d.ChangeAuthority == store.AuthorityUser {
+		if err := s.requireUserProof(UserAction{
+			Action: "retire", Actor: actor, Target: targetRef, Why: why,
+		}, proofFrom(ctx, "")); err != nil {
+			return DecisionView{}, err
+		}
+	}
+	err = s.store.WithTx(func(stx *store.Store) error {
+		tx := s.withStore(stx)
+		d.Lifecycle = store.LifecycleRetired
+		d.NeedsReview = false
+		if _, err := stx.UpsertDecision(d); err != nil {
+			return err
+		}
+		descendants, err := stx.DecisionDescendants(d.ID)
+		if err != nil {
+			return err
+		}
+		flagged := []string{}
+		for _, c := range descendants {
+			if c.Lifecycle != store.LifecycleAccepted || c.NeedsReview {
+				continue
+			}
+			c.NeedsReview = true
+			if _, err := stx.UpsertDecision(c); err != nil {
+				return err
+			}
+			flagged = append(flagged, c.ID)
+		}
+		return tx.appendDecisionEvent(EventDecisionRetired, d, actor, map[string]any{
+			"why": why, "needs_review": flagged,
+		})
+	})
+	if err != nil {
+		return DecisionView{}, err
+	}
+	d.Lifecycle = store.LifecycleRetired
+	d.NeedsReview = false
+	return s.viewOf(d)
+}
+
+// RelayerDecision moves a decision to another layer (and optionally a
+// new parent; empty parentRef keeps the current parent, "-" clears it).
+// This is curation of a mis-filed decision, not a meaning change: rule,
+// authority and lifecycle are untouched, but the move is audited
+// (decision.relayered with from/to + why) and authority-checked like
+// supersede. Descendants keep their own layers — re-layering a parent
+// does not silently renumber the subtree.
+func (s *Service) RelayerDecision(ctx context.Context, id string, layer int, parentRef, actor, why string) (DecisionView, error) {
+	targetRef := id
+	if strings.TrimSpace(why) == "" {
+		return DecisionView{}, &ErrValidation{Msg: "relayer: --why is required (the move must be auditable)"}
+	}
+	if layer < 0 {
+		return DecisionView{}, &ErrValidation{Msg: "relayer: layer must be >= 0"}
+	}
+	id, err := s.resolve(EntityDecision, id)
+	if err != nil {
+		return DecisionView{}, err
+	}
+	d, err := s.store.GetDecision(id)
+	if err != nil {
+		return DecisionView{}, err
+	}
+	if d.Lifecycle == store.LifecycleSuperseded || d.Lifecycle == store.LifecycleRejected || d.Lifecycle == store.LifecycleRetired {
+		return DecisionView{}, &ErrValidation{Msg: fmt.Sprintf("relayer: decision %s is %s; only live decisions move", shortLabel(d), d.Lifecycle)}
+	}
+	if d.ChangeAuthority == store.AuthorityUser && !IsUserActor(actor) {
+		return DecisionView{}, &ErrAuthority{DecisionID: d.ID, Authority: d.ChangeAuthority, Actor: actor,
+			Msg: fmt.Sprintf("relayer: decision %s has change_authority=user; actor %q may not move it", shortLabel(d), actor)}
+	}
+	newParent := d.ParentID
+	switch strings.TrimSpace(parentRef) {
+	case "":
+	case "-":
+		newParent = ""
+	default:
+		pid, err := s.resolve(EntityDecision, parentRef)
+		if err != nil {
+			return DecisionView{}, err
+		}
+		if pid == d.ID {
+			return DecisionView{}, &ErrValidation{Msg: "relayer: a decision cannot be its own parent"}
+		}
+		descendants, err := s.store.DecisionDescendants(d.ID)
+		if err != nil {
+			return DecisionView{}, err
+		}
+		for _, c := range descendants {
+			if c.ID == pid {
+				return DecisionView{}, &ErrValidation{Msg: fmt.Sprintf("relayer: parent %s is a descendant of %s (would cycle the tree)", parentRef, shortLabel(d))}
+			}
+		}
+		newParent = pid
+	}
+	if d.ChangeAuthority == store.AuthorityUser {
+		if err := s.requireUserProof(UserAction{
+			Action: "relayer", Actor: actor, Target: targetRef, Why: why,
+			Extra: fmt.Sprintf("layer=%d parent=%s", layer, parentRef),
+		}, proofFrom(ctx, "")); err != nil {
+			return DecisionView{}, err
+		}
+	}
+	fromLayer, fromParent := d.Layer, d.ParentID
+	err = s.store.WithTx(func(stx *store.Store) error {
+		tx := s.withStore(stx)
+		d.Layer = layer
+		d.ParentID = newParent
+		if _, err := stx.UpsertDecision(d); err != nil {
+			return err
+		}
+		return tx.appendDecisionEvent(EventDecisionRelayered, d, actor, map[string]any{
+			"why": why, "from_layer": fromLayer, "to_layer": layer,
+			"from_parent": fromParent, "to_parent": newParent,
+		})
+	})
+	if err != nil {
+		return DecisionView{}, err
+	}
+	d.Layer = layer
+	d.ParentID = newParent
 	return s.viewOf(d)
 }
 
@@ -761,6 +989,9 @@ func (s *Service) RulesFor(ctx context.Context, path, taskID string) (RulesResul
 		if rules[i].Layer != rules[j].Layer {
 			return rules[i].Layer < rules[j].Layer
 		}
+		if shortNum(rules[i].ShortID) != shortNum(rules[j].ShortID) {
+			return shortNum(rules[i].ShortID) < shortNum(rules[j].ShortID)
+		}
 		if rules[i].CreatedAt != rules[j].CreatedAt {
 			return rules[i].CreatedAt < rules[j].CreatedAt
 		}
@@ -781,6 +1012,16 @@ func (s *Service) RulesFor(ctx context.Context, path, taskID string) (RulesResul
 			res.Warnings = append(res.Warnings, fmt.Sprintf(
 				"decision %s (%s) is provisional: placeholder until its layer is decided properly", shortLabel(d), d.Title))
 		}
+	}
+	conflicts, err := s.conflictWarningsFor(rules)
+	if err != nil {
+		return RulesResult{}, err
+	}
+	if len(conflicts) <= 3 {
+		res.Warnings = append(res.Warnings, conflicts...)
+	} else {
+		res.Warnings = append(res.Warnings, fmt.Sprintf(
+			"%d possible-conflict pairs among governing decisions (same layer, overlapping scopes, no relation); list them with `trace decisions conflicts`, record relations for pairs that compose", len(conflicts)))
 	}
 	// Pending proposals that would supersede a governing decision.
 	for _, r := range rels {
@@ -827,9 +1068,9 @@ func (s *Service) DecisionTree(ctx context.Context) ([]DecisionTreeNode, error) 
 	children := map[string][]store.Decision{}
 	var roots []store.Decision
 	for _, d := range all {
-		if d.ParentID != "" && ids[d.ParentID] && d.Lifecycle != store.LifecycleSuperseded {
+		if d.ParentID != "" && ids[d.ParentID] && d.Lifecycle != store.LifecycleSuperseded && d.Lifecycle != store.LifecycleRetired {
 			children[d.ParentID] = append(children[d.ParentID], d)
-		} else if d.Lifecycle != store.LifecycleSuperseded && d.Lifecycle != store.LifecycleRejected {
+		} else if d.Lifecycle != store.LifecycleSuperseded && d.Lifecycle != store.LifecycleRejected && d.Lifecycle != store.LifecycleRetired {
 			roots = append(roots, d)
 		}
 	}
@@ -878,6 +1119,9 @@ func (s *Service) CoreRules(ctx context.Context) ([]DecisionView, error) {
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Layer != out[j].Layer {
 			return out[i].Layer < out[j].Layer
+		}
+		if shortNum(out[i].ShortID) != shortNum(out[j].ShortID) {
+			return shortNum(out[i].ShortID) < shortNum(out[j].ShortID)
 		}
 		if out[i].CreatedAt != out[j].CreatedAt {
 			return out[i].CreatedAt < out[j].CreatedAt

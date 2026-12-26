@@ -45,22 +45,22 @@ change decisions via `trace decide`/`trace propose` and regenerate.
 Accepted decisions bind like rules. Never silently drift from one:
 propose a change with why instead. Full packet: `trace rules --for <path>`.
 
-- **Strip before fix, gate only** (layer 0, authority=user)
+- **D4 Strip before fix, gate only** (layer 0, authority=user)
   Rule: Remove sideways subsystems before adding features; from loop machinery keep only the gate
   Why: Direction had drifted; smaller sharper core
   Applies to: **
 
-- **Binding but changeable decisions** (layer 0, authority=user)
+- **D5 Binding but changeable decisions** (layer 0, authority=user)
   Rule: Accepted decisions bind; change only via successor with why, at the authority level of the decision; silent drift is the failure mode
   Why: Many decisions change during a project; agents must know why
   Applies to: **
 
-- **Decision governance, not knowledge graph** (layer 0, authority=user)
+- **D6 Decision governance, not knowledge graph** (layer 0, authority=user)
   Rule: No general retrieval/entity-soup features; graph is substrate for applies_to and impact only
   Why: Ali intent: record layered decisions, agents follow them like rules
   Applies to: **
 
-- **Recorder explicit** (layer 1, authority=user)
+- **D2 Recorder explicit** (layer 1, authority=user)
   Rule: Trace records only reported actions; never claim capture of unreported tool calls or transcripts
   Why: Honesty of flight recorder surface
   Applies to: cmd/**, internal/domain/**

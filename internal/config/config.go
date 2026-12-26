@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,6 +35,15 @@ type Config struct {
 	// built-in rule (user decider → user; agent layer 0 → user,
 	// deeper → agent).
 	DefaultAuthority string `json:"default_authority,omitempty"`
+	// UserPublicKey is the base64 ed25519 public key whose private
+	// half must sign user-authority actions (trace auth keygen).
+	// Safe to commit with the config; empty = claim mode (actor
+	// strings unverified).
+	UserPublicKey string `json:"user_public_key,omitempty"`
+	// UserKeyPath optionally points at the private key file for
+	// transparent CLI signing (default ~/.config/trace/user.key,
+	// TRACE_USER_KEY env wins). Never commit the private key.
+	UserKeyPath string `json:"user_key_path,omitempty"`
 }
 
 // Path returns the config file path for a project root.
@@ -61,7 +71,7 @@ func Load(projectRoot string) (cfg Config, exists bool, err error) {
 		if errors.As(err, &syn) {
 			return Config{}, true, fmt.Errorf("config: %s: malformed JSON: %v", path, err)
 		}
-		return Config{}, true, fmt.Errorf("config: %s: %v (fields: actor, default_applies_to, default_authority, enforce)", path, err)
+		return Config{}, true, fmt.Errorf("config: %s: %v (fields: actor, default_applies_to, default_authority, enforce, user_public_key, user_key_path)", path, err)
 	}
 	if dec.More() {
 		return Config{}, true, fmt.Errorf("config: %s: trailing data after JSON object", path)
@@ -88,6 +98,12 @@ func (c Config) validate(path string) error {
 	case "", "user", "agent", "provisional":
 	default:
 		return fmt.Errorf("config: %s: field \"default_authority\": %q must be user|agent|provisional", path, c.DefaultAuthority)
+	}
+	if strings.TrimSpace(c.UserPublicKey) != "" {
+		raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(c.UserPublicKey))
+		if err != nil || len(raw) != 32 {
+			return fmt.Errorf("config: %s: field \"user_public_key\": must be base64 ed25519 public key (32 bytes); see trace auth keygen", path)
+		}
 	}
 	for i, p := range c.DefaultAppliesTo {
 		if strings.TrimSpace(p) == "" {
@@ -135,6 +151,10 @@ func SetField(projectRoot, field, value string) (Config, error) {
 		cfg.DefaultAuthority = strings.ToLower(value)
 	case "enforce":
 		cfg.Enforce = strings.ToLower(value)
+	case "user_public_key":
+		cfg.UserPublicKey = value
+	case "user_key_path":
+		cfg.UserKeyPath = value
 	case "default_applies_to":
 		cfg.DefaultAppliesTo = nil
 		if value != "" {
@@ -147,7 +167,7 @@ func SetField(projectRoot, field, value string) (Config, error) {
 			}
 		}
 	default:
-		return Config{}, fmt.Errorf("config: unknown field %q (want actor|default_applies_to|default_authority|enforce)", field)
+		return Config{}, fmt.Errorf("config: unknown field %q (want actor|default_applies_to|default_authority|enforce|user_public_key|user_key_path)", field)
 	}
 	if err := Save(projectRoot, cfg); err != nil {
 		return Config{}, err

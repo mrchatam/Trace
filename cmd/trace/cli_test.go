@@ -987,7 +987,7 @@ func TestMigrateBackupAuthCLI(t *testing.T) {
 	out := captureStdout(t, func() int {
 		return run([]string{"-C", dir, "migrate", "status"})
 	})
-	if !strings.Contains(out, "embed_expected=31") || !strings.Contains(out, "max_applied=31") {
+	if !strings.Contains(out, "embed_expected=32") || !strings.Contains(out, "max_applied=32") {
 		t.Fatalf("migrate status: %q", out)
 	}
 
@@ -1977,9 +1977,21 @@ func TestSeedExportRoundTrip(t *testing.T) {
 		t.Fatalf("seed import: %d", code)
 	}
 
-	exported := captureStdout(t, func() int {
+	// Events travel by default now; denied-surface assertions run
+	// against --no-events (event payloads legitimately mention
+	// history such as review links).
+	withEvents := captureStdout(t, func() int {
 		return run([]string{"-C", dir, "seed", "export"})
 	})
+	if !strings.Contains(withEvents, `"events"`) {
+		t.Fatalf("default export must include events: %s", withEvents)
+	}
+	exported := captureStdout(t, func() int {
+		return run([]string{"-C", dir, "seed", "export", "--no-events"})
+	})
+	if strings.Contains(exported, `"events"`) {
+		t.Fatalf("--no-events export leaked events: %s", exported)
+	}
 
 	dir2 := t.TempDir()
 	if code := run([]string{"-C", dir2, "init"}); code != exitOK {
@@ -2050,9 +2062,18 @@ func TestSeedExportOmitsDeniedSurfaces(t *testing.T) {
 		t.Fatalf("review create: %d", code)
 	}
 
-	exported := captureStdout(t, func() int {
+	withEvents := captureStdout(t, func() int {
 		return run([]string{"-C", dir, "seed", "export"})
 	})
+	if !strings.Contains(withEvents, `"events"`) {
+		t.Fatalf("default export must include events: %s", withEvents)
+	}
+	exported := captureStdout(t, func() int {
+		return run([]string{"-C", dir, "seed", "export", "--no-events"})
+	})
+	if strings.Contains(exported, `"events"`) {
+		t.Fatalf("--no-events export leaked events: %s", exported)
+	}
 	if strings.Contains(exported, `"transitions"`) {
 		t.Fatalf("export must omit transitions key: %s", exported)
 	}

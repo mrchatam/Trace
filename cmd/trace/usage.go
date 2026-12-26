@@ -83,13 +83,13 @@ DONE needs a linked Review PASS + --as-operator, or --allow-done.
 	"impact walk":                  `usage: trace impact walk --seed file:<id>|symbol:<id> [--depth 1|2]`,
 	"seed": `usage: trace seed import <file>
        trace seed export [-o <file>] [--strict] [--enforce] [--task <ref>]
-                         [--include-events]
+                         [--no-events]
 Portable seed graph JSON v1 (recommended commit path: trace/graph.json).`,
 	"seed import": `usage: trace seed import <file>
 Import seed JSON v1 through domain APIs. Relative <file> resolves under
 the project root.`,
 	"seed export": `usage: trace seed export [-o <file>] [--strict] [--enforce]
-         [--task <ref>] [--include-events]
+         [--task <ref>] [--no-events]
 Export seed JSON v1 to stdout or -o. --strict validates export honesty;
 --enforce requires --strict and blocks the write on violation.`,
 	"tasks": `usage: trace tasks [--goal <ref>] [--work-state <state>]…

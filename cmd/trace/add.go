@@ -57,7 +57,11 @@ func cmdAdd(root string, args []string) int {
 		return exitFail
 	}
 	defer st.Close()
-	svc := domain.New(st)
+	svc, err := domain.NewForProject(st, abs)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "add: %v\n", err)
+		return exitFail
+	}
 	ctx := context.Background()
 
 	var outID, outType, outShortID string
@@ -90,9 +94,16 @@ func cmdAdd(root string, args []string) int {
 			g := *goalID
 			gid = &g
 		}
+		actor := *by
+		if actor == "" {
+			if cfg, code := loadCaptureConfig(root, "add task"); code == exitOK {
+				actor = cfg.Actor
+			}
+		}
 		t, err := svc.CreateTask(ctx, domain.TaskInput{
 			ID: *id, GoalID: gid, Title: *title, Body: *body,
 			SourceType: *sourceType, Confidence: *confidence, Status: *status,
+			Actor: actor,
 			// WorkState omitted → PENDING; use transition for DONE
 		})
 		if err != nil {
@@ -124,6 +135,9 @@ func cmdAdd(root string, args []string) int {
 			return code
 		}
 		in.Actor, in.Authority, in.AppliesTo = cfg.ApplyDecisionDefaults(in.Actor, in.Authority, in.AppliesTo)
+		in.Proof = signUserAction(root, domain.UserAction{
+			Action: "decide", Actor: in.Actor, Title: in.Title, Rule: in.Rule, Why: in.Why,
+		})
 		d, err := svc.Decide(ctx, in)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "add: %v\n", err)

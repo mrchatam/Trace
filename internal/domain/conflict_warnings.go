@@ -1,0 +1,227 @@
+package domain
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/mrchatam/Trace/internal/store"
+)
+
+// Semantic conflict warnings v1 (deterministic, no NLP).
+//
+// Two accepted decisions at the same layer whose applies_to scopes
+// overlap, with no ancestor relation and no constrains/refines/
+// conflicts_with edge between them, may be silently contradicting
+// each other: both govern the same paths and nothing records how
+// they relate. Trace cannot judge whether the rule texts actually
+// contradict (that needs a human/LLM reading both), so this is a
+// warning, never a block: it names the pair and the overlapping
+// patterns so the author can add a relation, narrow a scope, or
+// confirm they compose.
+//
+// Overlap is decided by witness paths: each glob is instantiated to
+// a concrete path (** → x, * → x, ? → x) and tested against the
+// other glob with the same matcher rules use. This is sound for the
+// common shapes (prefix dirs, **, basename patterns) and may miss
+// exotic overlaps (e.g. a/*/c vs a/b/* witnesses a/x/c and a/b/x
+// match neither) — documented, deterministic, no false blocks.
+
+// ScopesOverlap reports whether two applies_to globs can govern a
+// common path, by witness instantiation.
+func ScopesOverlap(a, b string) bool {
+	if a == b {
+		return true
+	}
+	return store.MatchPathGlob(a, globWitness(b)) || store.MatchPathGlob(b, globWitness(a))
+}
+
+func globWitness(pattern string) string {
+	segs := strings.Split(strings.Trim(pattern, "/"), "/")
+	for i, seg := range segs {
+		switch {
+		case seg == "**":
+			segs[i] = "x"
+		case strings.ContainsAny(seg, "*?"):
+			r := strings.NewReplacer("*", "x", "?", "x")
+			segs[i] = r.Replace(seg)
+		}
+	}
+	return strings.Join(segs, "/")
+}
+
+// conflictWarningsFor returns overlap warnings among the given
+// accepted decisions (already filtered by caller to a governing set
+// or all accepted). Deterministic order: by short id pair.
+func (s *Service) conflictWarningsFor(decisions []store.Decision) ([]string, error) {
+	if len(decisions) < 2 {
+		return nil, nil
+	}
+	scopes, err := s.store.ListDecisionScopes()
+	if err != nil {
+		return nil, err
+	}
+	scopesBy := map[string][]string{}
+	for _, sc := range scopes {
+		scopesBy[sc.DecisionID] = append(scopesBy[sc.DecisionID], sc.Pattern)
+	}
+	rels, err := s.store.ListDecisionRelations()
+	if err != nil {
+		return nil, err
+	}
+	related := map[string]bool{}
+	for _, r := range rels {
+		switch r.Kind {
+		case store.RelKindConstrains, store.RelKindRefines, store.RelKindConflictsWith, store.RelKindDependsOn:
+			related[r.FromID+"\x00"+r.ToID] = true
+			related[r.ToID+"\x00"+r.FromID] = true
+		}
+	}
+	all, err := s.store.ListDecisions()
+	if err != nil {
+		return nil, err
+	}
+	byID := map[string]store.Decision{}
+	for _, d := range all {
+		byID[d.ID] = d
+	}
+	isAncestor := func(a, b store.Decision) bool {
+		seen := map[string]bool{}
+		for cur := b; cur.ParentID != "" && !seen[cur.ParentID]; {
+			seen[cur.ParentID] = true
+			if cur.ParentID == a.ID {
+				return true
+			}
+			parent, ok := byID[cur.ParentID]
+			if !ok {
+				return false
+			}
+			cur = parent
+		}
+		return false
+	}
+	sorted := append([]store.Decision(nil), decisions...)
+	sort.Slice(sorted, func(i, j int) bool { return shortLabel(sorted[i]) < shortLabel(sorted[j]) })
+	var warnings []string
+	for i := 0; i < len(sorted); i++ {
+		for j := i + 1; j < len(sorted); j++ {
+			a, b := sorted[i], sorted[j]
+			if a.Lifecycle != store.LifecycleAccepted || b.Lifecycle != store.LifecycleAccepted {
+				continue
+			}
+			if a.Layer != b.Layer {
+				continue // different layers compose by design (ancestors first)
+			}
+			if related[a.ID+"\x00"+b.ID] || isAncestor(a, b) || isAncestor(b, a) {
+				continue
+			}
+			var overlaps []string
+			for _, pa := range scopesBy[a.ID] {
+				for _, pb := range scopesBy[b.ID] {
+					if ScopesOverlap(pa, pb) {
+						overlaps = append(overlaps, pa+" ∩ "+pb)
+					}
+				}
+			}
+			if len(overlaps) == 0 {
+				continue
+			}
+			sort.Strings(overlaps)
+			warnings = append(warnings, fmt.Sprintf(
+				"possible conflict: %s (%s) and %s (%s) are both accepted at layer %d with overlapping scopes (%s) and no relation between them; if they compose, record a constrains/refines relation, else narrow a scope or supersede one",
+				shortLabel(a), a.Title, shortLabel(b), b.Title, a.Layer, strings.Join(overlaps, ", ")))
+		}
+	}
+	return warnings, nil
+}
+
+// conflictWarningsInvolving returns warnings for one decision against
+// all other accepted decisions (decide/accept/supersede surface).
+func (s *Service) conflictWarningsInvolving(d store.Decision) ([]string, error) {
+	if d.Lifecycle != store.LifecycleAccepted {
+		return nil, nil
+	}
+	all, err := s.store.ListDecisions()
+	if err != nil {
+		return nil, err
+	}
+	warnings, err := s.conflictWarningsFor(all)
+	if err != nil {
+		return nil, err
+	}
+	label := shortLabel(d)
+	var out []string
+	for _, w := range warnings {
+		if strings.Contains(w, " "+label+" (") || strings.Contains(w, "and "+label+" (") {
+			out = append(out, w)
+		}
+	}
+	return out, nil
+}
+
+// AddDecisionRelation records a typed relation between two existing
+// decisions — the remedy a possible-conflict warning points at when
+// the pair does compose. Audited (decision.related). Touching a
+// user-authority decision requires the user (signed when identity
+// is enforced): silencing a warning about a user rule is itself a
+// governance act.
+func (s *Service) AddDecisionRelation(ctx context.Context, fromRef, kind, toRef, actor, why string) error {
+	if !validRelationKind(kind) {
+		return &ErrValidation{Msg: fmt.Sprintf("relate: kind %q must be refines|constrains|depends_on|conflicts_with|supersedes", kind)}
+	}
+	fromID, err := s.resolve(EntityDecision, fromRef)
+	if err != nil {
+		return err
+	}
+	toID, err := s.resolve(EntityDecision, toRef)
+	if err != nil {
+		return err
+	}
+	if fromID == toID {
+		return &ErrValidation{Msg: "relate: a decision cannot relate to itself"}
+	}
+	from, err := s.store.GetDecision(fromID)
+	if err != nil {
+		return err
+	}
+	to, err := s.store.GetDecision(toID)
+	if err != nil {
+		return err
+	}
+	if from.ChangeAuthority == store.AuthorityUser || to.ChangeAuthority == store.AuthorityUser {
+		if !IsUserActor(actor) {
+			return &ErrAuthority{DecisionID: from.ID, Authority: store.AuthorityUser, Actor: actor,
+				Msg: fmt.Sprintf("relate: %s/%s touches a user-authority decision; actor %q may not record the relation", shortLabel(from), shortLabel(to), actor)}
+		}
+		if err := s.requireUserProof(UserAction{
+			Action: "relate", Actor: actor, Target: fromRef, Why: why,
+			Extra: kind + " " + toRef,
+		}, proofFrom(ctx, "")); err != nil {
+			return err
+		}
+	}
+	return s.store.WithTx(func(stx *store.Store) error {
+		if err := stx.InsertDecisionRelation(store.DecisionRelation{
+			FromID: fromID, ToID: toID, Kind: kind,
+		}); err != nil {
+			return err
+		}
+		return s.withStore(stx).appendDecisionEvent("decision.related", from, actor, map[string]any{
+			"kind": kind, "to": toID, "why": why,
+		})
+	})
+}
+
+// ConflictWarnings lists every possible-conflict pair among accepted
+// decisions (trace decisions conflicts). Decide/accept surface the
+// pairs involving the new decision in full; rules/gate packets
+// summarize beyond a few pairs so the warning stays signal, not
+// wallpaper on every edit.
+func (s *Service) ConflictWarnings() ([]string, error) {
+	all, err := s.store.ListDecisions()
+	if err != nil {
+		return nil, err
+	}
+	return s.conflictWarningsFor(all)
+}

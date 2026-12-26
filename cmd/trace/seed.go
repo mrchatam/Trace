@@ -45,7 +45,7 @@ var seedImportAllowedKeys = map[string]bool{
 
 func cmdSeed(root string, args []string) int {
 	if len(args) < 1 {
-		fmt.Fprintf(os.Stderr, "usage: trace seed import [--merge] <file> | trace seed export [-o <file>] [--strict] [--enforce] [--task <id>] [--include-events]\n")
+		fmt.Fprintf(os.Stderr, "usage: trace seed import [--merge] <file> | trace seed export [-o <file>] [--strict] [--enforce] [--task <id>] [--no-events]\n")
 		return exitUsage
 	}
 	switch args[0] {
@@ -54,7 +54,7 @@ func cmdSeed(root string, args []string) int {
 	case "export":
 		return cmdSeedExport(root, args[1:])
 	default:
-		fmt.Fprintf(os.Stderr, "usage: trace seed import [--merge] <file> | trace seed export [-o <file>] [--strict] [--enforce] [--task <id>] [--include-events]\n")
+		fmt.Fprintf(os.Stderr, "usage: trace seed import [--merge] <file> | trace seed export [-o <file>] [--strict] [--enforce] [--task <id>] [--no-events]\n")
 		return exitUsage
 	}
 }
@@ -150,7 +150,11 @@ func cmdSeedExport(root string, args []string) int {
 	strict := fs.Bool("strict", false, "Validate export honesty before write")
 	enforce := fs.Bool("enforce", false, "Fail closed on strict violations (requires --strict)")
 	taskFilter := fs.String("task", "", "Evaluate export gate for one task only (optional)")
-	includeEvents := fs.Bool("include-events", false, "Include flight-recorder history (events) in the export")
+	// Flight-recorder history travels by default: a clone without
+	// events loses why decisions changed. --no-events opts out
+	// (e.g. payloads may carry sensitive summaries).
+	includeEvents := fs.Bool("include-events", true, "Include flight-recorder history (events) in the export (default)")
+	noEvents := fs.Bool("no-events", false, "Omit flight-recorder history from the export")
 	args = flagsFirst(args, map[string]bool{
 		"o": true, "task": true,
 	})
@@ -158,12 +162,12 @@ func cmdSeedExport(root string, args []string) int {
 		return exitUsage
 	}
 	if *enforce && !*strict {
-		fmt.Fprintf(os.Stderr, "usage: trace seed export [-o <file>] [--strict] [--enforce] [--task <id>] [--include-events]\n")
+		fmt.Fprintf(os.Stderr, "usage: trace seed export [-o <file>] [--strict] [--enforce] [--task <id>] [--no-events]\n")
 		fmt.Fprintf(os.Stderr, "seed export: --enforce requires --strict\n")
 		return exitUsage
 	}
 	if fs.NArg() != 0 {
-		fmt.Fprintf(os.Stderr, "usage: trace seed export [-o <file>] [--strict] [--enforce] [--task <id>] [--include-events]\n")
+		fmt.Fprintf(os.Stderr, "usage: trace seed export [-o <file>] [--strict] [--enforce] [--task <id>] [--no-events]\n")
 		return exitUsage
 	}
 
@@ -180,7 +184,7 @@ func cmdSeedExport(root string, args []string) int {
 	defer st.Close()
 	ctx := context.Background()
 
-	doc, err := domain.BuildSeedDocument(ctx, st, domain.ExportOpts{ProjectRoot: abs, IncludeEvents: *includeEvents})
+	doc, err := domain.BuildSeedDocument(ctx, st, domain.ExportOpts{ProjectRoot: abs, IncludeEvents: *includeEvents && !*noEvents})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "seed: export: %v\n", err)
 		return exitFail

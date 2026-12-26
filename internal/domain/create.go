@@ -55,6 +55,7 @@ type TaskInput struct {
 	Status         string
 	WorkState      string
 	LastVerifiedAt *string
+	Actor          string // recorded on entity.created event when set
 }
 
 // DiscoveryInput creates a Discovery.
@@ -94,7 +95,15 @@ func applyProvenance(title, sourceType, status string) (string, string, error) {
 }
 
 func (s *Service) appendCreated(entityType, entityID, title string) error {
-	payload, _ := json.Marshal(map[string]string{"title": title})
+	return s.appendCreatedBy(entityType, entityID, title, "")
+}
+
+func (s *Service) appendCreatedBy(entityType, entityID, title, actor string) error {
+	fields := map[string]string{"title": title}
+	if strings.TrimSpace(actor) != "" {
+		fields["actor"] = strings.TrimSpace(actor)
+	}
+	payload, _ := json.Marshal(fields)
 	_, err := s.store.AppendEvent(store.Event{
 		Type:        EventEntityCreated,
 		EntityType:  entityType,
@@ -301,7 +310,7 @@ func (s *Service) CreateTask(ctx context.Context, in TaskInput) (store.Task, err
 				return err
 			}
 		}
-		return tx.appendCreated(EntityTask, t.ID, t.Title)
+		return tx.appendCreatedBy(EntityTask, t.ID, t.Title, in.Actor)
 	})
 	if err != nil {
 		return store.Task{}, err

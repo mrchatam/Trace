@@ -43,8 +43,23 @@ store assigns a fresh one and reports the remap in the import summary).
 An agent cannot directly supersede a user-authority decision, and
 cannot mint one either (it gets a proposal). When a decision changes,
 its descendants are flagged `needs_review` and the gate blocks edits
-under them until re-confirmed. Actor (`--by`) is a claimed string,
-not verified identity: `user`/`user:<name>` claims the user.
+under them until re-confirmed. A decision that no longer applies is
+retired (`trace decisions retire --why …`: leaves rules/core/gate,
+history kept); a mis-filed layer moves with the audited
+`trace decisions relayer`.
+
+Actor (`--by`) is a claimed string by default (`user`/`user:<name>`
+claims the user) — claim mode, fine for a solo checkout. Run
+`trace auth keygen` to enforce identity: it creates an ed25519
+keypair (private key at `~/.config/trace/user.key`, 0600, never in
+the repo; public key in `.trace/config.json` — commit the config so
+clones enforce it). From then on, user-authority actions (minting,
+superseding, retiring, re-layering, accepting/rejecting proposals
+that touch one) require a signature, signed transparently by the
+CLI/MCP when the key is available (`TRACE_USER_KEY` points at it);
+an unsigned `--by user` is rejected and agents propose instead.
+Whoever holds the private key is the user — harness identity, not
+PKI.
 
 ## Install
 
@@ -209,8 +224,9 @@ trace context <task-id>
 ```
 
 After `seed import`, tasks are **PENDING** (default export omits
-reviews, transitions, and task `work_state`). Recorder history is
-exported only with `seed export --include-events`.
+reviews, transitions, and task `work_state`). Recorder history (events) is exported by default — a clone without
+it loses why decisions changed; opt out with
+`seed export --no-events` when payloads carry sensitive summaries.
 
 Plain `seed import` upserts: a record whose UUID already exists
 replaces the stored row. To union a seed into a store that has its own

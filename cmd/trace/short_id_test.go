@@ -67,8 +67,9 @@ func TestCLIShortIDsSmoke(t *testing.T) {
 	tree := captureStdout(t, func() int {
 		return run([]string{"-C", dir, "decisions"})
 	})
-	if !strings.Contains(tree, "D1 Root rule") || !strings.Contains(tree, decID) {
-		t.Fatalf("tree missing D1+uuid: %s", tree)
+	// Short id is the human handle; UUID is --json-only.
+	if !strings.Contains(tree, "D1 Root rule") || strings.Contains(tree, decID) {
+		t.Fatalf("tree must show D1 without uuid: %s", tree)
 	}
 	tasks := captureStdout(t, func() int {
 		return run([]string{"-C", dir, "tasks", "--goal", "G1"})
