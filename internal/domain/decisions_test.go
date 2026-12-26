@@ -1,0 +1,238 @@
+package domain
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/mrchatam/Trace/internal/store"
+)
+
+func newGovernanceService(t *testing.T) *Service {
+	t.Helper()
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { st.Close() })
+	return New(st)
+}
+
+// Portfolio / unified-auth scenario from the intent spec, end to end.
+func TestDecisionGovernanceUnifiedAuth(t *testing.T) {
+	ctx := context.Background()
+	svc := newGovernanceService(t)
+
+	d1, err := svc.Decide(ctx, DecideInput{
+		Title: "Multi-page portfolio", Rule: "Portfolio is multi-page, not a landing page",
+		Why: "case studies need room", Actor: "user:ali",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d1.Lifecycle != store.LifecycleAccepted || d1.ChangeAuthority != store.AuthorityUser || d1.Layer != 0 {
+		t.Fatalf("d1 = %+v, want accepted/user/layer0", d1)
+	}
+	d2, err := svc.Decide(ctx, DecideInput{
+		Title: "Pages: home, work, about, contact", ParentID: d1.ID, Actor: "user:ali",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d2.Layer != 1 {
+		t.Fatalf("d2 layer=%d want 1", d2.Layer)
+	}
+	auth, err := svc.Decide(ctx, DecideInput{
+		Title:     "Unified auth, all hierarchies",
+		Rule:      "One signup/login for all roles; roles are permissions, never separate auth flows",
+		Why:       "one identity system",
+		ParentID:  d1.ID,
+		Authority: "user",
+		AppliesTo: []string{"auth/**", "app/**/signup*", "app/**/login*"},
+		Actor:     "user:ali",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin, err := svc.Decide(ctx, DecideInput{
+		Title: "Admin area is a role-gated route group", ParentID: auth.ID,
+		Rule: "Admin UI lives behind role checks on the unified session", Actor: "agent:claude",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Rules for an admin signup path: auth decision governs, ancestors first.
+	res, err := svc.RulesFor(ctx, "app/admin/signup/page.tsx", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Rules) != 2 || res.Rules[0].ID != d1.ID || res.Rules[1].ID != auth.ID {
+		t.Fatalf("rules = %+v, want [d1 auth] ancestors-first", res.Rules)
+	}
+
+	// Agent cannot directly supersede a user-authority decision.
+	_, err = svc.Supersede(ctx, ChangeInput{
+		DecisionID: auth.ID, Title: "Separate admin SSO", Why: "client wants SAML", Actor: "agent:claude",
+	})
+	var authErr *ErrAuthority
+	if !errors.As(err, &authErr) {
+		t.Fatalf("direct supersede err=%v, want ErrAuthority", err)
+	}
+
+	// Agent proposes; old rule still binds; proposal visible in rules packet.
+	prop, err := svc.ProposeChange(ctx, ChangeInput{
+		DecisionID: auth.ID, Title: "Separate admin auth via SSO",
+		Rule: "Admins authenticate via enterprise SSO; users via unified auth",
+		Why:  "enterprise client requires SAML for admins", Trigger: "changed_requirement",
+		Actor: "agent:claude",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prop.Lifecycle != store.LifecycleProposed {
+		t.Fatalf("prop lifecycle=%s", prop.Lifecycle)
+	}
+	res, err = svc.RulesFor(ctx, "app/admin/signup/page.tsx", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Pending) != 1 || res.Pending[0].ID != prop.ID {
+		t.Fatalf("pending = %+v", res.Pending)
+	}
+	stillAuth := false
+	for _, r := range res.Rules {
+		if r.ID == auth.ID {
+			stillAuth = true
+		}
+	}
+	if !stillAuth {
+		t.Fatal("old rule must keep binding while proposal pending")
+	}
+
+	// Agent cannot accept its own proposal against a user decision.
+	if _, err := svc.AcceptProposal(ctx, prop.ID, "agent:claude", ""); !errors.As(err, &authErr) {
+		t.Fatalf("agent accept err=%v want ErrAuthority", err)
+	}
+
+	// User accepts: successor binds, old superseded, descendant flagged.
+	accepted, err := svc.AcceptProposal(ctx, prop.ID, "user:ali", "client requirement confirmed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if accepted.Lifecycle != store.LifecycleAccepted {
+		t.Fatalf("accepted lifecycle=%s", accepted.Lifecycle)
+	}
+	old, err := svc.store.GetDecision(auth.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if old.Lifecycle != store.LifecycleSuperseded || old.SupersededByID != prop.ID {
+		t.Fatalf("old = %+v", old)
+	}
+	adminNow, err := svc.store.GetDecision(admin.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !adminNow.NeedsReview {
+		t.Fatal("descendant must be flagged needs_review")
+	}
+	if adminNow.ParentID != prop.ID {
+		t.Fatalf("descendant re-parented to %s, want successor %s", adminNow.ParentID, prop.ID)
+	}
+
+	// Timeline shows why.
+	events, err := svc.Timeline(ctx, TimelineInput{EntityType: EntityDecision, EntityID: auth.ID, Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundSuperseded := false
+	for _, e := range events {
+		if e.Type == EventDecisionSuperseded && strings.Contains(string(e.Payload), "client requirement") {
+			foundSuperseded = true
+		}
+	}
+	if !foundSuperseded {
+		t.Fatalf("timeline missing decision.superseded with why: %+v", events)
+	}
+
+	// Re-confirm clears the flag.
+	if _, err := svc.ReconfirmDecision(ctx, admin.ID, "agent:claude"); err != nil {
+		t.Fatal(err)
+	}
+	adminNow, _ = svc.store.GetDecision(admin.ID)
+	if adminNow.NeedsReview {
+		t.Fatal("needs_review not cleared")
+	}
+}
+
+func TestDecisionAuthorityMatrix(t *testing.T) {
+	ctx := context.Background()
+	svc := newGovernanceService(t)
+
+	// Agent minting a user-authority decision gets a proposal.
+	d, err := svc.Decide(ctx, DecideInput{Title: "Postgres", Authority: "user", Actor: "agent:x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Lifecycle != store.LifecycleProposed {
+		t.Fatalf("agent-minted user decision lifecycle=%s want proposed", d.Lifecycle)
+	}
+	// Reject path records and stands.
+	if _, err := svc.RejectProposal(ctx, d.ID, "user:ali", "not now"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Agent-authority decision: agent may supersede directly, why required.
+	a, err := svc.Decide(ctx, DecideInput{
+		Title: "Component structure", Authority: "agent", Actor: "agent:x",
+		AppliesTo: []string{"src/components/**"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Supersede(ctx, ChangeInput{DecisionID: a.ID, Actor: "agent:x"}); err == nil {
+		t.Fatal("supersede without why must fail")
+	}
+	succ, err := svc.Supersede(ctx, ChangeInput{
+		DecisionID: a.ID, Title: "Component structure v2", Why: "better judgement", Actor: "agent:x",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if succ.Lifecycle != store.LifecycleAccepted {
+		t.Fatalf("succ lifecycle=%s", succ.Lifecycle)
+	}
+	res, err := svc.RulesFor(ctx, "src/components/Button.tsx", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Rules) != 1 || res.Rules[0].ID != succ.ID {
+		t.Fatalf("rules after supersede = %+v", res.Rules)
+	}
+
+	// Provisional: flagged in tree + rules warnings.
+	p, err := svc.Decide(ctx, DecideInput{
+		Title: "Blue-ish palette", Authority: "provisional", Actor: "agent:x",
+		AppliesTo: []string{"src/styles/**"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err = svc.RulesFor(ctx, "src/styles/theme.css", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Warnings) == 0 || !strings.Contains(res.Warnings[0], "provisional") {
+		t.Fatalf("warnings=%v", res.Warnings)
+	}
+	_ = p
+	tree, err := svc.DecisionTree(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tree) == 0 {
+		t.Fatal("empty tree")
+	}
+}
