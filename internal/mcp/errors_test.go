@@ -92,12 +92,6 @@ func TestToolErrorsNeverLeakDriverText(t *testing.T) {
 			_, _, err := tracemcp.CallContext(srv, ctx, tracemcp.ContextInput{TaskID: missing})
 			return err
 		}},
-		{"trace_plan deep", func() error {
-			_, _, err := tracemcp.CallPlan(srv, ctx, tracemcp.PlanInput{
-				Action: "deep", GoalID: missing,
-			})
-			return err
-		}},
 		{"trace_impact finding list", func() error {
 			_, _, err := tracemcp.CallImpact(srv, ctx, tracemcp.ImpactInput{
 				Action: "finding", Op: "list", Decision: missing,

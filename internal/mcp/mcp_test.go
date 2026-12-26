@@ -13,9 +13,7 @@ import (
 
 	"github.com/mrchatam/Trace/internal/compiler"
 	"github.com/mrchatam/Trace/internal/domain"
-	"github.com/mrchatam/Trace/internal/gate"
 	tracemcp "github.com/mrchatam/Trace/internal/mcp"
-	"github.com/mrchatam/Trace/internal/planner"
 	"github.com/mrchatam/Trace/internal/retrieval"
 	"github.com/mrchatam/Trace/internal/store"
 )
@@ -466,10 +464,10 @@ func TestToolNamesRegistered(t *testing.T) {
 		"trace_link", "trace_transition", "trace_review",
 		"trace_tasks", "trace_impact", "trace_version",
 		"trace_search", "trace_gate",
-		"trace_plan", "trace_explore",
+		"trace_explore",
 	}
-	if len(names) != 15 {
-		t.Fatalf("want 15 tools, got %d: %v", len(names), names)
+	if len(names) != 14 {
+		t.Fatalf("want 14 tools, got %d: %v", len(names), names)
 	}
 	for i, n := range want {
 		if names[i] != n {
@@ -490,7 +488,7 @@ func TestServerInstructionsNonEmpty(t *testing.T) {
 
 func TestServerInstructionsMoatLead(t *testing.T) {
 	instr := tracemcp.ServerInstructions()
-	moat := []string{"trace_tasks", "trace_context", "trace_gate", "trace_review", "trace_plan"}
+	moat := []string{"trace_tasks", "trace_context", "trace_gate", "trace_review"}
 	prev := -1
 	for _, tool := range moat {
 		idx := strings.Index(instr, tool)
@@ -543,7 +541,7 @@ func TestServerInstructionsExploreOptional(t *testing.T) {
 
 func TestServerInstructionsStaleHygiene(t *testing.T) {
 	instr := tracemcp.ServerInstructions()
-	for _, want := range []string{"trace_version", "9/15", "stale", "reload"} {
+	for _, want := range []string{"trace_version", "9/14", "stale", "reload"} {
 		if !strings.Contains(instr, want) {
 			t.Fatalf("instructions missing stale hygiene token %q", want)
 		}
@@ -697,39 +695,16 @@ func seedMCPGoalTaskPlan(t *testing.T, st *store.Store) (goalID, taskID string) 
 	t.Helper()
 	ctx := context.Background()
 	dsvc := domain.New(st)
-	psvc := planner.New(st)
-	g, err := dsvc.CreateGoal(ctx, domain.GoalInput{Title: "MCP loop goal"})
+	g, err := dsvc.CreateGoal(ctx, domain.GoalInput{Title: "MCP goal"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	task, err := dsvc.CreateTask(ctx, domain.TaskInput{Title: "MCP loop seed", GoalID: &g.ID})
+	task, err := dsvc.CreateTask(ctx, domain.TaskInput{Title: "MCP seed", GoalID: &g.ID})
 	if err != nil {
-		t.Fatal(err)
-	}
-	cp, err := psvc.CreateCoarsePlan(ctx, planner.CoarsePlanInput{
-		GoalID: g.ID,
-		Phases: []planner.PhaseInput{{
-			Title:  "Phase 1",
-			Scopes: []planner.ScopeInput{{Title: "Scope 1"}},
-		}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	scopeID := cp.Phases[0].Scopes[0].ID
-	if err := psvc.SetCurrentScope(ctx, g.ID, scopeID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := psvc.DeepPlan(ctx, planner.DeepPlanInput{
-		ScopeID:      scopeID,
-		ExitCriteria: []string{"packet ready"},
-		WorkItems:    []planner.WorkItem{{Title: "emit loop packet"}},
-	}); err != nil {
 		t.Fatal(err)
 	}
 	return g.ID, task.ID
 }
-
 func TestMCPGate(t *testing.T) {
 	dir := t.TempDir()
 	st, err := store.Open(dir)
@@ -924,10 +899,10 @@ func TestTraceVersion(t *testing.T) {
 	}
 }
 
-func TestRegisteredToolNames_IncludesTracePlan(t *testing.T) {
+func TestRegisteredToolNames_TailOrder(t *testing.T) {
 	names := tracemcp.RegisteredToolNames()
-	if len(names) != 15 {
-		t.Fatalf("want 15 tools, got %d", len(names))
+	if len(names) != 14 {
+		t.Fatalf("want 14 tools, got %d", len(names))
 	}
 	if names[len(names)-3] != "trace_explore" {
 		t.Fatalf("third-last tool=%q want trace_explore", names[len(names)-3])
@@ -940,17 +915,15 @@ func TestRegisteredToolNames_IncludesTracePlan(t *testing.T) {
 	}
 }
 
-func TestGreenfield_MCPPlanBootstrap_EditGatePasses(t *testing.T) {
+func TestMCPGatePassesWithoutPlan(t *testing.T) {
 	dir := t.TempDir()
 	st, err := store.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	st.Close()
-
 	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
 	ctx := context.Background()
-
 	addRes, _, err := callAdd(srv, ctx, tracemcp.AddInput{Kind: "goal", Title: "Greenfield goal"})
 	if err != nil {
 		t.Fatal(err)
@@ -961,65 +934,25 @@ func TestGreenfield_MCPPlanBootstrap_EditGatePasses(t *testing.T) {
 		t.Fatal(err)
 	}
 	taskID := mustOKID(t, mustText(t, addRes))
-
-	coarseRes, _, err := callPlan(srv, ctx, tracemcp.PlanInput{
-		Action: "create-coarse", GoalID: goalID, Phase: "Phase 1", Scope: "Scope 1",
-	})
-	if err != nil {
-		t.Fatalf("create-coarse: %v", err)
-	}
-	var coarse map[string]any
-	if err := json.Unmarshal([]byte(mustText(t, coarseRes)), &coarse); err != nil {
-		t.Fatal(err)
-	}
-	phases, _ := coarse["phases"].([]any)
-	if len(phases) == 0 {
-		t.Fatalf("no phases: %v", coarse)
-	}
-	phase0 := phases[0].(map[string]any)
-	scopes, _ := phase0["scopes"].([]any)
-	scopeID, _ := scopes[0].(map[string]any)["id"].(string)
-	if scopeID == "" {
-		t.Fatal("missing scope id")
-	}
-
-	if _, _, err := callPlan(srv, ctx, tracemcp.PlanInput{
-		Action: "set-current", GoalID: goalID, ScopeID: scopeID,
-	}); err != nil {
-		t.Fatalf("set-current: %v", err)
-	}
-	if _, _, err := callPlan(srv, ctx, tracemcp.PlanInput{
-		Action: "deep", ScopeID: scopeID, Exit: []string{"packet ready"}, Work: []string{"work"},
-	}); err != nil {
-		t.Fatalf("deep: %v", err)
-	}
-
-	st2, err := store.Open(dir)
+	res, _, err := callGate(srv, ctx, tracemcp.GateInput{TaskID: taskID, For: "edit"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st2.Close()
-	if _, err := st2.UpsertDeliberationState(store.DeliberationState{
-		TaskID: taskID, GoalID: goalID, CurrentPhase: "CRITIQUE", PlanCritiqued: true,
-	}); err != nil {
+	var got map[string]any
+	if err := json.Unmarshal([]byte(mustText(t, res)), &got); err != nil {
 		t.Fatal(err)
 	}
-	res, err := gate.Evaluate(ctx, st2, gate.Input{TaskID: taskID, For: gate.ForEdit})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !res.Allowed {
-		t.Fatalf("edit gate blocked: %+v", res.Violations)
+	if got["allowed"] != true {
+		t.Fatalf("edit gate must pass without any plan: %v", got)
 	}
 }
 
 func TestImportBoundaryMCPNoPlanImpactIndexTools(t *testing.T) {
 	hasImpact := false
-	hasPlan := false
 	for _, name := range tracemcp.RegisteredToolNames() {
 		switch name {
-		case "trace_plan":
-			hasPlan = true
+		case "trace_plan", "trace_loop":
+			t.Fatalf("removed tool registered: %s", name)
 		case "trace_index":
 			t.Fatalf("forbidden tool registered: %s", name)
 		case "trace_install", "trace_decide":
@@ -1036,9 +969,6 @@ func TestImportBoundaryMCPNoPlanImpactIndexTools(t *testing.T) {
 	}
 	if !hasImpact {
 		t.Fatal("trace_impact must be registered")
-	}
-	if !hasPlan {
-		t.Fatal("trace_plan must be registered")
 	}
 }
 
@@ -1134,9 +1064,6 @@ func callSearch(s *tracemcp.Server, ctx context.Context, in tracemcp.SearchInput
 }
 func callGate(s *tracemcp.Server, ctx context.Context, in tracemcp.GateInput) (any, any, error) {
 	return tracemcp.CallGate(s, ctx, in)
-}
-func callPlan(s *tracemcp.Server, ctx context.Context, in tracemcp.PlanInput) (any, any, error) {
-	return tracemcp.CallPlan(s, ctx, in)
 }
 func callExplore(s *tracemcp.Server, ctx context.Context, in tracemcp.ExploreInput) (any, any, error) {
 	return tracemcp.CallExplore(s, ctx, in)

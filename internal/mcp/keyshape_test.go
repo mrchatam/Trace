@@ -101,11 +101,6 @@ func TestNoToolResponseKeyContainsUppercase(t *testing.T) {
 				TaskID: fx.taskIDs[0], For: "edit",
 			})
 		}},
-		{"trace_plan show", func() (any, any, error) {
-			return tracemcp.CallPlan(srv, ctx, tracemcp.PlanInput{
-				Action: "show", GoalID: fx.goalID,
-			})
-		}},
 		{"trace_explore", func() (any, any, error) {
 			return tracemcp.CallExplore(srv, ctx, tracemcp.ExploreInput{
 				TaskID: fx.taskIDs[0], Query: "keyshape",
@@ -141,7 +136,7 @@ func seedKeyShapeFixture(t *testing.T, dir string) keyShapeFixture {
 	svc := domain.New(st)
 	ctx := context.Background()
 
-	// A goal with a plan tree, so trace_plan show builds.
+	// A goal and task for the tool sweep.
 	goalID, taskID := seedMCPGoalTaskPlan(t, st)
 
 	// A second task, so api-contract (task -> task) has two real endpoints.

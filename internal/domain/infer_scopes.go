@@ -15,7 +15,6 @@ const (
 	InferredLinkConfidence = 0.4
 	inferRulePath          = "R-PATH"
 	inferRuleTitle         = "R-TITLE"
-	inferRulePlan          = "R-PLAN"
 )
 
 // InferOptions controls InferScopes.
@@ -62,7 +61,7 @@ type entityKey struct {
 	id  string
 }
 
-// InferScopes runs MVP scope-membership rules (R-PATH, R-TITLE, R-PLAN).
+// InferScopes runs MVP scope-membership rules (R-PATH, R-TITLE).
 // Writes only via InsertLinkOrIgnore with source_type=INFERRED and confidence 0.4.
 // Never deletes or updates existing links. Fail-closed on multi-scope conflicts;
 // any USER_ASSERTED/IMPORTED scope_member blocks further INFERRED membership for that entity.
@@ -98,9 +97,6 @@ func (s *Service) InferScopes(ctx context.Context, opts InferOptions) (InferRepo
 		return report, err
 	}
 	if err := s.collectTitleCandidates(bag, scopes); err != nil {
-		return report, err
-	}
-	if err := s.collectPlanCandidates(bag, scopes); err != nil {
 		return report, err
 	}
 
@@ -531,98 +527,4 @@ func tokenize(s string) []string {
 	}
 	parts := strings.Fields(b.String())
 	return parts
-}
-
-func (s *Service) collectPlanCandidates(bag map[entityKey][]inferCand, scopes []store.Scope) error {
-	goals, err := s.store.ListGoals()
-	if err != nil {
-		return err
-	}
-	for _, g := range goals {
-		planScopes, err := s.store.ListPlanScopesByGoal(g.ID)
-		if err != nil {
-			return err
-		}
-		tasks, err := s.store.ListTasksByGoalID(g.ID)
-		if err != nil {
-			return err
-		}
-		if len(tasks) == 0 {
-			continue
-		}
-		for _, ps := range planScopes {
-			sid, reason := alignPlanScopeToGraph(ps, scopes)
-			if sid == "" {
-				continue
-			}
-			for _, t := range tasks {
-				addCand(bag, EntityTask, t.ID, sid, inferRulePlan, reason)
-			}
-		}
-	}
-	return nil
-}
-
-func alignPlanScopeToGraph(ps store.PlanScope, scopes []store.Scope) (scopeID, reason string) {
-	text := strings.ToLower(strings.TrimSpace(ps.Title))
-	if body := strings.TrimSpace(ps.Body); body != "" {
-		first := body
-		if i := strings.IndexByte(body, '\n'); i >= 0 {
-			first = body[:i]
-		}
-		text = text + " " + strings.ToLower(strings.TrimSpace(first))
-	}
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return "", ""
-	}
-	tokens := tokenize(text)
-
-	type scored struct {
-		id    string
-		score int
-	}
-	var scores []scored
-	for _, sc := range scopes {
-		slug := strings.ToLower(sc.Slug)
-		title := strings.ToLower(sc.Title)
-		score := 0
-		if slug != "" && strings.Contains(text, slug) {
-			score += 3
-		}
-		if title != "" && strings.Contains(text, title) {
-			score += 3
-		}
-		for _, tok := range tokens {
-			if len(tok) < 3 {
-				continue
-			}
-			if strings.Contains(slug, tok) || strings.Contains(title, tok) {
-				score++
-			}
-		}
-		if score > 0 {
-			scores = append(scores, scored{id: sc.ID, score: score})
-		}
-	}
-	if len(scores) == 0 {
-		return "", ""
-	}
-	best := 0
-	for _, s := range scores {
-		if s.score > best {
-			best = s.score
-		}
-	}
-	var winners []string
-	for _, s := range scores {
-		if s.score == best {
-			winners = append(winners, s.id)
-		}
-	}
-	winners = uniqueStrings(winners)
-	if len(winners) != 1 {
-		return "", "" // fail-closed: zero or ≥2 equally good
-	}
-	return winners[0], "plan_scope soft-align"
 }

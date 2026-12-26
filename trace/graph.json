@@ -28,7 +28,7 @@
     {
       "id": "rl010000-0000-4000-8000-000000000030",
       "title": "A3: search + tag filter with overlap",
-      "body": "Add GET /notes/search?q=\u0026tag= and preserve pagination/auth/tag semantics.",
+      "body": "Add GET /notes/search?q=&tag= and preserve pagination/auth/tag semantics.",
       "goal_id": "rl010000-0000-4000-8000-000000000001"
     },
     {
@@ -189,7 +189,7 @@
     {
       "id": "cbcd38c6-461c-419a-80df-24a367f816c1",
       "title": "P32-S03-02 depth review PASS",
-      "body": "Independent review APPROVE high. Graph-home hybrid C, inspector depth map, select≠expand, budgets, getImpact only, no /v1/path verified. Build + e2e 6 passed. No spawns. Next P32-S04-00."
+      "body": "Independent review APPROVE high. Graph-home hybrid C, inspector depth map, select\u2260expand, budgets, getImpact only, no /v1/path verified. Build + e2e 6 passed. No spawns. Next P32-S04-00."
     }
   ],
   "assumptions": [],
@@ -322,7 +322,7 @@
     {
       "id": "0afba57c-a018-4dfa-9d43-ca36e141a998",
       "title": "P35-00 phase plan: active-task default is tasks[0] when all DONE",
-      "body": "Phase planner P35-00: feet-seller has 123 DONE tasks; Overview pickActiveTask and Loop items[0] bind Step 1. HTTP handleListTasks currently ignores client limit:100. Scopes S00–S03 thickened; no product code."
+      "body": "Phase planner P35-00: feet-seller has 123 DONE tasks; Overview pickActiveTask and Loop items[0] bind Step 1. HTTP handleListTasks currently ignores client limit:100. Scopes S00\u2013S03 thickened; no product code."
     }
   ],
   "plan_changes": [],
@@ -654,120 +654,5 @@
   ],
   "findings": [],
   "alternatives": [],
-  "plan_phases": [],
-  "plan_scopes": [],
-  "scope_deep_plans": [],
-  "goal_plan_state": [],
-  "harness_agents": [
-    {
-      "id": "a990b11e-8f0c-4396-a2a1-287582bbb9bf",
-      "slug": "agent:code-reviewer",
-      "title": "Code Reviewer",
-      "description": "Standards/maintainability review of a diff.",
-      "subagent_type": "code-reviewer",
-      "deliberation_phases": "[\"CRITIQUE\",\"VERIFY\"]",
-      "task_keywords": "[]",
-      "recommend_subagent": true,
-      "registry_source": "bundled",
-      "registry_version": "2026-08-18",
-      "created_at": "2026-08-18T19:18:21Z",
-      "updated_at": "2026-08-18T19:24:21Z",
-      "requirements": [
-        {
-          "required_capability_slug": "skill:code-review-and-quality"
-        }
-      ]
-    },
-    {
-      "id": "b574b58d-5bd3-4c85-bf6b-a34b73abe6d2",
-      "slug": "agent:explore",
-      "title": "Explore",
-      "description": "Fast codebase exploration for investigation and orientation.",
-      "subagent_type": "explore",
-      "deliberation_phases": "[\"INVESTIGATE\",\"ORIENT\"]",
-      "task_keywords": "[]",
-      "recommend_subagent": false,
-      "registry_source": "bundled",
-      "registry_version": "2026-08-18",
-      "created_at": "2026-08-18T19:18:22Z",
-      "updated_at": "2026-08-18T19:24:21Z",
-      "requirements": [
-        {
-          "required_capability_slug": "mcp:codegraph_explore"
-        }
-      ]
-    },
-    {
-      "id": "d75a1de8-c4dd-4e23-b678-e127ec599e54",
-      "slug": "agent:generalPurpose",
-      "title": "General Purpose",
-      "description": "Fallback harness agent when no phase or keyword match applies.",
-      "subagent_type": "generalPurpose",
-      "deliberation_phases": "[]",
-      "task_keywords": "[]",
-      "recommend_subagent": false,
-      "registry_source": "bundled",
-      "registry_version": "2026-08-18",
-      "created_at": "2026-08-18T19:18:22Z",
-      "updated_at": "2026-08-18T19:24:21Z"
-    },
-    {
-      "id": "5f5e0d90-eefe-45d7-a677-82a0b63fa7ee",
-      "slug": "agent:nested-reviewer",
-      "title": "Nested Reviewer",
-      "description": "Adversarial find-then-refute review for high-stakes diffs.",
-      "subagent_type": "nested-reviewer",
-      "deliberation_phases": "[\"CRITIQUE\"]",
-      "task_keywords": "[]",
-      "recommend_subagent": true,
-      "registry_source": "bundled",
-      "registry_version": "2026-08-18",
-      "created_at": "2026-08-18T19:18:22Z",
-      "updated_at": "2026-08-18T19:24:21Z",
-      "requirements": [
-        {
-          "required_capability_slug": "skill:code-review-and-quality"
-        }
-      ]
-    },
-    {
-      "id": "f968200c-36c6-450c-8e5e-c1db6f1cc7e8",
-      "slug": "agent:performance-reviewer",
-      "title": "Performance Reviewer",
-      "description": "Latency and scalability review for perf-sensitive work.",
-      "subagent_type": "performance-reviewer",
-      "deliberation_phases": "[\"VERIFY\",\"EVALUATE\"]",
-      "task_keywords": "[\"perf\",\"performance\",\"latency\",\"benchmark\"]",
-      "recommend_subagent": false,
-      "registry_source": "bundled",
-      "registry_version": "2026-08-18",
-      "created_at": "2026-08-18T19:18:22Z",
-      "updated_at": "2026-08-18T19:24:21Z",
-      "requirements": [
-        {
-          "required_capability_slug": "skill:performance-optimization"
-        }
-      ]
-    },
-    {
-      "id": "875223c9-f8cc-4d36-9537-4cce2fe13ecc",
-      "slug": "agent:security-reviewer",
-      "title": "Security Reviewer",
-      "description": "OWASP-oriented security review for auth and data-handling changes.",
-      "subagent_type": "security-reviewer",
-      "deliberation_phases": "[\"CRITIQUE\",\"VERIFY\"]",
-      "task_keywords": "[\"security\",\"auth\",\"injection\",\"owasp\"]",
-      "recommend_subagent": true,
-      "registry_source": "bundled",
-      "registry_version": "2026-08-18",
-      "created_at": "2026-08-18T19:18:22Z",
-      "updated_at": "2026-08-18T19:24:21Z",
-      "requirements": [
-        {
-          "required_capability_slug": "skill:security-and-hardening"
-        }
-      ]
-    }
-  ],
   "exported_at_commit": "6fc9bdfe6752b948ff8cee291eeec0d80fd5a996"
 }

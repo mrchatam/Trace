@@ -18,7 +18,6 @@ const (
 	EntityClaim         = "claim"
 	EntityEvidence      = "evidence"
 	EntityReview        = "review"
-	EntityPlanScope     = "plan_scope"
 	EntityUncertainty   = "uncertainty"
 	EntityHypothesis    = "hypothesis"
 	EntityChange        = "change"
@@ -28,7 +27,7 @@ const (
 	EntityRegression    = "regression"
 	EntityReflection    = "reflection"
 	EntityImprovement   = "improvement"
-	EntityScope         = "scope" // graph cartography — ≠ EntityPlanScope / "plan_scope"
+	EntityScope         = "scope" // thin grouping scope
 )
 
 // Link relation values.
@@ -38,7 +37,6 @@ const (
 	RelDiscoveryMentionsTask           = "discovery_mentions_task"
 	RelClaimHasEvidence                = "claim_has_evidence"
 	RelReviewJudgesTask                = "review_judges_task"
-	RelReviewJudgesScope               = "review_judges_scope"
 	RelGoalHasTaskEvent                = "goal_has_task" // event payload only; not entity_links
 	RelUncertaintyBlocksTask           = "uncertainty_blocks_task"
 	RelUncertaintyAffectsGoal          = "uncertainty_affects_goal"

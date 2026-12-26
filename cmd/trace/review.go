@@ -22,7 +22,7 @@ func cmdReview(root string, args []string) int {
 	sub := args[0]
 	if sub == "-h" || sub == "--help" || sub == "help" {
 		fmt.Fprintf(os.Stderr, "usage: trace review create|set|get|show|list|residual …\n")
-		fmt.Fprintf(os.Stderr, "  create   Create a review (+optional --task/--scope)\n")
+		fmt.Fprintf(os.Stderr, "  create   Create a review (+optional --task)\n")
 		fmt.Fprintf(os.Stderr, "  set      Set review result\n")
 		fmt.Fprintf(os.Stderr, "  get|show Get review by --id\n")
 		fmt.Fprintf(os.Stderr, "  list     List reviews [--task]\n")
@@ -169,14 +169,13 @@ func cmdReviewCreate(root string, args []string) int {
 	body := fs.String("body", "", "review body")
 	id := fs.String("id", "", "optional UUID")
 	taskID := fs.String("task", "", "optional task UUID to link (review_judges_task)")
-	scopeID := fs.String("scope", "", "optional plan_scope UUID to link (review_judges_scope)")
 	sourceType := fs.String("source-type", "", "provenance source_type")
 	confidence := fs.Float64("confidence", 0, "provenance confidence")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
 	if strings.TrimSpace(*title) == "" {
-		fmt.Fprintf(os.Stderr, "usage: trace review create --title <title> [--task <id>] [--scope <plan_scope_id>] [--id <uuid>]\n")
+		fmt.Fprintf(os.Stderr, "usage: trace review create --title <title> [--task <id>] [--id <uuid>]\n")
 		return exitUsage
 	}
 
@@ -208,20 +207,10 @@ func cmdReviewCreate(root string, args []string) int {
 			return exitFail
 		}
 	}
-	if *scopeID != "" {
-		if err := svc.LinkReviewScope(ctx, r.ID, *scopeID, domain.LinkMeta{}); err != nil {
-			fmt.Fprintf(os.Stderr, "review: link scope: %v\n", err)
-			return exitFail
-		}
-	}
 	out := map[string]any{"ok": true, "id": r.ID, "type": domain.EntityReview, "result": r.Result}
 	if *taskID != "" {
 		out["task"] = *taskID
 		out["rel"] = domain.RelReviewJudgesTask
-	}
-	if *scopeID != "" {
-		out["scope"] = *scopeID
-		out["scope_rel"] = domain.RelReviewJudgesScope
 	}
 	_ = json.NewEncoder(os.Stdout).Encode(out)
 	return exitOK
@@ -331,12 +320,11 @@ func cmdReviewResidualList(root string, args []string) int {
 	fs := flag.NewFlagSet("review residual list", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	reviewID := fs.String("review", "", "review UUID")
-	scopeID := fs.String("scope", "", "plan_scope UUID")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
-	if (*reviewID == "") == (*scopeID == "") {
-		fmt.Fprintf(os.Stderr, "usage: trace review residual list --review <id> | --scope <plan_scope_id>\n")
+	if *reviewID == "" {
+		fmt.Fprintf(os.Stderr, "usage: trace review residual list --review <id>\n")
 		return exitUsage
 	}
 
@@ -354,12 +342,7 @@ func cmdReviewResidualList(root string, args []string) int {
 	svc := domain.New(st)
 	ctx := context.Background()
 
-	var list []store.ReviewResidual
-	if *reviewID != "" {
-		list, err = svc.ListResidualsByReview(ctx, *reviewID)
-	} else {
-		list, err = svc.ListResidualsByScope(ctx, *scopeID)
-	}
+	list, err := svc.ListResidualsByReview(ctx, *reviewID)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "review: %v\n", err)
 		return exitFail

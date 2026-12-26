@@ -55,9 +55,8 @@ func EnforcementRulesMarkdown() string {
 When ` + "`TRACE_TASK_ID`" + ` is set for the active seed task:
 
 1. Before product code edits, run ` + "`trace gate --task \"$TRACE_TASK_ID\" --for edit`" + `.
-2. New goal without coarse plan: bootstrap via ` + "`trace plan create-coarse`" + ` or MCP ` + "`trace_plan`" + ` before edit gate can pass (or ` + "`trace plan bootstrap --goal <id>`" + ` for recovery).
-3. Before DONE, run ` + "`trace gate --task \"$TRACE_TASK_ID\" --for done`" + ` and resolve any ` + "`violations[]`" + `.
-4. Use ` + "`--enforce`" + ` on transition DONE and ` + "`seed export --strict --enforce`" + ` only when the team opts in.
+2. Before DONE, run ` + "`trace gate --task \"$TRACE_TASK_ID\" --for done`" + ` and resolve any ` + "`violations[]`" + `.
+3. Use ` + "`--enforce`" + ` on transition DONE and ` + "`seed export --strict --enforce`" + ` only when the team opts in.
 
 Environment: ` + "`TRACE_TASK_ID`" + ` (active task UUID), ` + "`TRACE_PROJECT_ROOT`" + ` (optional -C root).
 See docs/phases/phase-23-enforcement-choke-points/ENFORCEMENT.md. Local config: ` + "`.trace/config.json`" + ` (` + "`enforce`" + `, default off).
@@ -72,7 +71,6 @@ func AgentsEnforcementBlock() string {
 When a Trace seed task is active, set ` + "`TRACE_TASK_ID`" + ` to its UUID.
 
 - **Before edits:** ` + "`trace gate --task \"$TRACE_TASK_ID\" --for edit`" + ` (exit 0 = proceed).
-- **Coarse plan:** New goal without progressive plan — ` + "`trace plan create-coarse`" + ` + ` + "`set-current`" + ` + ` + "`deep`" + `, or MCP ` + "`trace_plan`" + `; recovery: ` + "`trace plan bootstrap --goal <id>`" + `.
 - **Before DONE:** ` + "`trace gate --task \"$TRACE_TASK_ID\" --for done`" + ` — resolve non-empty ` + "`violations[]`" + `.
 - **Opt-in strict:** ` + "`--enforce`" + ` on ` + "`trace transition … --to DONE`" + `; ` + "`trace seed export --strict --enforce`" + ` for CI.
 - **Config:** ` + "`.trace/config.json`" + ` → ` + "`{ \"enforce\": \"off\"|\"warn\"|\"strict\" }`" + ` (default off).
@@ -92,9 +90,8 @@ alwaysApply: true
 When ` + "`TRACE_TASK_ID`" + ` is set for the active seed task:
 
 1. Before product code edits, run ` + "`trace gate --task \"$TRACE_TASK_ID\" --for edit`" + `.
-2. New goal without coarse plan: bootstrap via ` + "`trace plan create-coarse`" + ` or MCP ` + "`trace_plan`" + ` before edit gate can pass (or ` + "`trace plan bootstrap --goal <id>`" + ` for recovery).
-3. Before DONE, run ` + "`trace gate --task \"$TRACE_TASK_ID\" --for done`" + ` and resolve any ` + "`violations[]`" + `.
-4. Use ` + "`--enforce`" + ` on transition DONE and ` + "`seed export --strict --enforce`" + ` only when the team opts in.
+2. Before DONE, run ` + "`trace gate --task \"$TRACE_TASK_ID\" --for done`" + ` and resolve any ` + "`violations[]`" + `.
+3. Use ` + "`--enforce`" + ` on transition DONE and ` + "`seed export --strict --enforce`" + ` only when the team opts in.
 
 See docs/phases/phase-23-enforcement-choke-points/ENFORCEMENT.md. Local config: ` + "`.trace/config.json`" + ` (` + "`enforce`" + `, default off).
 ` + "\n" + GapPassPrompt + "\n" + ParentOrchestratorRule + "\n"
@@ -106,9 +103,8 @@ func claudeFallbackRulesContent() string {
 When ` + "`TRACE_TASK_ID`" + ` is set for the active seed task:
 
 1. Before product code edits, run ` + "`trace gate --task \"$TRACE_TASK_ID\" --for edit`" + `.
-2. New goal without coarse plan: bootstrap via ` + "`trace plan create-coarse`" + ` or MCP ` + "`trace_plan`" + ` before edit gate can pass (or ` + "`trace plan bootstrap --goal <id>`" + ` for recovery).
-3. Before DONE, run ` + "`trace gate --task \"$TRACE_TASK_ID\" --for done`" + ` and resolve any ` + "`violations[]`" + `.
-4. Use ` + "`--enforce`" + ` on transition DONE and ` + "`seed export --strict --enforce`" + ` only when the team opts in.
+2. Before DONE, run ` + "`trace gate --task \"$TRACE_TASK_ID\" --for done`" + ` and resolve any ` + "`violations[]`" + `.
+3. Use ` + "`--enforce`" + ` on transition DONE and ` + "`seed export --strict --enforce`" + ` only when the team opts in.
 
 Environment: ` + "`TRACE_TASK_ID`" + `, ` + "`TRACE_PROJECT_ROOT`" + ` (optional).
 See docs/phases/phase-23-enforcement-choke-points/ENFORCEMENT.md.

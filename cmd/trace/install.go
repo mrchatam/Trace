@@ -133,7 +133,6 @@ func cmdInstallCursor(projectRoot string, args []string) int {
 		fmt.Fprintf(os.Stderr, "install: %v\n", err)
 		return exitFail
 	}
-	install.PrintBootstrapHintIfNeeded(projectRoot, os.Stderr)
 	return exitOK
 }
 
@@ -167,7 +166,6 @@ func cmdInstallClaude(projectRoot string, args []string) int {
 		fmt.Fprintf(os.Stderr, "install: %v\n", err)
 		return exitFail
 	}
-	install.PrintBootstrapHintIfNeeded(projectRoot, os.Stderr)
 	return exitOK
 }
 

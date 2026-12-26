@@ -52,16 +52,6 @@ func TestProjectGraphScopeEdgesAndFilter(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// plan_scopes alone must not appear as kind=scope
-	ph, err := st.InsertPlanPhase(store.PlanPhase{GoalID: g.ID, Title: "P", Ord: 0})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ps, err := st.InsertPlanScope(store.PlanScope{PhaseID: ph.ID, Title: "plan-only", Ord: 0})
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	eng := retrieval.New(st)
 	full, err := eng.ProjectGraph(ctx, retrieval.ProjectGraphOpts{MaxNodes: 100})
 	if err != nil {
@@ -70,13 +60,9 @@ func TestProjectGraphScopeEdgesAndFilter(t *testing.T) {
 	hasScopeNode := false
 	hasAPI := false
 	hasMember := false
-	hasPlanScopeAsScope := false
 	for _, n := range full.Nodes {
 		if n.Kind == "scope" && n.ID == sc.ID {
 			hasScopeNode = true
-		}
-		if n.Kind == "scope" && n.ID == ps.ID {
-			hasPlanScopeAsScope = true
 		}
 		if n.ID == tFE.ID && n.ScopeID != sc.ID {
 			t.Fatalf("FE task scope_id=%q want %q", n.ScopeID, sc.ID)
@@ -95,9 +81,6 @@ func TestProjectGraphScopeEdgesAndFilter(t *testing.T) {
 	}
 	if !hasScopeNode || !hasAPI || !hasMember {
 		t.Fatalf("missing scope edges: scope=%v api=%v member=%v", hasScopeNode, hasAPI, hasMember)
-	}
-	if hasPlanScopeAsScope {
-		t.Fatal("plan_scopes must not appear as kind=scope")
 	}
 
 	// A3: scope filter

@@ -64,10 +64,6 @@ var (
 			"Returns {allowed, violations[]}; resolve violations before proceeding. Mirrors `trace gate`.",
 		join(gateFors))
 
-	descPlan = fmt.Sprintf(
-		"Progressive planner: action=%s. Bootstrap recovers PlanExists from plan_changes. Mirrors `trace plan`.",
-		join(planActions))
-
 	descExplore = fmt.Sprintf(
 		"Unified task-aware capped explore: task context packet + search + why on top hits + neighborhood. "+
 			"task_id required; limit default 32 cap 64; max_nodes default 100; depth default 2; matcher=%s. "+

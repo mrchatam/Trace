@@ -154,27 +154,6 @@ func (s *Service) importSeedDocumentBody(ctx context.Context, doc SeedDocument, 
 		summary.Alternatives++
 	}
 
-	for _, p := range doc.PlanPhases {
-		if _, err := s.ImportSeedPlanPhase(ctx, p); err != nil {
-			return err
-		}
-	}
-	for _, sc := range doc.PlanScopes {
-		if _, err := s.ImportSeedPlanScope(ctx, sc); err != nil {
-			return err
-		}
-	}
-	for _, d := range doc.ScopeDeepPlans {
-		if _, err := s.ImportSeedScopeDeepPlan(ctx, d); err != nil {
-			return err
-		}
-	}
-	for _, g := range doc.GoalPlanState {
-		if _, err := s.ImportSeedGoalPlanState(ctx, g); err != nil {
-			return err
-		}
-	}
-
 	for _, r := range doc.DecisionReconsiderations {
 		if _, err := s.ImportSeedDecisionReconsideration(ctx, r); err != nil {
 			return err
@@ -732,40 +711,6 @@ func (s *Service) ImportSeedAlternative(ctx context.Context, decisionID string, 
 }
 
 // ImportSeedPlanPhase upserts a plan phase by id.
-func (s *Service) ImportSeedPlanPhase(ctx context.Context, in SeedPlanPhase) (store.PlanPhase, error) {
-	_ = ctx
-	return s.store.UpsertPlanPhase(store.PlanPhase{
-		ID: in.ID, GoalID: in.GoalID, Title: in.Title, Body: in.Body,
-		Ord: in.Ord, Status: in.Status,
-	})
-}
-
-// ImportSeedPlanScope upserts a plan scope by id.
-func (s *Service) ImportSeedPlanScope(ctx context.Context, in SeedPlanScope) (store.PlanScope, error) {
-	_ = ctx
-	return s.store.UpsertPlanScope(store.PlanScope{
-		ID: in.ID, PhaseID: in.PhaseID, Title: in.Title, Body: in.Body,
-		Ord: in.Ord, Status: in.Status, AutoReplanCount: in.AutoReplanCount,
-	})
-}
-
-// ImportSeedScopeDeepPlan upserts a scope deep plan by id.
-func (s *Service) ImportSeedScopeDeepPlan(ctx context.Context, in SeedScopeDeepPlan) (store.ScopeDeepPlan, error) {
-	_ = ctx
-	return s.store.UpsertScopeDeepPlan(store.ScopeDeepPlan{
-		ID: in.ID, ScopeID: in.ScopeID, ContentJSON: in.ContentJSON, Status: in.Status,
-	})
-}
-
-// ImportSeedGoalPlanState upserts goal plan state (last-wins on goal_id).
-func (s *Service) ImportSeedGoalPlanState(ctx context.Context, in SeedGoalPlanState) (store.GoalPlanState, error) {
-	_ = ctx
-	return s.store.UpsertGoalPlanState(store.GoalPlanState{
-		GoalID: in.GoalID, CurrentScopeID: in.CurrentScopeID,
-	})
-}
-
-// ImportSeedTransition applies a transition, skipping when task already at target work_state.
 func (s *Service) ImportSeedTransition(ctx context.Context, tr SeedTransition) error {
 	task, err := s.store.GetTask(tr.TaskID)
 	if err != nil {

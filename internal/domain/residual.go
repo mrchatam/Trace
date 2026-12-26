@@ -139,19 +139,3 @@ func (s *Service) ListResidualsByReview(ctx context.Context, reviewID string) ([
 }
 
 // ListResidualsByScope returns residuals on reviews linked via review_judges_scope.
-func (s *Service) ListResidualsByScope(ctx context.Context, scopeID string) ([]store.ReviewResidual, error) {
-	_ = ctx
-	if scopeID == "" {
-		return nil, &ErrValidation{Msg: "scopeID is required"}
-	}
-	return s.store.ListReviewResidualsByScopeID(scopeID)
-}
-
-// CountOpenResidualsByScope counts OPEN residuals on reviews judging the scope.
-func (s *Service) CountOpenResidualsByScope(ctx context.Context, scopeID string) (int, error) {
-	_ = ctx
-	if scopeID == "" {
-		return 0, &ErrValidation{Msg: "scopeID is required"}
-	}
-	return s.store.CountOpenReviewResidualsByScopeID(scopeID)
-}

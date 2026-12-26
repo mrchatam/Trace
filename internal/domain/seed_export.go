@@ -22,11 +22,7 @@ type SeedDocument struct {
 	Links                    []SeedLink                    `json:"links"`
 	Findings                 []SeedFinding                 `json:"findings"`
 	Alternatives             []SeedAlternative             `json:"alternatives"`
-	PlanPhases               []SeedPlanPhase               `json:"plan_phases"`
-	PlanScopes               []SeedPlanScope               `json:"plan_scopes"`
 	Scopes                   []SeedScope                   `json:"scopes,omitempty"`
-	ScopeDeepPlans           []SeedScopeDeepPlan           `json:"scope_deep_plans"`
-	GoalPlanState            []SeedGoalPlanState           `json:"goal_plan_state"`
 	DeliberationStates       []SeedDeliberationState       `json:"deliberation_states,omitempty"`
 	DecisionReconsiderations []SeedDecisionReconsideration `json:"decision_reconsiderations,omitempty"`
 	ExportedAtCommit         string                        `json:"exported_at_commit,omitempty"`
@@ -93,43 +89,12 @@ type SeedAlternative struct {
 	Recommended bool   `json:"recommended"`
 }
 
-type SeedPlanPhase struct {
-	ID     string `json:"id"`
-	GoalID string `json:"goal_id"`
-	Title  string `json:"title"`
-	Body   string `json:"body"`
-	Ord    int    `json:"ord"`
-	Status string `json:"status"`
-}
-
-type SeedPlanScope struct {
-	ID              string `json:"id"`
-	PhaseID         string `json:"phase_id"`
-	Title           string `json:"title"`
-	Body            string `json:"body"`
-	Ord             int    `json:"ord"`
-	Status          string `json:"status"`
-	AutoReplanCount int    `json:"auto_replan_count"`
-}
-
 // SeedScope is a thin graph cartography scope (Phase 44; ≠ plan_scopes).
 type SeedScope struct {
 	ID    string `json:"id"`
 	Slug  string `json:"slug"`
 	Title string `json:"title"`
 	Kind  string `json:"kind"`
-}
-
-type SeedScopeDeepPlan struct {
-	ID          string `json:"id"`
-	ScopeID     string `json:"scope_id"`
-	ContentJSON string `json:"content_json"`
-	Status      string `json:"status"`
-}
-
-type SeedGoalPlanState struct {
-	GoalID         string  `json:"goal_id"`
-	CurrentScopeID *string `json:"current_scope_id"`
 }
 
 type SeedTransition struct {
@@ -193,22 +158,18 @@ func BuildSeedDocument(ctx context.Context, st *store.Store, opts ExportOpts) (S
 	}
 
 	doc := SeedDocument{
-		Version:        1,
-		Goals:          []SeedEntity{},
-		Tasks:          []SeedTask{},
-		Decisions:      []SeedEntity{},
-		Assumptions:    []SeedEntity{},
-		Discoveries:    []SeedEntity{},
-		PlanChanges:    []SeedEntity{},
-		Claims:         []SeedEntity{},
-		Evidence:       []SeedEntity{},
-		Links:          []SeedLink{},
-		Findings:       []SeedFinding{},
-		Alternatives:   []SeedAlternative{},
-		PlanPhases:     []SeedPlanPhase{},
-		PlanScopes:     []SeedPlanScope{},
-		ScopeDeepPlans: []SeedScopeDeepPlan{},
-		GoalPlanState:  []SeedGoalPlanState{},
+		Version:      1,
+		Goals:        []SeedEntity{},
+		Tasks:        []SeedTask{},
+		Decisions:    []SeedEntity{},
+		Assumptions:  []SeedEntity{},
+		Discoveries:  []SeedEntity{},
+		PlanChanges:  []SeedEntity{},
+		Claims:       []SeedEntity{},
+		Evidence:     []SeedEntity{},
+		Links:        []SeedLink{},
+		Findings:     []SeedFinding{},
+		Alternatives: []SeedAlternative{},
 	}
 
 	goals, err := st.ListGoals()
@@ -367,47 +328,6 @@ func BuildSeedDocument(ctx context.Context, st *store.Store, opts ExportOpts) (S
 		doc.Alternatives = append(doc.Alternatives, SeedAlternative{
 			ID: a.ID, DecisionID: a.DecisionID, Title: a.Title, Body: a.Body,
 			Recommended: a.IsRecommended,
-		})
-	}
-
-	phases, err := st.ListAllPlanPhases()
-	if err != nil {
-		return SeedDocument{}, err
-	}
-	for _, p := range phases {
-		doc.PlanPhases = append(doc.PlanPhases, SeedPlanPhase{
-			ID: p.ID, GoalID: p.GoalID, Title: p.Title, Body: p.Body, Ord: p.Ord, Status: p.Status,
-		})
-	}
-
-	scopes, err := st.ListAllPlanScopes()
-	if err != nil {
-		return SeedDocument{}, err
-	}
-	for _, sc := range scopes {
-		doc.PlanScopes = append(doc.PlanScopes, SeedPlanScope{
-			ID: sc.ID, PhaseID: sc.PhaseID, Title: sc.Title, Body: sc.Body,
-			Ord: sc.Ord, Status: sc.Status, AutoReplanCount: sc.AutoReplanCount,
-		})
-	}
-
-	deepPlans, err := st.ListAllScopeDeepPlans()
-	if err != nil {
-		return SeedDocument{}, err
-	}
-	for _, d := range deepPlans {
-		doc.ScopeDeepPlans = append(doc.ScopeDeepPlans, SeedScopeDeepPlan{
-			ID: d.ID, ScopeID: d.ScopeID, ContentJSON: d.ContentJSON, Status: d.Status,
-		})
-	}
-
-	planStates, err := st.ListAllGoalPlanStates()
-	if err != nil {
-		return SeedDocument{}, err
-	}
-	for _, st := range planStates {
-		doc.GoalPlanState = append(doc.GoalPlanState, SeedGoalPlanState{
-			GoalID: st.GoalID, CurrentScopeID: st.CurrentScopeID,
 		})
 	}
 

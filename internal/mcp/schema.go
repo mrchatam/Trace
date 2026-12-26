@@ -80,7 +80,6 @@ var (
 	reviewActions    = []string{"create", "set"}
 	reviewResults    = []string{"PASS", "FAIL", "UNCERTAIN"}
 	regressionAction = []string{"list"}
-	planActions      = []string{"create-coarse", "set-current", "deep", "show", "bootstrap"}
 	impactActions    = []string{"finding", "alternative", "report", "walk"}
 	impactOps        = []string{"add", "list", "recommend"}
 	gateFors         = []string{"edit", "done", "export"}

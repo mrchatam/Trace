@@ -208,20 +208,6 @@ func (s *Server) registerTools() {
 	}, s.toolGate)
 
 	sdkmcp.AddTool(s.mcp, &sdkmcp.Tool{
-		Name:        "trace_plan",
-		Description: descPlan,
-		InputSchema: schemaFor[PlanInput](map[string]propConstraint{
-			"action": enumOf(planActions...),
-		}),
-		Annotations: &sdkmcp.ToolAnnotations{
-			Title:           "Plan",
-			ReadOnlyHint:    false,
-			DestructiveHint: destructiveFalse,
-			OpenWorldHint:   openWorldFalse,
-		},
-	}, s.toolPlan)
-
-	sdkmcp.AddTool(s.mcp, &sdkmcp.Tool{
 		Name:        "trace_explore",
 		Description: descExplore,
 		InputSchema: schemaFor[ExploreInput](map[string]propConstraint{
@@ -262,14 +248,14 @@ func (s *Server) registerTools() {
 	}, s.toolTimeline)
 }
 
-// RegisteredToolNames returns the locked fifteen MCP tool names (registration order).
+// RegisteredToolNames returns the locked fourteen MCP tool names (registration order).
 func RegisteredToolNames() []string {
 	return []string{
 		"trace_why", "trace_context", "trace_add",
 		"trace_link", "trace_transition", "trace_review",
 		"trace_tasks", "trace_impact", "trace_version",
 		"trace_search", "trace_gate",
-		"trace_plan", "trace_explore",
+		"trace_explore",
 		"trace_record", "trace_timeline",
 	}
 }

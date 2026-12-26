@@ -2065,42 +2065,7 @@ func TestSeedExportRoundTrip(t *testing.T) {
     "kind":"AFFECTED_WORK",
     "body":"watch"
   }],
-  "alternatives": [],
-  "plan_phases": [{
-    "id":"` + phaseID + `",
-    "goal_id":"` + goalID + `",
-    "title":"Phase 1",
-    "body":"",
-    "ord": 0,
-    "status":"ACTIVE"
-  }],
-  "plan_scopes": [{
-    "id":"` + scopeID + `",
-    "phase_id":"` + phaseID + `",
-    "title":"Scope 1",
-    "body":"",
-    "ord": 0,
-    "status":"ACTIVE",
-    "auto_replan_count": 2
-  }],
-  "scope_deep_plans": [
-    {
-      "id":"` + deepOldID + `",
-      "scope_id":"` + scopeID + `",
-      "content_json":"{\"rev\":1}",
-      "status":"SUPERSEDED"
-    },
-    {
-      "id":"` + deepID + `",
-      "scope_id":"` + scopeID + `",
-      "content_json":"{\"rev\":2}",
-      "status":"ACTIVE"
-    }
-  ],
-  "goal_plan_state": [{
-    "goal_id":"` + goalID + `",
-    "current_scope_id":"` + scopeID + `"
-  }]
+  "alternatives": []
 }`
 	if err := os.WriteFile(seedPath, []byte(seed), 0o644); err != nil {
 		t.Fatal(err)
@@ -2144,26 +2109,6 @@ func TestSeedExportRoundTrip(t *testing.T) {
 	findings, err := st.ListDecisionImpactFindingsByDecisionID(decID)
 	if err != nil || len(findings) != 1 || findings[0].ID != findID {
 		t.Fatalf("findings: %+v err=%v", findings, err)
-	}
-	ph, err := st.GetPlanPhase(phaseID)
-	if err != nil || ph.GoalID != goalID || ph.Title != "Phase 1" {
-		t.Fatalf("plan phase: %+v err=%v", ph, err)
-	}
-	sc, err := st.GetPlanScope(scopeID)
-	if err != nil || sc.PhaseID != phaseID || sc.AutoReplanCount != 2 {
-		t.Fatalf("plan scope: %+v err=%v", sc, err)
-	}
-	d1, err := st.GetScopeDeepPlan(deepID)
-	if err != nil || d1.Status != store.StatusActive {
-		t.Fatalf("active deep plan: %+v err=%v", d1, err)
-	}
-	d0, err := st.GetScopeDeepPlan(deepOldID)
-	if err != nil || d0.Status != store.StatusSuperseded {
-		t.Fatalf("superseded deep plan: %+v err=%v", d0, err)
-	}
-	gps, err := st.GetGoalPlanState(goalID)
-	if err != nil || gps.CurrentScopeID == nil || *gps.CurrentScopeID != scopeID {
-		t.Fatalf("goal plan state: %+v err=%v", gps, err)
 	}
 }
 
@@ -2360,42 +2305,7 @@ func seedImportRoundTripFixture() string {
     "kind":"AFFECTED_WORK",
     "body":"watch"
   }],
-  "alternatives": [],
-  "plan_phases": [{
-    "id":"` + phaseID + `",
-    "goal_id":"` + goalID + `",
-    "title":"Phase 1",
-    "body":"",
-    "ord": 0,
-    "status":"ACTIVE"
-  }],
-  "plan_scopes": [{
-    "id":"` + scopeID + `",
-    "phase_id":"` + phaseID + `",
-    "title":"Scope 1",
-    "body":"",
-    "ord": 0,
-    "status":"ACTIVE",
-    "auto_replan_count": 2
-  }],
-  "scope_deep_plans": [
-    {
-      "id":"` + deepOldID + `",
-      "scope_id":"` + scopeID + `",
-      "content_json":"{\"rev\":1}",
-      "status":"SUPERSEDED"
-    },
-    {
-      "id":"` + deepID + `",
-      "scope_id":"` + scopeID + `",
-      "content_json":"{\"rev\":2}",
-      "status":"ACTIVE"
-    }
-  ],
-  "goal_plan_state": [{
-    "goal_id":"` + goalID + `",
-    "current_scope_id":"` + scopeID + `"
-  }]
+  "alternatives": []
 }`
 }
 
@@ -2420,10 +2330,6 @@ func TestSeedImportIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	phases1, err := st.ListAllPlanPhases()
-	if err != nil {
-		t.Fatal(err)
-	}
 	findings1, err := st.ListAllDecisionImpactFindings()
 	if err != nil {
 		t.Fatal(err)
@@ -2445,13 +2351,6 @@ func TestSeedImportIdempotent(t *testing.T) {
 	}
 	if len(links2) != len(links1) || len(links2) != 1 {
 		t.Fatalf("link count changed: before=%d after=%d", len(links1), len(links2))
-	}
-	phases2, err := st.ListAllPlanPhases()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(phases2) != len(phases1) {
-		t.Fatalf("plan phase count changed: before=%d after=%d", len(phases1), len(phases2))
 	}
 	findings2, err := st.ListAllDecisionImpactFindings()
 	if err != nil {
@@ -2499,7 +2398,7 @@ func TestSeedImportDuplicateLinksNoOp(t *testing.T) {
 	}
 }
 
-// TestSeedImportSameIdLastWins locks DF-83: later import overwrites body/title/plan fields for same UUID.
+// TestSeedImportSameIdLastWins locks DF-83: later import overwrites body/title fields for same UUID.
 func TestSeedImportSameIdLastWins(t *testing.T) {
 	const (
 		goalID  = "11111111-1111-1111-1111-111111111111"
@@ -2513,27 +2412,11 @@ func TestSeedImportSameIdLastWins(t *testing.T) {
 	seedB := filepath.Join(dir, "b.json")
 	fileA := `{
   "version": 1,
-  "goals": [{"id":"` + goalID + `","title":"Title A","body":"body A"}],
-  "plan_phases": [{
-    "id":"` + phaseID + `",
-    "goal_id":"` + goalID + `",
-    "title":"Phase A",
-    "body":"phase body A",
-    "ord": 0,
-    "status":"ACTIVE"
-  }]
+  "goals": [{"id":"` + goalID + `","title":"Title A","body":"body A"}]
 }`
 	fileB := `{
   "version": 1,
-  "goals": [{"id":"` + goalID + `","title":"Title B","body":"body B"}],
-  "plan_phases": [{
-    "id":"` + phaseID + `",
-    "goal_id":"` + goalID + `",
-    "title":"Phase B",
-    "body":"phase body B",
-    "ord": 1,
-    "status":"ACTIVE"
-  }]
+  "goals": [{"id":"` + goalID + `","title":"Title B","body":"body B"}]
 }`
 	if err := os.WriteFile(seedA, []byte(fileA), 0o644); err != nil {
 		t.Fatal(err)
@@ -2556,86 +2439,9 @@ func TestSeedImportSameIdLastWins(t *testing.T) {
 	if err != nil || g.Title != "Title B" || g.Body != "body B" {
 		t.Fatalf("goal last-wins: %+v err=%v", g, err)
 	}
-	ph, err := st.GetPlanPhase(phaseID)
-	if err != nil || ph.Title != "Phase B" || ph.Body != "phase body B" || ph.Ord != 1 {
-		t.Fatalf("plan phase last-wins: %+v err=%v", ph, err)
-	}
 }
 
-// TestSeedImportPlanTreeIdempotent locks DF-84: plan tree re-import preserves ids without PK errors.
-func TestSeedImportPlanTreeIdempotent(t *testing.T) {
-	const (
-		goalID  = "11111111-1111-1111-1111-111111111111"
-		phaseID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa01"
-		scopeID = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb1"
-		deepID  = "cccccccc-cccc-cccc-cccc-cccccccccc01"
-	)
-	dir := t.TempDir()
-	if code := run([]string{"-C", dir, "init"}); code != exitOK {
-		t.Fatalf("init: %d", code)
-	}
-	seedPath := filepath.Join(dir, "plan.json")
-	seed := `{
-  "version": 1,
-  "goals": [{"id":"` + goalID + `","title":"G","body":""}],
-  "plan_phases": [{
-    "id":"` + phaseID + `",
-    "goal_id":"` + goalID + `",
-    "title":"Phase 1",
-    "body":"",
-    "ord": 0,
-    "status":"ACTIVE"
-  }],
-  "plan_scopes": [{
-    "id":"` + scopeID + `",
-    "phase_id":"` + phaseID + `",
-    "title":"Scope 1",
-    "body":"",
-    "ord": 0,
-    "status":"ACTIVE",
-    "auto_replan_count": 1
-  }],
-  "scope_deep_plans": [{
-    "id":"` + deepID + `",
-    "scope_id":"` + scopeID + `",
-    "content_json":"{\"k\":1}",
-    "status":"ACTIVE"
-  }],
-  "goal_plan_state": [{
-    "goal_id":"` + goalID + `",
-    "current_scope_id":"` + scopeID + `"
-  }]
-}`
-	if err := os.WriteFile(seedPath, []byte(seed), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if code := run([]string{"-C", dir, "seed", "import", seedPath}); code != exitOK {
-		t.Fatalf("first import: %d", code)
-	}
-	if code := run([]string{"-C", dir, "seed", "import", seedPath}); code != exitOK {
-		t.Fatalf("second import: %d", code)
-	}
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	if ph, err := st.GetPlanPhase(phaseID); err != nil || ph.ID != phaseID {
-		t.Fatalf("plan phase: %+v err=%v", ph, err)
-	}
-	if sc, err := st.GetPlanScope(scopeID); err != nil || sc.ID != scopeID || sc.AutoReplanCount != 1 {
-		t.Fatalf("plan scope: %+v err=%v", sc, err)
-	}
-	if dp, err := st.GetScopeDeepPlan(deepID); err != nil || dp.ContentJSON != `{"k":1}` {
-		t.Fatalf("deep plan: %+v err=%v", dp, err)
-	}
-	gps, err := st.GetGoalPlanState(goalID)
-	if err != nil || gps.CurrentScopeID == nil || *gps.CurrentScopeID != scopeID {
-		t.Fatalf("goal plan state: %+v err=%v", gps, err)
-	}
-}
-
-// portableGraphSeedJSON is a committed-shape seed for trace/graph.json (plan tree + causal links).
+// portableGraphSeedJSON is a committed-shape seed for trace/graph.json (causal links).
 func portableGraphSeedJSON() string {
 	const (
 		goalID  = "11111111-1111-1111-1111-111111111111"
@@ -2657,34 +2463,7 @@ func portableGraphSeedJSON() string {
   "evidence": [],
   "links": [{"rel":"decision_affects_task","from":"` + decID + `","to":"` + taskID + `"}],
   "findings": [],
-  "alternatives": [],
-  "plan_phases": [{
-    "id":"` + phaseID + `",
-    "goal_id":"` + goalID + `",
-    "title":"Phase 1",
-    "body":"",
-    "ord": 0,
-    "status":"ACTIVE"
-  }],
-  "plan_scopes": [{
-    "id":"` + scopeID + `",
-    "phase_id":"` + phaseID + `",
-    "title":"Scope 1",
-    "body":"",
-    "ord": 0,
-    "status":"ACTIVE",
-    "auto_replan_count": 0
-  }],
-  "scope_deep_plans": [{
-    "id":"` + deepID + `",
-    "scope_id":"` + scopeID + `",
-    "content_json":"{\"rev\":1}",
-    "status":"ACTIVE"
-  }],
-  "goal_plan_state": [{
-    "goal_id":"` + goalID + `",
-    "current_scope_id":"` + scopeID + `"
-  }]
+  "alternatives": []
 }`
 }
 
