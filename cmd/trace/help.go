@@ -98,7 +98,9 @@ Commands:
   tasks conflicts [--task <id>]
                         Advisory overlaps between active tasks (JSON ok + conflicts[])
   why <type> <id>       Causal explanation (JSON WhyResult on stdout)
-  context <task-id>     Context packet (json|markdown|both)
+  context <task-id>     Rules-first context packet: governing rules,
+                        linked provenance, decisions-first hits, impact
+                        (json|markdown|both; no graph expansion)
   gate --task <id> [--for edit|done|export] [--path <p>]
                         Gate check: task exists, not terminal (edit), index
                         not drifted (done). JSON {allowed,violations} on
@@ -161,6 +163,14 @@ Commands:
                         All-or-nothing; --dry-run validates and shows
                         the authority/lifecycle outcome, writes nothing.
                         Format: trace decide --help
+  extract --from-git <range> | --from-file <path> | --stdin [--json]
+                        Extract decision candidates (deterministic
+                        heuristics, no LLM) from commit messages+diff
+                        stats, a markdown/ADR/AGENTS.md file, or
+                        transcript text, as batch-capture markdown
+                        with source/confidence comments. Never writes
+                        decisions: review, then decide --from-file
+                        --dry-run. Format: trace extract --help
   rules --for <path> [--task <id>] [--json]
                         Governing accepted decisions for a path/task,
                         ancestors first, with pending proposals + warnings.
@@ -189,6 +199,24 @@ Commands:
                         List possible-conflict pairs: same layer,
                         overlapping applies_to, no relation (advisory;
                         rule-text contradiction is not judged)
+  decisions export-files <dir> [--json]
+                        One markdown file per decision
+                        (<shortid>-<slug>.md, frontmatter + Rule/Why/
+                        Status) for reviewable git diffs. Deterministic:
+                        re-export of an unchanged store is byte-identical;
+                        stale decision files in <dir> are removed.
+                        Relative <dir> resolves under the project root.
+                        Decision files carry decisions only (no tasks/
+                        links/events) — trace/graph.json stays canonical.
+  decisions import-files <dir> [--dry-run] [--by <actor>] [--json]
+                        Merge decision files back, never overwriting:
+                        match by uuid then short_id; identical skips,
+                        differing is a reported conflict (stored row
+                        unchanged, exit nonzero), new records insert
+                        preserving uuid/short_id. Creating an accepted
+                        user-authority decision requires a user actor
+                        (--by, else config actor); agents get proposals
+                        for fresh captures. --dry-run writes nothing.
   propose <decision-id> --why "…" [--title …] [--rule …] [--by <actor>] [--json]
                         Propose a successor; current rule binds until accepted
   supersede <decision-id> --why "…" [--title …] [--rule …] [--by <actor>] [--json]
@@ -212,8 +240,10 @@ Commands:
                         most recent across the project (default 50, cap 500).
                         Every command accepts --json; where JSON is already
                         the default output it is a no-op.
-  search <query> [--limit N]
-                        Full-text search over indexed entities; JSON {ok,hits,count} on stdout
+  search <query> [--limit N] [--kind decision|task|symbol|all]
+                        Decisions-first full-text search (decisions rank
+                        above code symbols; --kind symbol for code lookup);
+                        JSON {ok,kind,hits,count} on stdout
 Handoff:
   Thin handoff SoT — predecessor task body (+ linked decisions via retrieval) is
   the source of truth (no first-class handoff entity). Successors must Trace-pull

@@ -421,9 +421,6 @@ func (f failWhyRetriever) Expand(ctx context.Context, seeds []retrieval.Hit, dep
 func (f failWhyRetriever) Search(ctx context.Context, query string, opts retrieval.SearchOptions) ([]retrieval.Hit, error) {
 	return f.inner.Search(ctx, query, opts)
 }
-func (f failWhyRetriever) SearchGraphLabels(ctx context.Context, intent retrieval.Intent, opts retrieval.SearchOptions) ([]retrieval.Hit, error) {
-	return f.inner.SearchGraphLabels(ctx, intent, opts)
-}
 func (f failWhyRetriever) Why(ctx context.Context, entityType, entityID string) (retrieval.WhyResult, error) {
 	return retrieval.WhyResult{}, fmt.Errorf("forced why failure")
 }
@@ -437,9 +434,6 @@ func (f failSearchRetriever) Expand(ctx context.Context, seeds []retrieval.Hit, 
 }
 func (f failSearchRetriever) Search(ctx context.Context, query string, opts retrieval.SearchOptions) ([]retrieval.Hit, error) {
 	return nil, fmt.Errorf("forced search failure")
-}
-func (f failSearchRetriever) SearchGraphLabels(ctx context.Context, intent retrieval.Intent, opts retrieval.SearchOptions) ([]retrieval.Hit, error) {
-	return f.inner.SearchGraphLabels(ctx, intent, opts)
 }
 func (f failSearchRetriever) Why(ctx context.Context, entityType, entityID string) (retrieval.WhyResult, error) {
 	return f.inner.Why(ctx, entityType, entityID)
@@ -459,9 +453,6 @@ func (f failQuerySearchRetriever) Search(ctx context.Context, query string, opts
 		return nil, fmt.Errorf("forced query search failure")
 	}
 	return f.inner.Search(ctx, query, opts)
-}
-func (f failQuerySearchRetriever) SearchGraphLabels(ctx context.Context, intent retrieval.Intent, opts retrieval.SearchOptions) ([]retrieval.Hit, error) {
-	return f.inner.SearchGraphLabels(ctx, intent, opts)
 }
 func (f failQuerySearchRetriever) Why(ctx context.Context, entityType, entityID string) (retrieval.WhyResult, error) {
 	return f.inner.Why(ctx, entityType, entityID)
@@ -1406,7 +1397,8 @@ func TestContextMaxLayer2(t *testing.T) {
 	}
 }
 
-// G8-L3: max_layer=3 admits L3 when graph supports (historical_vcs via VCS).
+// max_layer=3 is accepted but no longer enriches the packet with
+// historical-VCS graph expansion (T32); that lives in trace why.
 func TestContextMaxLayer3(t *testing.T) {
 	root := t.TempDir()
 	st, err := store.Open(root)
@@ -1438,17 +1430,13 @@ func TestContextMaxLayer3(t *testing.T) {
 	if err != nil {
 		t.Fatalf("TaskContext: %v", err)
 	}
-	var sawL3 bool
 	for _, it := range pkt.Items {
-		if it.Layer == 3 {
-			sawL3 = true
-			if it.ReasonCode != retrieval.ReasonHistoricalVCS {
-				t.Fatalf("L3 item reason=%q want historical_vcs: %+v", it.ReasonCode, it)
-			}
+		if it.ReasonCode == retrieval.ReasonHistoricalVCS {
+			t.Fatalf("packet must not carry historical_vcs expansion items: %+v", it)
 		}
 	}
-	if !sawL3 {
-		t.Fatalf("expected L3 historical_vcs item (honest empty not expected here); items=%+v", pkt.Items)
+	if len(pkt.Items) == 0 {
+		t.Fatal("expected task core items at max_layer=3")
 	}
 }
 
@@ -1585,8 +1573,9 @@ func TestContextNoDump(t *testing.T) {
 	}
 }
 
-// G6-C3: compile with task + matching discovery → packet item with graph_label_match.
-func TestContextIncludesGraphLabels(t *testing.T) {
+// Matching discovery reaches the packet via decisions-first FTS
+// (fts_match) — the graph-label concept channel was removed (T32).
+func TestContextIncludesDiscoveryViaFTS(t *testing.T) {
 	root := t.TempDir()
 	st, err := store.Open(root)
 	if err != nil {
@@ -1599,7 +1588,7 @@ func TestContextIncludesGraphLabels(t *testing.T) {
 
 	const token = "g6compilelabeltokenXYZ"
 	task, err := svc.CreateTask(ctx, domain.TaskInput{
-		Title: "Wire graph-label channel",
+		Title: "Wire discovery channel",
 		Body:  "Investigate " + token,
 	})
 	if err != nil {
@@ -1619,12 +1608,12 @@ func TestContextIncludesGraphLabels(t *testing.T) {
 	}
 	var found bool
 	for _, it := range pkt.Items {
-		if it.EntityType == "discovery" && it.EntityID == disc.ID && it.ReasonCode == retrieval.ReasonGraphLabelMatch {
+		if it.EntityType == "discovery" && it.EntityID == disc.ID && it.ReasonCode == retrieval.ReasonFTSMatch {
 			found = true
 			break
 		}
 	}
 	if !found {
-		t.Fatalf("expected discovery with graph_label_match in packet; items=%+v", pkt.Items)
+		t.Fatalf("expected discovery with fts_match in packet; items=%+v", pkt.Items)
 	}
 }

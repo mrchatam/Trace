@@ -26,7 +26,7 @@ func run(args []string) int {
 	// commands already emit JSON (or plain text) by default, so the
 	// flag is a no-op there and stripped before dispatch.
 	switch cmd {
-	case "decide", "rules", "decisions", "propose", "supersede", "accept", "reject", "timeline", "config":
+	case "decide", "rules", "decisions", "propose", "supersede", "accept", "reject", "timeline", "config", "extract":
 	default:
 		cmdArgs = stripJSONFlag(cmdArgs)
 	}
@@ -75,7 +75,10 @@ func run(args []string) int {
 	case "context":
 		return cmdContext(root, cmdArgs)
 	case "explore":
-		return cmdExplore(root, cmdArgs)
+		// Removed (T32): explore only composed context+search+why+
+		// neighborhood without governance value. Compose instead.
+		fmt.Fprintf(os.Stderr, "trace explore was removed: use trace context <task-ref>, trace search <query>, and trace why <type> <ref>\n")
+		return exitUsage
 	case "gate":
 		return cmdGate(root, cmdArgs)
 	case "migrate":
@@ -92,6 +95,8 @@ func run(args []string) int {
 		return cmdSearch(root, cmdArgs)
 	case "decide":
 		return cmdDecide(root, cmdArgs)
+	case "extract":
+		return cmdExtract(root, cmdArgs)
 	case "rules":
 		return cmdRules(root, cmdArgs)
 	case "decisions":

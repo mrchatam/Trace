@@ -59,6 +59,7 @@ func parseDecisionsMarkdown(content string) ([]batchEntry, error) {
 	seen := map[string]bool{}
 	lastField := ""
 	inFence := false
+	inComment := false
 	lines := strings.Split(content, "\n")
 	for i, raw := range lines {
 		lineNo := i + 1
@@ -69,6 +70,20 @@ func parseDecisionsMarkdown(content string) ([]batchEntry, error) {
 			continue
 		}
 		if inFence {
+			continue
+		}
+		// HTML comments are annotations (e.g. trace extract's
+		// source/confidence lines), never rationale prose.
+		if inComment {
+			if strings.Contains(trimmed, "-->") {
+				inComment = false
+			}
+			continue
+		}
+		if strings.HasPrefix(trimmed, "<!--") {
+			if !strings.Contains(trimmed[4:], "-->") {
+				inComment = true
+			}
 			continue
 		}
 		if m := batchHeading.FindStringSubmatch(line); m != nil {

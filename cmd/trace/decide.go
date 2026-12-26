@@ -281,6 +281,10 @@ func cmdDecisions(root string, args []string) int {
 			return cmdDecisionRelate(root, args[1:])
 		case "conflicts":
 			return cmdDecisionConflicts(root, args[1:])
+		case "export-files":
+			return cmdDecisionsExportFiles(root, args[1:])
+		case "import-files":
+			return cmdDecisionsImportFiles(root, args[1:])
 		}
 	}
 	fs := flag.NewFlagSet("decisions", flag.ContinueOnError)

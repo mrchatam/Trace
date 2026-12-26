@@ -101,9 +101,10 @@ Advisory overlaps between active tasks (JSON).`,
 	"why": `usage: trace why <type> <ref>
 Causal explanation for an entity (JSON).`,
 	"context": `usage: trace context <task-ref> [--depth 1|2] [--max-layer 1|2|3]
-         [--format json|markdown|both] [--include-why] [--query <text>]`,
-	"explore": `usage: trace explore <task-ref> [--query <text>] [--limit N]
-         [--max-nodes N] [--depth N]`,
+         [--format json|markdown|both] [--include-why] [--query <text>]
+Rules-first packet: governing rules + pending proposals, task/goal,
+linked provenance (depth = causal hops), decisions-first hits, impact.
+No graph-expansion sections; use trace why / trace impact walk.`,
 	"gate": `usage: trace gate --task <ref> [--for edit|done|export] [--path <p>]…
 Gate check + governing rules as JSON. Exit 0 allowed, 1 blocked.`,
 	"migrate": `usage: trace migrate status
@@ -134,8 +135,10 @@ JSON list of install targets and their state (no writes).`,
 	"install claude":      `usage: trace install claude [--write] [--bin <path>]`,
 	"install cursor-hook": `usage: trace install cursor-hook [--write]`,
 	"install git-hook":    `usage: trace install git-hook [--write]`,
-	"search": `usage: trace search <query> [--limit N]
-Full-text search over indexed entities (JSON).`,
+	"search": `usage: trace search <query> [--limit N] [--kind decision|task|symbol|all]
+Decisions-first full-text search (JSON): decision hits rank above
+other governance entities, which rank above file/symbol code hits.
+--kind restricts to one kind (default all).`,
 	"decide": `usage: trace decide "<title>" [--rule <text>] [--why <text>]
          [--parent <ref>] [--layer N] [--authority user|agent|provisional]
          [--applies-to <glob>]… [--rel kind:<ref>]…
@@ -176,15 +179,80 @@ Fields: rule (required), why, layer, authority, applies-to (comma
 list, repeatable), parent, rel (kind:ref, repeatable), by, propose
 (true|false). Prose under a heading appends to why; indented lines
 continue the previous field. Titles must be unique in the file.`,
+	"extract": `usage: trace extract --from-git <range> [--json]
+       trace extract --from-file <path> [--json]
+       trace extract --stdin [--json]
+Extract decision candidates from existing artifacts and print
+batch-capture markdown (## Title, - rule:/- why:/- layer:/
+- authority: agent) for review. Exactly one source. Deterministic
+heuristics only, no LLM; extract NEVER writes decisions and needs
+no store. Each candidate is preceded by an HTML comment with its
+source ref (git:<sha>, <path>:<line>, stdin:<line>), confidence
+(high|medium|low) and signal; --json emits the same candidates
+structured. Signals: explicit choices (decided/chose/use X instead
+of Y/rather than), must/never/always/do-not rules, ADR Decision and
+Consequences sections, feat/fix/perf commits with a body (rationale
+in the body raises confidence). Code fences, questions, URL-only
+lines, undecided statements, batch-capture fields and the generated
+core-rules block are skipped; near-duplicates are deduped. Layer is
+a guess; authority defaults to agent. Next step after review:
+  trace decide --from-file decisions.md --dry-run`,
 	"rules": `usage: trace rules --for <path> [--task <ref>] [--json]
        trace rules --core [--write|--check] [--agents <path>] [--json]
 Governing accepted decisions for a path/task, ancestors first; or the
 always-on core rules block for AGENTS.md.`,
 	"decisions": `usage: trace decisions [--json]
-       trace decisions reconfirm <ref> [--by <actor>] [--json]
-Decision skeleton tree by layer; reconfirm clears needs_review.`,
+       trace decisions reconfirm|retire|relayer|relate|conflicts …
+       trace decisions export-files <dir> [--json]
+       trace decisions import-files <dir> [--dry-run] [--by <actor>] [--json]
+Decision skeleton tree by layer; reconfirm clears needs_review.
+export-files/import-files sync one markdown file per decision.`,
 	"decisions reconfirm": `usage: trace decisions reconfirm <ref> [--by <actor>] [--json]
 Clear needs_review after re-checking against ancestors.`,
+	"decisions retire": `usage: trace decisions retire <ref> --why <text> [--by <actor>] [--json]
+Stop governing without a successor; history kept, descendants
+needs_review. User-authority decisions retire only by the user.`,
+	"decisions relayer": `usage: trace decisions relayer <ref> --layer N [--parent <ref>|-]
+         --why <text> [--by <actor>] [--json]
+Move a mis-filed decision to another layer/parent (audited).`,
+	"decisions relate": `usage: trace decisions relate <from-ref> <kind> <to-ref>
+         [--why <text>] [--by <actor>] [--json]
+Record refines|constrains|depends_on|conflicts_with|supersedes
+between existing decisions.`,
+	"decisions conflicts": `usage: trace decisions conflicts [--json]
+List possible-conflict pairs: same layer, overlapping applies_to,
+no relation (advisory).`,
+	"decisions export-files": `usage: trace decisions export-files <dir> [--json]
+Write one markdown file per decision (<shortid>-<slug>.md) into
+<dir> (relative paths resolve under the project root; created if
+missing). Frontmatter (short_id, uuid, title, layer, authority,
+lifecycle, parent, applies_to, relations, needs_review,
+decided_by, created_at, superseded_by) plus ## Rule / ## Why /
+## Status body sections. Deterministic: sorted keys/lists, no
+export timestamp — re-export of an unchanged store is
+byte-identical, and stale decision files in <dir> are removed.
+Decision files carry decisions only (no tasks/goals/links,
+discoveries, or flight-recorder events): trace/graph.json stays
+the canonical portable form; these are the reviewable projection.`,
+	"decisions import-files": `usage: trace decisions import-files <dir> [--dry-run]
+         [--by <actor>] [--json]
+Merge decision files from <dir> (relative paths resolve under the
+project root) into the store, never silently overwriting: match
+by uuid, then short_id; identical records skip; a differing record
+is a reported conflict (differing fields named, stored row
+unchanged, other records still apply, exit nonzero — change
+decisions via propose/supersede, not by editing the file); new
+records insert preserving uuid/short_id/created_at. Parent and
+relation refs resolve by short id within the file set, then the
+store. Absent frontmatter keys are unspecified (ignored for
+existing records, defaulted for new ones), so hand-written files
+may omit uuid/short_id. Governance: the importing actor (--by,
+else config actor) is checked like decide — creating an accepted
+user-authority decision requires a user actor (signed when a user
+key is configured); a fresh capture with no lifecycle key from an
+agent becomes a proposal. --dry-run validates and reports
+created/skipped/conflicts, writing nothing (exit nonzero on
+conflicts).`,
 	"propose": `usage: trace propose <decision-ref> --why <text> [--title <t>]
          [--rule <text>] [--trigger <t>] [--authority …]
          [--applies-to <glob>]… [--by <actor>] [--json]
@@ -233,6 +301,7 @@ Print build identity (version[+commit]).`,
 var helpDispatchers = map[string]bool{
 	"install": true, "auth": true, "seed": true, "graph": true,
 	"impact": true, "review": true, "migrate": true, "config": true,
+	"decisions": true,
 }
 
 // helpRequest reports whether cmd+args is a help request in command

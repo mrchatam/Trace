@@ -14,6 +14,7 @@ import (
 
 type searchResponse struct {
 	OK    bool            `json:"ok"`
+	Kind  string          `json:"kind"`
 	Hits  []retrieval.Hit `json:"hits"`
 	Count int             `json:"count"`
 }
@@ -22,11 +23,17 @@ func cmdSearch(root string, args []string) int {
 	fs := flag.NewFlagSet("search", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	limit := fs.Int("limit", 0, "max hits (default 32, cap 64)")
-	if err := fs.Parse(flagsFirst(args, map[string]bool{"limit": true})); err != nil {
+	kindFlag := fs.String("kind", "all", "decision|task|symbol|all (default all, decisions-first)")
+	if err := fs.Parse(flagsFirst(args, map[string]bool{"limit": true, "kind": true})); err != nil {
 		return exitUsage
 	}
 	if fs.NArg() != 1 {
-		fmt.Fprintf(os.Stderr, "usage: trace search <query> [--limit N]\n")
+		fmt.Fprintf(os.Stderr, "usage: trace search <query> [--limit N] [--kind decision|task|symbol|all]\n")
+		return exitUsage
+	}
+	kind, err := retrieval.ParseSearchKind(*kindFlag)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "search: %v\n", err)
 		return exitUsage
 	}
 	query := strings.TrimSpace(fs.Arg(0))
@@ -43,9 +50,9 @@ func cmdSearch(root string, args []string) int {
 	}
 	defer st.Close()
 
-	resp := searchResponse{OK: true, Hits: []retrieval.Hit{}, Count: 0}
+	resp := searchResponse{OK: true, Kind: kind, Hits: []retrieval.Hit{}, Count: 0}
 	if query != "" {
-		hits, err := retrieval.New(st).Search(context.Background(), query, retrieval.SearchOptions{Limit: *limit})
+		hits, err := retrieval.New(st).Search(context.Background(), query, retrieval.SearchOptions{Limit: *limit, Kind: kind})
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "search: %v\n", err)
 			return exitFail

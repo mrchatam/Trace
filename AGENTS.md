@@ -7,7 +7,7 @@ graph, planner, or deliberation loop (removed; do not reintroduce).
 
 ## Stack
 
-- **Go** module `github.com/mrchatam/Trace`; CLI `trace`, MCP `trace-mcp` (stdio, 16 tools)
+- **Go** module `github.com/mrchatam/Trace`; CLI `trace`, MCP `trace-mcp` (stdio, 15 tools)
 - SQLite under `.trace/trace.db` only (gitignored); never open or create project-root `trace.db`
 - tree-sitter analyzers (TS/JS, Python); Git via CLI behind a VCS interface
 - Gate seam: `internal/gate` (`trace gate` / MCP `trace_gate`) — returns governing rules, blocks on needs_review governance

@@ -213,6 +213,25 @@ earlier heading in the same file. Prose under a heading appends to
 the agent→proposal rule applies as usual: an agent recording a
 user-authority decision gets a proposal, shown as such in dry-run.
 
+Capture extraction — mine candidates from artifacts that already
+exist, review them, then batch-import. Deterministic heuristics
+only (no LLM); `extract` never writes decisions:
+
+```bash
+trace extract --from-git HEAD~30..HEAD > decisions.md  # commits + diff stats
+trace extract --from-file AGENTS.md >> decisions.md    # markdown / ADR
+cat transcript.txt | trace extract --stdin --json      # or structured
+# edit/delete noise in decisions.md, then:
+trace decide --from-file decisions.md --dry-run
+```
+
+Signals: explicit choices (`decided`, `chose`, `use X instead of
+Y`), must/never/always rules, ADR Decision/Consequences sections,
+and feat/fix commits with a body. Each candidate carries an HTML
+comment with its source ref and confidence (high/medium/low);
+layer is a guess and authority defaults to `agent`, so an
+unreviewed import cannot mint a user-authority rule.
+
 Clone of a repo that commits `trace/graph.json`:
 
 ```bash
@@ -240,12 +259,45 @@ left unchanged. Non-conflicting records still apply, the summary JSON
 carries per-kind inserted/skipped/conflicts/remaps counts, and the
 exit code is nonzero when any conflict was reported.
 
+For reviewable diffs of the decision layer itself, export one
+markdown file per decision (ADR-style):
+
+```bash
+trace decisions export-files trace/decisions   # D1-unified-auth.md, …
+trace decisions import-files trace/decisions --dry-run
+trace decisions import-files trace/decisions --by user:ali
+```
+
+Each file carries frontmatter (`short_id`, `uuid`, `title`, `layer`,
+`authority`, `lifecycle`, `parent`, `applies_to`, `relations`,
+`needs_review`, `decided_by`, `created_at`, `superseded_by`) plus
+`## Rule` / `## Why` / `## Status` sections. Export is deterministic
+(sorted keys/lists, no export timestamp): re-exporting an unchanged
+store is byte-identical, and stale decision files in the directory
+are removed. Import merges like `seed import --merge`, never
+overwriting: match by uuid, then short id; identical files skip; a
+differing file is a reported conflict (stored row unchanged, exit
+nonzero — change decisions via `propose`/`supersede`, not by editing
+the file); new records insert preserving uuid/short id. Governance
+applies on create: restoring an accepted user-authority decision
+requires a user actor (`--by`, else the config actor), so an agent
+cannot mint a user-locked rule by importing a file. Hand-written
+files may omit uuid/short id/lifecycle and get `decide` defaults
+(agent + user authority → proposal).
+
+Decision files are a projection, not the canonical store: they carry
+decisions only — no tasks/goals/links, discoveries,
+findings/alternatives, reconsiderations, or flight-recorder events.
+`trace/graph.json` (seed export, events included) remains the
+canonical portable form; commit decision files alongside it when the
+reviewable per-decision diff is worth it.
+
 ## Surfaces
 
 | Surface | Binary / command | Role |
 |---------|------------------|------|
 | **CLI** | `trace` | Canonical operator interface (`init`, `add`, `link`, `transition`, `review`, `gate`, `record`, `timeline`, `index`, `search`, `context`, `why`, `seed`, …) |
-| **MCP** | `trace-mcp` (stdio) | Same store for any MCP-capable coding agent — 16 tools (`trace_rules`, `trace_decide`, `trace_tasks`, `trace_context`, `trace_gate`, `trace_record`, `trace_timeline`, …; confirm with `trace_version`) |
+| **MCP** | `trace-mcp` (stdio) | Same store for any MCP-capable coding agent — 15 tools (`trace_rules`, `trace_decide`, `trace_tasks`, `trace_context`, `trace_gate`, `trace_record`, `trace_timeline`, …; confirm with `trace_version`) |
 
 ### Wire Trace into your coding agent (MCP)
 
@@ -297,7 +349,7 @@ proposing changes is the escape hatch.
   protocol, `rules --for` compilation.
 - Explicit flight recorder: domain writes append events; agents
   report their own actions.
-- Bounded context delivery (`context`, `why`, `search`, `explore`)
+- Bounded context delivery (`context`, `why`, `search` — decisions-first; `explore` was removed, compose context+search+why)
   over FTS + links — no embeddings.
 - Portable seed graph via committed `trace/graph.json`
   (`.trace/` stays local/gitignored).
@@ -313,11 +365,11 @@ proposing changes is the escape hatch.
 
 | Area | Surface |
 |------|---------|
-| Decisions | `decide`, `rules`, `decisions`, `propose`, `supersede`, `accept`, `reject` / MCP `trace_decide`, `trace_rules` |
+| Decisions | `decide`, `rules`, `decisions` (incl. `export-files`/`import-files`), `propose`, `supersede`, `accept`, `reject` / MCP `trace_decide`, `trace_rules` |
 | Recorder | `record`, `timeline` / MCP `trace_record`, `trace_timeline` |
 | Entities | `add`, `link`, `transition`, `review`, `tasks`, `graph infer` |
 | Gate | `gate` / MCP `trace_gate`; `--enforce` on transition + seed export |
-| Retrieval | `search`, `why`, `context`, `explore` |
+| Retrieval | `search` (decisions-first, `--kind`), `why`, `context` |
 | Index | `index` / `index status` / `index watch` |
 | Portable seed | `seed import\|export` → `trace/graph.json` |
 | Decision impact | `impact` (findings, alternatives, report, walk) |
