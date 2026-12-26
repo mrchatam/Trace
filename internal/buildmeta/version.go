@@ -3,7 +3,7 @@
 //
 //	go build -ldflags "-X github.com/mrchatam/Trace/internal/buildmeta.Version=v1.2.3"
 //
-// Release binaries get Version from GoReleaser ldflags (the git tag).
+// Release binaries get Version from release-workflow ldflags (the git tag).
 // Binaries from `go install github.com/mrchatam/Trace/cmd/trace@vX.Y.Z`
 // have no ldflags, so String() falls back to the module version recorded
 // in build info. When Version is the default "0.0.0-dev" and the binary

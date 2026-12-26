@@ -19,7 +19,7 @@ jobs:
     name: Go (build + vet + test + dogfood)
     runs-on: ubuntu-latest
     env:
-      CGO_ENABLED: "1" # trace links tree-sitter analyzers; see .goreleaser.yaml
+      CGO_ENABLED: "1" # trace links tree-sitter analyzers; tree-sitter analyzers
     steps:
       - uses: actions/checkout@v7
 
@@ -136,22 +136,3 @@ jobs:
       - name: go test -race ${{ matrix.pkg }}
         run: CGO_ENABLED=1 go test -race -count=1 -timeout=25m ${{ matrix.pkg }}
 
-  goreleaser-check:
-    name: GoReleaser config check
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          cache: true
-          cache-dependency-path: go.sum
-
-      - uses: goreleaser/goreleaser-action@v7
-        with:
-          distribution: goreleaser
-          version: "~> v2"
-          args: check

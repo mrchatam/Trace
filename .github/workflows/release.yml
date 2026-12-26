@@ -1,12 +1,10 @@
 name: Release
 
-# Cutting a release: push a semver tag, e.g.
-#   git tag v0.1.0 && git push origin v0.1.0
-# GoReleaser builds trace + trace-mcp for linux/darwin (amd64+arm64) and
-# windows/amd64 (see .goreleaser.yaml for the CGO/zig cross-compile setup
-# and why windows/arm64 is excluded), stamps the tag into the binaries via
-# ldflags (internal/buildmeta.Version), and publishes archives +
-# checksums.txt to the GitHub Release for the tag.
+# Cutting a release: create a semver tag/release, e.g. v0.1.2.
+# Native runner per OS builds trace (CGO/tree-sitter) + trace-mcp:
+# zig cross-compile cannot build darwin (no macOS SDK headers on Linux,
+# v0.1.1 failure), so each OS builds its own archives and the publish
+# job attaches them + checksums.txt to the GitHub Release.
 on:
   push:
     tags: ["v*"]
@@ -19,36 +17,72 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  goreleaser:
-    name: GoReleaser (zig cross-compile)
-    runs-on: ubuntu-latest
+  build:
+    name: Build ${{ matrix.goos }}/${{ matrix.goarch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { goos: linux, goarch: amd64, runner: ubuntu-latest }
+          - { goos: linux, goarch: arm64, runner: ubuntu-24.04-arm }
+          - { goos: darwin, goarch: arm64, runner: macos-latest }
+          - { goos: darwin, goarch: amd64, runner: macos-latest }
+          - { goos: windows, goarch: amd64, runner: windows-latest }
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0 # full history + tags for version/changelog
-
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
           cache-dependency-path: go.sum
-
-      # C compiler for the tree-sitter analyzers in `trace` (CGO required;
-      # trace-mcp is pure Go). zig cc cross-compiles every target.
-      - uses: mlugg/setup-zig@v2
-
-      - name: Validate GoReleaser config
-        uses: goreleaser/goreleaser-action@v7
-        with:
-          distribution: goreleaser
-          version: "~> v2"
-          args: check
-
-      - name: Run GoReleaser
-        uses: goreleaser/goreleaser-action@v7
-        with:
-          distribution: goreleaser
-          version: "~> v2"
-          args: release --clean
+      - name: Build and archive
+        shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          EXT=""; [ "$GOOS" = windows ] && EXT=".exe"
+          if [ "$GOOS" = darwin ] && [ "$GOARCH" = amd64 ]; then
+            export CC="clang -arch x86_64" CXX="clang++ -arch x86_64"
+          fi
+          mkdir -p dist/stage
+          CGO_ENABLED=1 go build -trimpath -ldflags "-s -w -X github.com/mrchatam/Trace/internal/buildmeta.Version=v${VERSION}" -o "dist/stage/trace${EXT}" ./cmd/trace
+          CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/mrchatam/Trace/internal/buildmeta.Version=v${VERSION}" -o "dist/stage/trace-mcp${EXT}" ./cmd/trace-mcp
+          cp README.md LICENSE dist/stage/
+          NAME="trace_${VERSION}_${GOOS}_${GOARCH}"
+          if [ "$GOOS" = windows ]; then
+            (cd dist/stage && 7z a -tzip "../${NAME}.zip" . >/dev/null)
+          else
+            tar -czf "dist/${NAME}.tar.gz" -C dist/stage .
+          fi
+          ls -la dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+          if-no-files-found: error
+
+  publish:
+    name: Publish release assets
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+      - name: Checksums and upload
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          cd dist && sha256sum trace_* > checksums.txt && cat checksums.txt && cd ..
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "Trace $GITHUB_REF_NAME" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" dist/trace_* dist/checksums.txt --repo "$GITHUB_REPOSITORY" --clobber
