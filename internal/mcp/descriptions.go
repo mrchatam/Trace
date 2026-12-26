@@ -74,6 +74,18 @@ var (
 		"scope with task_id, entity_type+entity_id, or session_id; actor/session_id/summary stamped into payload). " +
 		"Explicit reporting only — Trace does not capture transcripts or tool calls by itself. Mirrors `trace record`."
 
+	descDecide = fmt.Sprintf(
+		"Decision governance: action=%s; authority=%s. Record layered decisions as binding rules "+
+			"(title, rule, why, parent_id, applies_to path globs). Follow accepted rules; never silently drift — "+
+			"propose changes with why instead. user-authority decisions: agents may only propose, the user accepts/rejects; "+
+			"agent/provisional decisions may be superseded directly with recorded why. actor is a claimed string "+
+			"(user[:name] claims the user, else agent), not verified identity. Mirrors `trace decide|propose|supersede|accept|reject|decisions`.",
+		join(decideActions), join(authorities))
+
+	descRules = "Governing accepted decisions for a path and/or task_id, ancestors first, with pending proposals and " +
+		"needs_review/provisional warnings. Call BEFORE editing governed paths and follow the rules returned. " +
+		"Mirrors `trace rules --for <path>`."
+
 	descTimeline = "Flight-recorder history in chronological (insertion) order: domain events plus recorded agent actions. " +
 		"Optional task_id or entity_type+entity_id scope; unscoped = most recent across the project (limit default 50, cap 500). " +
 		"Mirrors `trace timeline`."

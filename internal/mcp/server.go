@@ -235,6 +235,32 @@ func (s *Server) registerTools() {
 	}, s.toolRecord)
 
 	sdkmcp.AddTool(s.mcp, &sdkmcp.Tool{
+		Name:        "trace_decide",
+		Description: descDecide,
+		InputSchema: schemaFor[DecideInput](map[string]propConstraint{
+			"action":    enumOf(decideActions...),
+			"authority": enumOf(authorities...),
+		}),
+		Annotations: &sdkmcp.ToolAnnotations{
+			Title:           "Decide",
+			ReadOnlyHint:    false,
+			DestructiveHint: destructiveFalse,
+			OpenWorldHint:   openWorldFalse,
+		},
+	}, s.toolDecide)
+
+	sdkmcp.AddTool(s.mcp, &sdkmcp.Tool{
+		Name:        "trace_rules",
+		Description: descRules,
+		InputSchema: schemaFor[RulesInput](nil),
+		Annotations: &sdkmcp.ToolAnnotations{
+			Title:         "Rules",
+			ReadOnlyHint:  true,
+			OpenWorldHint: openWorldFalse,
+		},
+	}, s.toolRules)
+
+	sdkmcp.AddTool(s.mcp, &sdkmcp.Tool{
 		Name:        "trace_timeline",
 		Description: descTimeline,
 		InputSchema: schemaFor[TimelineInput](map[string]propConstraint{
@@ -248,7 +274,7 @@ func (s *Server) registerTools() {
 	}, s.toolTimeline)
 }
 
-// RegisteredToolNames returns the locked fourteen MCP tool names (registration order).
+// RegisteredToolNames returns the locked sixteen MCP tool names (registration order).
 func RegisteredToolNames() []string {
 	return []string{
 		"trace_why", "trace_context", "trace_add",
@@ -256,7 +282,7 @@ func RegisteredToolNames() []string {
 		"trace_tasks", "trace_impact", "trace_version",
 		"trace_search", "trace_gate",
 		"trace_explore",
-		"trace_record", "trace_timeline",
+		"trace_record", "trace_decide", "trace_rules", "trace_timeline",
 	}
 }
 

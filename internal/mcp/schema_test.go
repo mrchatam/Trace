@@ -58,7 +58,7 @@ func toolListSchemas(t *testing.T) map[string]map[string]any {
 func TestToolSchemasCarryEnumsAndRanges(t *testing.T) {
 	schemas := toolListSchemas(t)
 	if len(schemas) != 14 {
-		t.Fatalf("want 14 tools, got %d", len(schemas))
+		t.Fatalf("want 16 tools, got %d", len(schemas))
 	}
 
 	enumCases := []struct {

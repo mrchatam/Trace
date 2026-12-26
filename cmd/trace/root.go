@@ -71,6 +71,20 @@ func run(args []string) int {
 		return cmdInstall(root, cmdArgs)
 	case "search":
 		return cmdSearch(root, cmdArgs)
+	case "decide":
+		return cmdDecide(root, cmdArgs)
+	case "rules":
+		return cmdRules(root, cmdArgs)
+	case "decisions":
+		return cmdDecisions(root, cmdArgs)
+	case "propose":
+		return cmdChange(root, cmdArgs, true)
+	case "supersede":
+		return cmdChange(root, cmdArgs, false)
+	case "accept":
+		return cmdAcceptReject(root, cmdArgs, true)
+	case "reject":
+		return cmdAcceptReject(root, cmdArgs, false)
 	case "record":
 		return cmdRecord(root, cmdArgs)
 	case "timeline":

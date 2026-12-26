@@ -54,6 +54,14 @@ func CallGate(s *Server, ctx context.Context, in GateInput) (*sdkmcp.CallToolRes
 	return s.toolGate(ctx, nil, in)
 }
 
+func CallDecide(s *Server, ctx context.Context, in DecideInput) (*sdkmcp.CallToolResult, any, error) {
+	return s.toolDecide(ctx, nil, in)
+}
+
+func CallRules(s *Server, ctx context.Context, in RulesInput) (*sdkmcp.CallToolResult, any, error) {
+	return s.toolRules(ctx, nil, in)
+}
+
 func CallExplore(s *Server, ctx context.Context, in ExploreInput) (*sdkmcp.CallToolResult, any, error) {
 	return s.toolExplore(ctx, nil, in)
 }
@@ -96,6 +104,8 @@ func ToolDescriptions() map[string]string {
 		"trace_gate":       descGate,
 		"trace_explore":    descExplore,
 		"trace_record":     descRecord,
+		"trace_decide":     descDecide,
+		"trace_rules":      descRules,
 		"trace_timeline":   descTimeline,
 	}
 }

@@ -106,6 +106,30 @@ Commands:
                         git commit); uninstall <target>. Environment: TRACE_TASK_ID,
                         TRACE_PROJECT_ROOT. Cursor print/--write keeps DF-22 reload tip;
                         confirm with trace_version.
+  decide "<title>" [--rule …] [--why …] [--parent <id>] [--layer N]
+                        [--authority user|agent|provisional] [--applies-to <glob>]…
+                        [--rel kind:<decision-id>]… [--by user[:name]|agent[:name]]
+                        [--propose] [--json]
+                        Record a layered decision as a binding rule. Layer 0
+                        defaults authority=user, deeper agent. An agent
+                        recording a user-authority decision gets a proposal.
+                        --by is a claimed actor, not verified identity.
+  rules --for <path> [--task <id>] [--json]
+                        Governing accepted decisions for a path/task,
+                        ancestors first, with pending proposals + warnings.
+                        Read this BEFORE editing governed paths.
+  decisions [--json]    Decision skeleton tree by layer; flags
+                        [provisional — undecided], [needs_review], [proposed]
+  decisions reconfirm <id> [--by <actor>] [--json]
+                        Clear needs_review after re-checking vs ancestors
+  propose <decision-id> --why "…" [--title …] [--rule …] [--by <actor>] [--json]
+                        Propose a successor; current rule binds until accepted
+  supersede <decision-id> --why "…" [--title …] [--rule …] [--by <actor>] [--json]
+                        Direct successor (agent/provisional authority, or user
+                        actor). Refused for user-authority decisions by agents.
+  accept|reject <proposal-id> --by <actor> [--why "…"] [--json]
+                        Decide a proposal (user actor required when it touches
+                        a user-authority decision); rejection reason recorded
   record --type <type> (--task <id> | --entity-type <t> --entity-id <id> | --session <id>)
                         Flight recorder: append one agent action (tool.call|
                         command.run|file.edited|session.started|session.ended|

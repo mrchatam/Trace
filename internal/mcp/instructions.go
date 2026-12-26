@@ -4,10 +4,12 @@ package mcp
 func ServerInstructions() string {
 	return `## Trace MCP — start here (moat-first)
 
-1. **Pick work:** trace_tasks (capped page; default limit 50 — pass cursor/limit/work_state, all=true caps at 500) → trace_context task_id=<uuid> [query=<optional agent query>] (prefer format=json; avoid format=both)
-2. **Gate before edits:** trace_gate for=edit with the paths you will touch — or CLI trace gate --for edit; resolve violations[] before proceeding
+1. **Rules before edits:** trace_rules path=<path you will touch> (or task_id) — accepted decisions govern like rules, ancestors first. Follow them. Never silently break or drift from one: if reality contradicts a decision, record that and propose a change (trace_decide action=propose, with why) instead of improvising. user-authority decisions change only when the user accepts; agent/provisional decisions you may supersede directly (action=supersede) with recorded why. needs_review rules must be re-confirmed (action=reconfirm) before you rely on them.
+2. **Pick work:** trace_tasks (capped page; default limit 50 — pass cursor/limit/work_state, all=true caps at 500) → trace_context task_id=<uuid> [query=<optional agent query>] (prefer format=json; avoid format=both)
+3. **Gate before edits:** trace_gate for=edit with the paths you will touch — or CLI trace gate --for edit; resolve violations[] before proceeding. The gate returns governing rules and blocks on needs_review governance.
 4. **Review path:** trace_review before DONE; trace_transition with evidence
-5. **Flight recorder:** trace_record each consequential action as it happens (tool.call, command.run, file.edited, session.started/ended) scoped to the task; trace_timeline reads the history back. Trace does not capture actions you do not report.
+5. **Decide as you shape:** when a project-shaping choice is settled (skeleton, pages, architecture, auth, styles), record it with trace_decide action=decide (rule + why + applies_to globs + authority) so the next agent inherits it as a rule, not a rumor.
+6. **Flight recorder:** trace_record each consequential action as it happens (tool.call, command.run, file.edited, session.started/ended) scoped to the task; trace_timeline reads the history back. Trace does not capture actions you do not report.
 
 ## Read tools (compose-first — not CG single explore)
 
@@ -19,10 +21,10 @@ Use progressive caps; never request full graph dump; trace_tasks all=true is har
 trace_explore task_id=<uuid> [query=<optional>] — unified capped read compose (task packet + search + why + neighborhood).
 Optional shortcut only; does not replace trace_tasks → trace_context moat path or manual compose for fine control.
 
-## Stale server hygiene (9/14)
+## Stale server hygiene (9/16)
 
 After rebuilding trace-mcp: call trace_version; reload Cursor MCP / restart window.
-Partial tool list (e.g. 9/14) = stale stdio process — not intentional surface reduction.
+Partial tool list (e.g. 9/16) = stale stdio process — not intentional surface reduction.
 
 ## Codegraph complement (optional)
 

@@ -83,6 +83,8 @@ var (
 	impactActions    = []string{"finding", "alternative", "report", "walk"}
 	impactOps        = []string{"add", "list", "recommend"}
 	gateFors         = []string{"edit", "done", "export"}
+	decideActions    = []string{"decide", "propose", "supersede", "accept", "reject", "reconfirm", "tree"}
+	authorities      = []string{"user", "agent", "provisional"}
 	linkRels         = []string{
 		"goal-task", "decision-task", "discovery-plan-change", "discovery-mentions-task",
 		"claim-evidence", "scope-member", "api-contract", "implements", "blocks",

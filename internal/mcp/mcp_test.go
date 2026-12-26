@@ -466,8 +466,8 @@ func TestToolNamesRegistered(t *testing.T) {
 		"trace_search", "trace_gate",
 		"trace_explore",
 	}
-	if len(names) != 14 {
-		t.Fatalf("want 14 tools, got %d: %v", len(names), names)
+	if len(names) != 16 {
+		t.Fatalf("want 16 tools, got %d: %v", len(names), names)
 	}
 	for i, n := range want {
 		if names[i] != n {
@@ -541,7 +541,7 @@ func TestServerInstructionsExploreOptional(t *testing.T) {
 
 func TestServerInstructionsStaleHygiene(t *testing.T) {
 	instr := tracemcp.ServerInstructions()
-	for _, want := range []string{"trace_version", "9/14", "stale", "reload"} {
+	for _, want := range []string{"trace_version", "9/16", "stale", "reload"} {
 		if !strings.Contains(instr, want) {
 			t.Fatalf("instructions missing stale hygiene token %q", want)
 		}
@@ -901,14 +901,14 @@ func TestTraceVersion(t *testing.T) {
 
 func TestRegisteredToolNames_TailOrder(t *testing.T) {
 	names := tracemcp.RegisteredToolNames()
-	if len(names) != 14 {
-		t.Fatalf("want 14 tools, got %d", len(names))
+	if len(names) != 16 {
+		t.Fatalf("want 16 tools, got %d", len(names))
 	}
-	if names[len(names)-3] != "trace_explore" {
-		t.Fatalf("third-last tool=%q want trace_explore", names[len(names)-3])
+	if names[len(names)-3] != "trace_decide" {
+		t.Fatalf("third-last tool=%q want trace_decide", names[len(names)-3])
 	}
-	if names[len(names)-2] != "trace_record" {
-		t.Fatalf("penultimate tool=%q want trace_record", names[len(names)-2])
+	if names[len(names)-2] != "trace_rules" {
+		t.Fatalf("penultimate tool=%q want trace_rules", names[len(names)-2])
 	}
 	if names[len(names)-1] != "trace_timeline" {
 		t.Fatalf("last tool=%q want trace_timeline", names[len(names)-1])
@@ -955,13 +955,13 @@ func TestImportBoundaryMCPNoPlanImpactIndexTools(t *testing.T) {
 			t.Fatalf("removed tool registered: %s", name)
 		case "trace_index":
 			t.Fatalf("forbidden tool registered: %s", name)
-		case "trace_install", "trace_decide":
+		case "trace_install":
 			t.Fatalf("forbidden tool registered: %s", name)
 		case "trace_impact":
 			hasImpact = true
 		}
-		if strings.Contains(name, "install") || strings.Contains(name, "decide") {
-			t.Fatalf("forbidden install/decide MCP name: %s", name)
+		if strings.Contains(name, "install") {
+			t.Fatalf("forbidden install MCP name: %s", name)
 		}
 		if name == "trace_index" {
 			t.Fatalf("forbidden tool registered: %s", name)
@@ -1262,5 +1262,34 @@ func TestTraceContextFormatBothIncludesWarning(t *testing.T) {
 	}
 	if len(pkt.Warnings) == 0 || !strings.Contains(pkt.Warnings[0], "prefer") {
 		t.Fatalf("packet warnings=%v", pkt.Warnings)
+	}
+}
+
+func TestMCPDecideAndRules(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
+	ctx := context.Background()
+	res, _, err := tracemcp.CallDecide(srv, ctx, tracemcp.DecideInput{
+		Action: "decide", Title: "Unified auth", Rule: "one signup/login",
+		Why: "one identity", Authority: "user", Actor: "user:ali",
+		AppliesTo: []string{"auth/**", "app/**/signup*"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(mustText(t, res), "Unified auth") {
+		t.Fatalf("decide result: %s", mustText(t, res))
+	}
+	res, _, err = tracemcp.CallRules(srv, ctx, tracemcp.RulesInput{Path: "app/admin/signup/page.tsx"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(mustText(t, res), "one signup/login") {
+		t.Fatalf("rules result missing governing rule: %s", mustText(t, res))
 	}
 }
