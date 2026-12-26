@@ -154,6 +154,7 @@ trace rules --for app/admin/signup/page.tsx
 trace record --type tool.call --task <task-id> --actor my-agent --session s1 \
   --summary "read auth/session.go" --payload '{"tool":"read","path":"auth/session.go"}'
 trace timeline --task <task-id>
+trace impact report --decision <decision-id>  # declared applies_to vs observed files
 
 trace gate --task <task-id> --for edit --path auth/session.go
 trace index
@@ -161,6 +162,15 @@ trace search cookie
 trace context <task-id>
 trace why task <task-id>
 ```
+
+**Observed affects:** when a `file.edited` record carries
+`path`/`paths` (plus optional `commit`), or an edit gate passes for
+paths, Trace auto-logs those files against every governing decision
+(deduped, first/last seen + touch count). `trace impact report`
+shows declared `applies_to` next to observed files/count, and
+supersede/propose output warns with the observed blast radius.
+Limit: only reported/gated touches are observed — silent edits stay
+invisible, so observed is a floor, not the full blast radius.
 
 Capture defaults (`.trace/config.json`, local to the checkout — not
 part of the seed graph) so recording does not mean repeating
