@@ -120,6 +120,15 @@ func printConfig(abs string, cfg config.Config, exists, asJSON bool) int {
 		retention = fmt.Sprintf("retention_days=%d keep_events=%d (0 = unset; both set = union)", cfg.TimelineRetentionDays, cfg.TimelineKeepEvents)
 	}
 	fmt.Printf("timeline_retention: %s\n", retention)
+	if len(cfg.Routes) > 0 {
+		names := make([]string, len(cfg.Routes))
+		for i, r := range cfg.Routes {
+			names[i] = r.Name
+		}
+		fmt.Printf("routes: %d custom (%s) — trace route\n", len(cfg.Routes), strings.Join(names, ", "))
+	} else {
+		fmt.Println("routes: (none — add custom skill/tool routes as JSON; see trace route --help)")
+	}
 	ident := cfg.ResolveSessionIdentity()
 	fmt.Printf("session_id: %s\nparent_session_id: %s\nspawned_by: %s\n", orUnset(ident.SessionID), orUnset(ident.ParentSessionID), orUnset(ident.SpawnedBy))
 	return exitOK

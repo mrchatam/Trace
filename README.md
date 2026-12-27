@@ -203,6 +203,7 @@ trace timeline --task <task-id>
 trace timeline compact --dry-run --keep 500   # fold old recorder noise into summaries
 trace impact report --decision <decision-id>  # declared applies_to vs observed files
 
+trace route --task <task-id> --for auth/session.go   # which tools/skills first, with reasons
 trace gate --task <task-id> --for edit --path auth/session.go
 trace index
 trace search cookie
@@ -446,6 +447,21 @@ findings with evidence; remedy is reconfirm if still true, else
 supersede/propose/invalidate. Git log + manifests only — no network,
 no LLM, uncommitted changes not counted, and absence of findings is
 not proof of freshness.
+`trace route --task <ref>|--text <description>|--for <path>…`
+(MCP `trace_decide action=route`) is deterministic skill/tool
+routing (#50): ranked recommendations — Trace tools (`trace_rules`,
+`trace_context`, `trace_gate`, search/why/impact, review, record),
+test/build with the command inferred from touched paths, and domain
+skills (security-review, debugging, frontend, database-migration,
+…) — each with its reasons, scored from task text, touched paths,
+governing decisions (including `needs_review`/pending proposals),
+and task work state. Custom routes live in `.trace/config.json`
+(`"routes": [{name, kind: tool|skill|command, when: [keywords],
+paths: [globs], command, reason, priority}]`); a custom route named
+like a built-in merges with it. Advisory only and writes nothing by
+default; `--record` stores the routing as a `route.recommended`
+flight-recorder event and `--record-decision` also records it as an
+agent-authority decision later agents inherit.
 
 ## What it is / isn't
 
