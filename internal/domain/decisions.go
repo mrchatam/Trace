@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/mrchatam/Trace/internal/store"
@@ -786,6 +787,10 @@ func (s *Service) ReconfirmDecision(ctx context.Context, id, actor string) (Deci
 	err = s.store.WithTx(func(stx *store.Store) error {
 		tx := s.withStore(stx)
 		d.NeedsReview = false
+		// Reconfirming is a re-verification: stamp it so staleness
+		// (#130) measures drift from here, not from creation.
+		now := time.Now().UTC().Format(time.RFC3339Nano)
+		d.LastVerifiedAt = &now
 		if _, err := stx.UpsertDecision(d); err != nil {
 			return err
 		}

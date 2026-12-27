@@ -26,7 +26,7 @@ func run(args []string) int {
 	// commands already emit JSON (or plain text) by default, so the
 	// flag is a no-op there and stripped before dispatch.
 	switch cmd {
-	case "decide", "rules", "decisions", "propose", "supersede", "accept", "reject", "timeline", "config", "extract", "session", "whoami", "actors", "claim":
+	case "decide", "rules", "decisions", "propose", "supersede", "accept", "reject", "timeline", "config", "extract", "session", "whoami", "actors", "claim", "stale":
 	default:
 		cmdArgs = stripJSONFlag(cmdArgs)
 	}
@@ -123,6 +123,8 @@ func run(args []string) int {
 		return cmdActors(root, cmdArgs)
 	case "claim":
 		return cmdClaim(root, cmdArgs)
+	case "stale":
+		return cmdStale(root, cmdArgs)
 	case "timeline":
 		return cmdTimeline(root, cmdArgs)
 	default:
