@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/mrchatam/Trace/internal/domain"
@@ -230,23 +231,37 @@ func cmdRules(root string, args []string) int {
 	fs.SetOutput(os.Stderr)
 	forPath := fs.String("for", "", "project-relative path being edited")
 	taskID := fs.String("task", "", "task ref: short id T<n>, UUID/prefix, or exact title")
+	budget := fs.String("budget", "", "relevance budget: N chars, or Nt for ~N tokens (4 chars/token); trims low-relevance rules, never layer-0/user/needs_review")
 	core := fs.Bool("core", false, "always-on core rules (layer 0 / user-authority) as markdown block")
 	write := fs.Bool("write", false, "with --core: splice block into AGENTS.md (idempotent)")
 	check := fs.Bool("check", false, "with --core: exit nonzero if AGENTS.md block is stale/missing (CI)")
 	agentsPath := fs.String("agents", "AGENTS.md", "with --core --write/--check: file to update (relative to project root)")
 	asJSON := fs.Bool("json", false, "JSON output")
-	args = flagsFirst(args, map[string]bool{"for": true, "task": true, "agents": true})
+	args = flagsFirst(args, map[string]bool{"for": true, "task": true, "agents": true, "budget": true})
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
 	if fs.NArg() == 1 && *forPath == "" && !*core {
 		*forPath = fs.Arg(0)
 	} else if fs.NArg() != 0 {
-		fmt.Fprintf(os.Stderr, "usage: trace rules --for <path> [--task <id>] [--json] | trace rules --core [--write|--check] [--agents <path>] [--json]\n")
+		fmt.Fprintf(os.Stderr, "usage: trace rules --for <path> [--task <id>] [--budget <chars|Nt>] [--json] | trace rules --core [--write|--check] [--agents <path>] [--json]\n")
 		return exitUsage
 	}
 	if (*write || *check) && !*core {
 		fmt.Fprintf(os.Stderr, "rules: --write/--check require --core\n")
+		return exitUsage
+	}
+	budgetChars := 0
+	if *budget != "" {
+		n, err := parseRulesBudget(*budget)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "rules: %v\n", err)
+			return exitUsage
+		}
+		budgetChars = n
+	}
+	if budgetChars > 0 && *core {
+		fmt.Fprintf(os.Stderr, "rules: --budget applies to the --for/--task packet, not --core\n")
 		return exitUsage
 	}
 	if *write && *check {
@@ -261,7 +276,7 @@ func cmdRules(root string, args []string) int {
 	if *core {
 		return cmdRulesCore(root, svc, *write, *check, *agentsPath, *asJSON)
 	}
-	res, err := svc.RulesFor(context.Background(), *forPath, *taskID)
+	res, err := svc.RulesForBudget(context.Background(), *forPath, *taskID, budgetChars)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "rules: %v\n", err)
 		return exitFail
@@ -289,7 +304,37 @@ func cmdRules(root string, args []string) int {
 		}
 		fmt.Printf("pending proposal %s: %s (current rule still binds until accepted)\n", label, p.Title)
 	}
+	if res.BudgetChars > 0 {
+		fmt.Printf("budget: %d chars (~%d tokens), packet ~%d chars (~%d tokens), sufficiency=%s — %s\n",
+			res.BudgetChars, (res.BudgetChars+3)/4, res.EstimatedChars, res.EstimatedTokens, res.Sufficiency, res.SufficiencyDetail)
+		for _, d := range res.Dropped {
+			label := d.ShortID
+			if label == "" {
+				label = d.ID
+			}
+			fmt.Printf("dropped %s: %s (layer %d, authority=%s, score %.2f, ~%d chars) — %s\n",
+				label, d.Title, d.Layer, d.ChangeAuthority, d.Score, d.EstimatedChars, d.Reason)
+		}
+	}
 	return exitOK
+}
+
+// parseRulesBudget parses --budget: "2000" = 2000 estimated chars,
+// "500t" = ~500 tokens (converted at 4 chars/token).
+func parseRulesBudget(v string) (int, error) {
+	v = strings.TrimSpace(strings.ToLower(v))
+	mult := 1
+	if strings.HasSuffix(v, "t") {
+		mult = 4
+		v = strings.TrimSpace(strings.TrimSuffix(v, "t"))
+	} else {
+		v = strings.TrimSuffix(v, "c")
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n <= 0 {
+		return 0, fmt.Errorf("--budget %q must be a positive number of chars, or tokens with a t suffix (e.g. --budget 2000 or --budget 500t)", v)
+	}
+	return n * mult, nil
 }
 
 func cmdDecisions(root string, args []string) int {

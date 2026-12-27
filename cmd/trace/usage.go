@@ -208,10 +208,14 @@ lines, undecided statements, batch-capture fields and the generated
 core-rules block are skipped; near-duplicates are deduped. Layer is
 a guess; authority defaults to agent. Next step after review:
   trace decide --from-file decisions.md --dry-run`,
-	"rules": `usage: trace rules --for <path> [--task <ref>] [--json]
+	"rules": `usage: trace rules --for <path> [--task <ref>] [--budget <chars|Nt>] [--json]
        trace rules --core [--write|--check] [--agents <path>] [--json]
 Governing accepted decisions for a path/task, ancestors first; or the
-always-on core rules block for AGENTS.md.`,
+always-on core rules block for AGENTS.md. --budget (chars, or Nt for
+~tokens at 4 chars/token) trims low-relevance rules by score
+(layer/authority/scope specificity/observed affects/recency), always
+keeping layer-0/user-authority/needs_review; dropped[] explains each
+trim and sufficiency signals full|sufficient|partial|over_budget_core.`,
 	"decisions": `usage: trace decisions [--json]
        trace decisions reconfirm|retire|relayer|relate|unrelate|retype|conflicts|sweep …
        trace decisions export-files <dir> [--json]

@@ -103,6 +103,19 @@ so normal git sync propagates presence between checkouts; expired
 claims are excluded and dropped on import. No daemon, no forge
 dependency — live coordination stays opt-in presence (#140).
 
+**Rules packet budget** (#28–31): `trace rules --for <path> --budget
+2000` (estimated chars; `--budget 500t` for ~500 tokens at 4
+chars/token; MCP `trace_rules` `budget`/`budget_tokens`) trims
+low-relevance governing rules to fit a context budget. Relevance is
+scored from layer, change authority, applies_to specificity for the
+path, observed-affects evidence, and recency; layer-0,
+user-authority and `needs_review` rules are always kept, even over
+budget. Trimmed rules are explained in `dropped[]` with score,
+breakdown, estimated size and reason, kept rules carry
+`relevance_score`/`score_breakdown`, and `sufficiency` signals
+`full` | `sufficient` | `partial` | `over_budget_core`. No budget =
+the full packet (gate/compiler never trim).
+
 ## Install
 
 CGO, honestly: the **`trace` binary requires CGO** (`CGO_ENABLED=1` plus a

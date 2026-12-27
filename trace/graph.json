@@ -882,6 +882,25 @@
       "updated_at": "2026-12-27T03:22:09Z"
     },
     {
+      "id": "51addff4-6213-469c-93e9-0083fd099c45",
+      "short_id": "D31",
+      "title": "Rules packet relevance budget trimming",
+      "body": "#28-31 packet relevance: context budgets must not silently lose binding core rules or hide what was trimmed",
+      "layer": 2,
+      "rule": "rules --budget N chars (Nt = approx tokens at 4 chars/token; MCP budget/budget_tokens) trims low-relevance governing rules by score (layer, user authority, scope specificity, observed affects, recency); layer-0/user-authority/needs_review always kept even over budget; dropped[] explains each trim with score/breakdown/cost/reason; sufficiency full|sufficient|partial|over_budget_core; no budget = full packet and gate/compiler never trim",
+      "decided_by": "agent:muse",
+      "session_id": "sess-loop11",
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "cmd/**",
+        "internal/domain/**",
+        "internal/mcp/**"
+      ],
+      "created_at": "2026-12-27T03:27:50Z",
+      "updated_at": "2026-12-27T03:27:50Z"
+    },
+    {
       "id": "7a90df07-4763-467d-a235-c4bf146a9367",
       "short_id": "D20",
       "title": "Capture extraction proposes, never writes",
@@ -2006,9 +2025,14 @@
       "started_at": "2026-12-27T03:22:09Z",
       "ended_at": "2026-12-27T03:22:14.036124376Z",
       "summary": "Loop10 done: claims/actors/gate/seed, D30"
+    },
+    {
+      "id": "sess-loop11",
+      "actor": "agent:muse",
+      "started_at": "2026-12-27T03:27:50Z"
     }
   ],
-  "exported_at_commit": "154429335c490f28331e0cd4c6da962fd5d7c561",
+  "exported_at_commit": "e5304dacc3619bf2510667f1b0628648be120528",
   "events": [
     {
       "id": "df9f8743-b6e7-45a9-8712-6dde6ff331af",
@@ -6202,6 +6226,25 @@
         "session_id": "sess-loop10",
         "summary": "actor.released internal/domain/**",
         "task_id": ""
+      }
+    },
+    {
+      "id": "a9364eef-35bb-4129-8d7b-6857d6ddb3a3",
+      "ts": "2026-12-27T03:27:50.09590432Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "51addff4-6213-469c-93e9-0083fd099c45",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "rule": "rules --budget N chars (Nt = approx tokens at 4 chars/token; MCP budget/budget_tokens) trims low-relevance governing rules by score (layer, user authority, scope specificity, observed affects, recency); layer-0/user-authority/needs_review always kept even over budget; dropped[] explains each trim with score/breakdown/cost/reason; sufficiency full|sufficient|partial|over_budget_core; no budget = full packet and gate/compiler never trim",
+        "session_id": "sess-loop11",
+        "spawned_by": "",
+        "title": "Rules packet relevance budget trimming"
       }
     }
   ]
