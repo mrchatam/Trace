@@ -249,6 +249,15 @@ Deterministic contradiction sweep (no LLM): polarity/antonym
 opposition in rule text + shared subject terms + scope overlap,
 all layers, plus discoveries/assumptions vs governing rules.
 Ranked advisory findings with evidence; writes nothing.`,
+	"stale": `usage: trace stale [--json] [--assumption-age-days N]
+Deterministic staleness scan (git log + go.mod/package.json, no
+network/LLM): accepted decisions whose observed files changed in
+git since made/reconfirmed, dependency versions that no longer
+match versions mentioned in decision/assumption text, and active
+assumptions older than N days (default 90) whose linked files
+changed (2x threshold flags on age alone). Ranked advisory
+findings with evidence; remedy reconfirm vs supersede/propose/
+invalidate. Writes nothing; uncommitted changes not counted.`,
 	"decisions export-files": `usage: trace decisions export-files <dir> [--json]
 Write one markdown file per decision (<shortid>-<slug>.md) into
 <dir> (relative paths resolve under the project root; created if

@@ -425,7 +425,17 @@ layers, plus active discoveries/assumptions against governing
 rules. Ranked advisory findings with evidence; it writes nothing
 and uses no LLM. Lexical limits apply: paraphrased contradictions
 with no shared terms will be missed, and absence of findings is
-not proof of consistency.
+not proof of consistency. `trace stale [--json]`
+(MCP `trace_decide action=stale`) is the deterministic staleness
+scan: accepted decisions whose observed files changed in git since
+they were made or reconfirmed, dependency versions in
+`go.mod`/`package.json` that no longer match the versions mentioned
+in decision/assumption text, and active assumptions older than 90
+days (configurable) whose linked files moved. Ranked advisory
+findings with evidence; remedy is reconfirm if still true, else
+supersede/propose/invalidate. Git log + manifests only — no network,
+no LLM, uncommitted changes not counted, and absence of findings is
+not proof of freshness.
 
 ## What it is / isn't
 

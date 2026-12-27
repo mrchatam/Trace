@@ -901,6 +901,25 @@
       "updated_at": "2026-12-27T03:27:50Z"
     },
     {
+      "id": "e13ed62b-e583-4779-b43d-a31466b6dadd",
+      "short_id": "D32",
+      "title": "Staleness is advisory git/manifest evidence",
+      "body": "#130/#132 decisions and assumptions rot silently as code and dependencies move; reconfirm/supersede needs evidence, not vibes",
+      "layer": 2,
+      "rule": "trace stale [--json] [--assumption-age-days N] (MCP trace_decide action=stale) deterministically flags accepted decisions whose observed files changed in git since made/reconfirmed, dependency versions in go.mod/package.json that no longer match versions mentioned in decision/assumption text, and active assumptions older than the threshold (default 90d) whose linked files moved (2x flags on age alone); ranked findings carry evidence and remedy reconfirm vs supersede/propose/invalidate; reconfirm stamps last_verified_at; advisory only, writes nothing, no network/LLM, uncommitted changes not counted",
+      "decided_by": "agent:muse",
+      "session_id": "sess-loop12",
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "cmd/**",
+        "internal/domain/**",
+        "internal/mcp/**"
+      ],
+      "created_at": "2026-12-27T03:39:22Z",
+      "updated_at": "2026-12-27T03:39:22Z"
+    },
+    {
       "id": "7a90df07-4763-467d-a235-c4bf146a9367",
       "short_id": "D20",
       "title": "Capture extraction proposes, never writes",
@@ -2030,9 +2049,14 @@
       "id": "sess-loop11",
       "actor": "agent:muse",
       "started_at": "2026-12-27T03:27:50Z"
+    },
+    {
+      "id": "sess-loop12",
+      "actor": "agent:muse",
+      "started_at": "2026-12-27T03:39:22Z"
     }
   ],
-  "exported_at_commit": "e5304dacc3619bf2510667f1b0628648be120528",
+  "exported_at_commit": "f6d351bf9c12aefe9937e4825ea2fc07b47be26e",
   "events": [
     {
       "id": "df9f8743-b6e7-45a9-8712-6dde6ff331af",
@@ -6245,6 +6269,25 @@
         "session_id": "sess-loop11",
         "spawned_by": "",
         "title": "Rules packet relevance budget trimming"
+      }
+    },
+    {
+      "id": "4917c946-0781-420d-ac55-69e6713375e7",
+      "ts": "2026-12-27T03:39:22.861576803Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "e13ed62b-e583-4779-b43d-a31466b6dadd",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "rule": "trace stale [--json] [--assumption-age-days N] (MCP trace_decide action=stale) deterministically flags accepted decisions whose observed files changed in git since made/reconfirmed, dependency versions in go.mod/package.json that no longer match versions mentioned in decision/assumption text, and active assumptions older than the threshold (default 90d) whose linked files moved (2x flags on age alone); ranked findings carry evidence and remedy reconfirm vs supersede/propose/invalidate; reconfirm stamps last_verified_at; advisory only, writes nothing, no network/LLM, uncommitted changes not counted",
+        "session_id": "sess-loop12",
+        "spawned_by": "",
+        "title": "Staleness is advisory git/manifest evidence"
       }
     }
   ]

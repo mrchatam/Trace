@@ -235,6 +235,16 @@ Commands:
                         discoveries/assumptions vs governing rules.
                         Ranked advisory findings with evidence;
                         writes nothing. No LLM.
+  stale [--json] [--assumption-age-days N]
+                        Deterministic staleness scan: accepted decisions
+                        whose observed files changed in git since they
+                        were made/reconfirmed, dependency versions in
+                        go.mod/package.json that no longer match the
+                        versions decision/assumption text mentions, and
+                        old active assumptions whose linked files moved
+                        (age threshold N days, default 90). Ranked
+                        advisory findings, remedy reconfirm vs
+                        supersede; writes nothing. No network/LLM.
   decisions export-files <dir> [--json]
                         One markdown file per decision
                         (<shortid>-<slug>.md, frontmatter + Rule/Why/
