@@ -189,6 +189,9 @@ func (s *Service) viewWithWarnings(d store.Decision) (DecisionView, error) {
 		return v, err
 	}
 	v.Warnings = warnings
+	if w := injectionWarning(d.Title, d.Rule, d.Body); w != "" {
+		v.Warnings = append(v.Warnings, w)
+	}
 	return v, nil
 }
 

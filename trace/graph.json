@@ -847,6 +847,22 @@
       "updated_at": "2026-12-27T02:28:08Z"
     },
     {
+      "id": "385d8117-e9ce-4b2c-b774-4231ff8ef887",
+      "short_id": "D29",
+      "title": "Injection screening quarantine",
+      "body": "Binding rules are injection surface #127",
+      "layer": 2,
+      "rule": "High-risk instruction-like imported decisions quarantine as proposals; user accept overrides",
+      "decided_by": "agent",
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "internal/domain/**"
+      ],
+      "created_at": "2026-12-27T03:00:55Z",
+      "updated_at": "2026-12-27T03:00:55Z"
+    },
+    {
       "id": "7a90df07-4763-467d-a235-c4bf146a9367",
       "short_id": "D20",
       "title": "Capture extraction proposes, never writes",
@@ -1960,7 +1976,7 @@
       "summary": "Loop 7 identity/lineage"
     }
   ],
-  "exported_at_commit": "de70b35a392e4bf9413a0debe7a5239b384aaf42",
+  "exported_at_commit": "0766a9af748986671f731c24f61638772fea655a",
   "events": [
     {
       "id": "df9f8743-b6e7-45a9-8712-6dde6ff331af",
@@ -6032,6 +6048,25 @@
         "to_layer": 2,
         "to_parent": "",
         "why": "implementation decision, not layer-0 skeleton"
+      }
+    },
+    {
+      "id": "0fd1fdab-a30d-4d2c-923a-20e54046f642",
+      "ts": "2026-12-27T03:00:55.13544149Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "385d8117-e9ce-4b2c-b774-4231ff8ef887",
+      "payload": {
+        "actor": "agent",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "rule": "High-risk instruction-like imported decisions quarantine as proposals; user accept overrides",
+        "session_id": "",
+        "spawned_by": "",
+        "title": "Injection screening quarantine"
       }
     }
   ]

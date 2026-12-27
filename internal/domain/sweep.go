@@ -509,6 +509,17 @@ func (s *Service) ContradictionSweep() (SweepReport, error) {
 		}
 	}
 
+	for _, d := range accepted {
+		if f := ScreenInjection(d.Title + "\n" + d.Rule + "\n" + d.Body); f.Level != "none" {
+			findings = append(findings, SweepFinding{
+				Kind: "injection", ARef: shortLabel(d), ATitle: d.Title,
+				Score: f.Score, Severity: map[string]string{"high": "high", "low": "low"}[f.Level],
+				SharedTerms: []string{}, PolarityCues: f.Signals,
+				Summary: shortLabel(d) + " carries instruction-like content (" + strings.Join(f.Signals, ", ") + ")",
+				Remedy:  "review provenance; retire or supersede if untrusted; user accept overrides quarantine",
+			})
+		}
+	}
 	sort.Slice(findings, func(i, j int) bool {
 		if findings[i].Score != findings[j].Score {
 			return findings[i].Score > findings[j].Score
