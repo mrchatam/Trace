@@ -27,6 +27,8 @@ type Config struct {
 	// Actor is the claimed actor for decide/add decision/record
 	// (user[:name]|agent[:name] by convention; any non-empty string).
 	Actor string `json:"actor,omitempty"`
+	// DefaultModel is model/agent provenance for new decisions (#49).
+	DefaultModel string `json:"default_model,omitempty"`
 	// DefaultAppliesTo is the path-glob scope for new decisions that
 	// do not pass --applies-to/applies_to explicitly.
 	DefaultAppliesTo []string `json:"default_applies_to,omitempty"`
@@ -71,7 +73,7 @@ func Load(projectRoot string) (cfg Config, exists bool, err error) {
 		if errors.As(err, &syn) {
 			return Config{}, true, fmt.Errorf("config: %s: malformed JSON: %v", path, err)
 		}
-		return Config{}, true, fmt.Errorf("config: %s: %v (fields: actor, default_applies_to, default_authority, enforce, user_public_key, user_key_path)", path, err)
+		return Config{}, true, fmt.Errorf("config: %s: %v (fields: actor, default_model, default_applies_to, default_authority, enforce, user_public_key, user_key_path)", path, err)
 	}
 	if dec.More() {
 		return Config{}, true, fmt.Errorf("config: %s: trailing data after JSON object", path)
@@ -80,6 +82,7 @@ func Load(projectRoot string) (cfg Config, exists bool, err error) {
 		return Config{}, true, err
 	}
 	cfg.Actor = strings.TrimSpace(cfg.Actor)
+	cfg.DefaultModel = strings.TrimSpace(cfg.DefaultModel)
 	cfg.Enforce = strings.ToLower(strings.TrimSpace(cfg.Enforce))
 	cfg.DefaultAuthority = strings.ToLower(strings.TrimSpace(cfg.DefaultAuthority))
 	for i := range cfg.DefaultAppliesTo {
@@ -147,6 +150,8 @@ func SetField(projectRoot, field, value string) (Config, error) {
 	switch field {
 	case "actor":
 		cfg.Actor = value
+	case "default_model":
+		cfg.DefaultModel = value
 	case "default_authority":
 		cfg.DefaultAuthority = strings.ToLower(value)
 	case "enforce":
@@ -167,7 +172,7 @@ func SetField(projectRoot, field, value string) (Config, error) {
 			}
 		}
 	default:
-		return Config{}, fmt.Errorf("config: unknown field %q (want actor|default_applies_to|default_authority|enforce|user_public_key|user_key_path)", field)
+		return Config{}, fmt.Errorf("config: unknown field %q (want actor|default_model|default_applies_to|default_authority|enforce|user_public_key|user_key_path)", field)
 	}
 	if err := Save(projectRoot, cfg); err != nil {
 		return Config{}, err

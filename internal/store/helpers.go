@@ -19,7 +19,7 @@ func (s *Store) ListGoalsLimited(limit int) ([]Goal, error) {
 	q := `
 		SELECT id, short_id, title, body, source_type, confidence, status, created_at, updated_at, last_verified_at
 		FROM goals
-		ORDER BY created_at ASC, id ASC
+		ORDER BY created_at ASC, rowid ASC
 	`
 	var rows *sql.Rows
 	var err error
@@ -76,13 +76,14 @@ type TaskListResult struct {
 	Truncated  bool
 }
 
-// ListAllTasks returns every task ordered by created_at, then id (no limit).
+// ListAllTasks returns every task ordered by created_at, then insertion
+// order (rowid) — deterministic even for same-second inserts (#160).
 // Prefer ListTasksFiltered for agent/HTTP surfaces.
 func (s *Store) ListAllTasks() ([]Task, error) {
 	rows, err := s.db.Query(`
 		SELECT id, short_id, goal_id, title, body, source_type, confidence, status, work_state, created_at, updated_at, last_verified_at
 		FROM tasks
-		ORDER BY created_at ASC, id ASC
+		ORDER BY created_at ASC, rowid ASC
 	`)
 	if err != nil {
 		return nil, fmt.Errorf("store: list all tasks: %w", err)
@@ -109,7 +110,9 @@ func (s *Store) ListTasksByGoalID(goalID string) ([]Task, error) {
 	return res.Tasks, nil
 }
 
-// ListTasksFiltered returns a bounded task page. Limit -1 means unbounded (internal).
+// ListTasksFiltered returns a bounded task page ordered by created_at,
+// then insertion order (rowid), so same-second inserts keep creation
+// order instead of degenerating to UUID order (#160). Limit -1 = unbounded.
 func (s *Store) ListTasksFiltered(f TaskListFilter) (TaskListResult, error) {
 	limit := f.Limit
 	unbounded := limit < 0
@@ -144,12 +147,12 @@ func (s *Store) ListTasksFiltered(f TaskListFilter) (TaskListResult, error) {
 		}
 	}
 	if curCreated, curID, ok := decodeTaskCursor(f.Cursor); ok {
-		q += ` AND (created_at > ? OR (created_at = ? AND id > ?))`
+		q += ` AND (created_at > ? OR (created_at = ? AND rowid > COALESCE((SELECT rowid FROM tasks WHERE id = ?), 0)))`
 		args = append(args, curCreated, curCreated, curID)
 	} else if strings.TrimSpace(f.Cursor) != "" {
 		return TaskListResult{}, fmt.Errorf("store: list tasks: invalid cursor")
 	}
-	q += ` ORDER BY created_at ASC, id ASC`
+	q += ` ORDER BY created_at ASC, rowid ASC`
 	fetch := limit
 	if !unbounded {
 		fetch = limit + 1

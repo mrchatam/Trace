@@ -67,3 +67,37 @@ func TestListTasksFilteredLimitAndCursor(t *testing.T) {
 		t.Fatalf("all=%+v", all)
 	}
 }
+
+// #160: same-second inserts keep creation order, not UUID order,
+// across pages too.
+func TestListTasksCreationOrderSameSecond(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for i := 0; i < 5; i++ {
+		if _, err := s.UpsertTask(Task{Title: fmt.Sprintf("task-%d", i+1)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var titles []string
+	cursor := ""
+	for {
+		page, err := s.ListTasksFiltered(TaskListFilter{Limit: 2, Cursor: cursor})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, task := range page.Tasks {
+			titles = append(titles, task.Title)
+		}
+		if !page.Truncated {
+			break
+		}
+		cursor = page.NextCursor
+	}
+	want := []string{"task-1", "task-2", "task-3", "task-4", "task-5"}
+	if fmt.Sprint(titles) != fmt.Sprint(want) {
+		t.Fatalf("order=%v want %v", titles, want)
+	}
+}

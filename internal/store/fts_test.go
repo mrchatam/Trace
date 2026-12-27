@@ -184,9 +184,9 @@ func TestListTasks(t *testing.T) {
 	if !ids[t1.ID] || !ids[t2.ID] {
 		t.Fatalf("ListTasks ids: %+v want %s and %s", listed, t1.ID, t2.ID)
 	}
-	// Same-second inserts: ORDER BY created_at ASC, id ASC
-	if listed[0].CreatedAt == listed[1].CreatedAt && listed[0].ID > listed[1].ID {
-		t.Fatalf("ListTasks id order: %+v", listed)
+	// Same-second inserts keep creation order (#160), not UUID order.
+	if listed[0].ID != t1.ID || listed[1].ID != t2.ID {
+		t.Fatalf("ListTasks creation order: %+v want %s then %s", listed, t1.ID, t2.ID)
 	}
 }
 

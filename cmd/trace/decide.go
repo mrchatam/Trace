@@ -113,6 +113,9 @@ func printDecision(v domain.DecisionView, asJSON bool) int {
 	if len(v.AppliesTo) > 0 {
 		fmt.Printf("  applies_to: %s\n", strings.Join(v.AppliesTo, ", "))
 	}
+	if v.DecidedByModel != "" || v.Confidence > 0 {
+		fmt.Printf("  provenance: model=%s confidence=%.2f\n", v.DecidedByModel, v.Confidence)
+	}
 	if v.NeedsReview {
 		fmt.Printf("  ⚠ needs_review\n")
 	}
@@ -131,6 +134,8 @@ func cmdDecide(root string, args []string) int {
 	layer := fs.Int("layer", -1, "layer (default: parent+1, or 0)")
 	authority := fs.String("authority", "", "user|agent|provisional (default: user decider=user at any layer; agent decider layer 0=user, deeper=agent)")
 	by := fs.String("by", "", "claimed actor: user[:name] | agent[:name]")
+	model := fs.String("model", "", "model/agent provenance (default: config default_model)")
+	confidence := fs.Float64("confidence", -1, "provenance confidence 0..1")
 	propose := fs.Bool("propose", false, "record as proposal, not accepted")
 	fromFile := fs.String("from-file", "", "batch-capture decisions from a markdown file (## Title + - rule:/- why:/… fields; '-' = stdin; see trace decide --help)")
 	dryRun := fs.Bool("dry-run", false, "with --from-file: validate and show what would be created, write nothing")
@@ -140,7 +145,7 @@ func cmdDecide(root string, args []string) int {
 	fs.Var(&relations, "rel", "typed relation kind:decision-ref (short id D<n>, UUID/prefix, or exact title; repeatable)")
 	args = flagsFirst(args, map[string]bool{
 		"rule": true, "why": true, "parent": true, "layer": true,
-		"authority": true, "by": true, "applies-to": true, "rel": true,
+		"authority": true, "by": true, "model": true, "confidence": true, "applies-to": true, "rel": true,
 		"from-file": true,
 	})
 	if err := fs.Parse(args); err != nil {
@@ -163,10 +168,13 @@ func cmdDecide(root string, args []string) int {
 	}
 	in := domain.DecideInput{
 		Title: fs.Arg(0), Rule: *rule, Why: *why, ParentID: *parent,
-		Authority: *authority, AppliesTo: appliesTo, Actor: *by, Propose: *propose,
+		Authority: *authority, AppliesTo: appliesTo, Actor: *by, Model: *model, Propose: *propose,
 	}
 	if *layer >= 0 {
 		in.Layer = layer
+	}
+	if *confidence >= 0 {
+		in.Confidence = confidence
 	}
 	for _, r := range relations {
 		kind, to, ok := strings.Cut(r, ":")
@@ -181,6 +189,9 @@ func cmdDecide(root string, args []string) int {
 		return code
 	}
 	in.Actor, in.Authority, in.AppliesTo = cfg.ApplyDecisionDefaults(in.Actor, in.Authority, in.AppliesTo)
+	if in.Model == "" {
+		in.Model = cfg.DefaultModel
+	}
 	in.Proof = signUserAction(root, domain.UserAction{
 		Action: "decide", Actor: in.Actor, Title: in.Title, Rule: in.Rule, Why: in.Why,
 	})
@@ -526,12 +537,14 @@ func cmdChange(root string, args []string, propose bool) int {
 	trigger := fs.String("trigger", "", "trigger: new_evidence|changed_requirement|better_judgement|…")
 	authority := fs.String("authority", "", "successor authority (default: predecessor's)")
 	by := fs.String("by", "", "claimed actor: user[:name] | agent[:name]")
+	model := fs.String("model", "", "model/agent provenance (default: config default_model)")
+	confidence := fs.Float64("confidence", -1, "provenance confidence 0..1")
 	asJSON := fs.Bool("json", false, "JSON output")
 	var appliesTo stringListFlag
 	fs.Var(&appliesTo, "applies-to", "successor path glob (repeatable; default: inherit)")
 	args = flagsFirst(args, map[string]bool{
 		"title": true, "rule": true, "why": true, "trigger": true,
-		"authority": true, "by": true, "applies-to": true,
+		"authority": true, "by": true, "model": true, "confidence": true, "applies-to": true,
 	})
 	if err := fs.Parse(args); err != nil || fs.NArg() != 1 {
 		fmt.Fprintf(os.Stderr, "usage: trace %s <decision-id> --why \"…\" [--title …] [--rule …] [--by <actor>] [--json]\n", name)
@@ -539,10 +552,16 @@ func cmdChange(root string, args []string, propose bool) int {
 	}
 	in := domain.ChangeInput{
 		DecisionID: fs.Arg(0), Title: *title, Rule: *rule, Why: *why,
-		Trigger: *trigger, Authority: *authority, Actor: *by,
+		Trigger: *trigger, Authority: *authority, Actor: *by, Model: *model,
 	}
 	if len(appliesTo) > 0 {
 		in.AppliesTo = appliesTo
+	}
+	if *confidence >= 0 {
+		in.Confidence = confidence
+	}
+	if cfg, code := loadCaptureConfig(root, name); code == exitOK && in.Model == "" {
+		in.Model = cfg.DefaultModel
 	}
 	if !propose {
 		in.Proof = signUserAction(root, domain.UserAction{

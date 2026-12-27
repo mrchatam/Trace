@@ -401,6 +401,7 @@ func (m *seedMerger) mergeDecision(ctx context.Context, in SeedEntity) error {
 			d.num("layer", existing.Layer, in.Layer)
 			d.str("rule", existing.Rule, in.Rule)
 			d.str("decided_by", existing.DecidedBy, in.DecidedBy)
+			d.str("decided_by_model", existing.DecidedByModel, in.DecidedByModel)
 			d.str("change_authority", existing.ChangeAuthority, authority)
 			d.str("lifecycle", existing.Lifecycle, lifecycle)
 			d.str("superseded_by_id", existing.SupersededByID, supersededByID)

@@ -84,18 +84,20 @@ func normalizeAuthority(a string, layer int, actor string) (string, error) {
 
 // DecideInput records one decision (accepted, or proposed with Propose).
 type DecideInput struct {
-	ID        string
-	Title     string
-	Rule      string // enforceable statement
-	Why       string // rationale; stored in body
-	ParentID  string
-	Layer     *int // nil = parent layer+1, or 0 for a root
-	Authority string
-	AppliesTo []string // path globs
-	Relations []DecisionRelationInput
-	Actor     string // claimed actor; recorded as decided_by
-	Proof     string // base64 user signature when identity enforced
-	Propose   bool   // record as proposal instead of accepted
+	ID         string
+	Title      string
+	Rule       string // enforceable statement
+	Why        string // rationale; stored in body
+	ParentID   string
+	Layer      *int // nil = parent layer+1, or 0 for a root
+	Authority  string
+	AppliesTo  []string // path globs
+	Relations  []DecisionRelationInput
+	Actor      string   // claimed actor; recorded as decided_by
+	Model      string   // model/agent provenance (#49), optional
+	Confidence *float64 // 0..1 provenance confidence, optional
+	Proof      string   // base64 user signature when identity enforced
+	Propose    bool     // record as proposal instead of accepted
 }
 
 // DecisionRelationInput is one typed edge from the new decision.
@@ -114,6 +116,8 @@ type DecisionView struct {
 	ParentID        string   `json:"parent_id,omitempty"`
 	Layer           int      `json:"layer"`
 	DecidedBy       string   `json:"decided_by,omitempty"`
+	DecidedByModel  string   `json:"decided_by_model,omitempty"`
+	Confidence      float64  `json:"confidence,omitempty"`
 	ChangeAuthority string   `json:"change_authority"`
 	Lifecycle       string   `json:"lifecycle"`
 	SupersededByID  string   `json:"superseded_by_id,omitempty"`
@@ -151,7 +155,7 @@ func shortLabel(d store.Decision) string {
 func decisionView(d store.Decision, scopes []string) DecisionView {
 	return DecisionView{
 		ID: d.ID, ShortID: d.ShortID, Title: d.Title, Rule: d.Rule, Why: d.Body,
-		ParentID: d.ParentID, Layer: d.Layer, DecidedBy: d.DecidedBy,
+		ParentID: d.ParentID, Layer: d.Layer, DecidedBy: d.DecidedBy, DecidedByModel: d.DecidedByModel, Confidence: d.Confidence,
 		ChangeAuthority: d.ChangeAuthority, Lifecycle: d.Lifecycle,
 		SupersededByID: d.SupersededByID, NeedsReview: d.NeedsReview,
 		AppliesTo: scopes, CreatedAt: d.CreatedAt,
@@ -267,6 +271,9 @@ func (s *Service) prepareDecision(in DecideInput, earlier map[string]*preparedDe
 	if layer < 0 {
 		return nil, &ErrValidation{Msg: "decide: layer must be >= 0"}
 	}
+	if in.Confidence != nil && (*in.Confidence < 0 || *in.Confidence > 1) {
+		return nil, &ErrValidation{Msg: "decide: confidence must be between 0 and 1"}
+	}
 	authority, err := normalizeAuthority(in.Authority, layer, in.Actor)
 	if err != nil {
 		return nil, err
@@ -296,11 +303,15 @@ func (s *Service) prepareDecision(in DecideInput, earlier map[string]*preparedDe
 // transaction (s.store must be tx-scoped).
 func (s *Service) insertPrepared(stx *store.Store, p *preparedDecision) (store.Decision, error) {
 	in := p.in
+	conf := 0.0
+	if in.Confidence != nil {
+		conf = *in.Confidence
+	}
 	out, err := stx.UpsertDecision(store.Decision{
-		ID: p.id, Title: strings.TrimSpace(in.Title), Body: in.Why,
+		ID: p.id, Title: strings.TrimSpace(in.Title), Body: in.Why, Confidence: conf,
 		SourceType: DefaultSourceType, Status: store.StatusActive,
 		ParentID: in.ParentID, Layer: p.layer, Rule: strings.TrimSpace(in.Rule),
-		DecidedBy: strings.TrimSpace(in.Actor), ChangeAuthority: p.authority,
+		DecidedBy: strings.TrimSpace(in.Actor), DecidedByModel: strings.TrimSpace(in.Model), ChangeAuthority: p.authority,
 		Lifecycle: p.lifecycle,
 	})
 	if err != nil {
@@ -410,7 +421,7 @@ func (s *Service) DecideBatch(ctx context.Context, inputs []DecideInput, dryRun 
 				ID: p.id, ShortID: predicted[i], Title: strings.TrimSpace(p.in.Title),
 				Rule: strings.TrimSpace(p.in.Rule), Why: p.in.Why,
 				ParentID: p.in.ParentID, Layer: p.layer,
-				DecidedBy:       strings.TrimSpace(p.in.Actor),
+				DecidedBy: strings.TrimSpace(p.in.Actor), DecidedByModel: strings.TrimSpace(p.in.Model),
 				ChangeAuthority: p.authority, Lifecycle: p.lifecycle,
 				AppliesTo: p.in.AppliesTo,
 			})
@@ -450,6 +461,8 @@ type ChangeInput struct {
 	Why        string // mandatory: why the change (trigger/rationale)
 	Trigger    string // e.g. new_evidence|changed_requirement|better_judgement
 	Actor      string
+	Model      string // successor provenance (#49), optional
+	Confidence *float64
 	Authority  string   // successor authority; defaults to predecessor's
 	AppliesTo  []string // successor scopes; nil = inherit predecessor's
 	Proof      string   // base64 user signature when identity enforced
@@ -470,6 +483,9 @@ func (s *Service) Supersede(ctx context.Context, in ChangeInput) (DecisionView, 
 func (s *Service) changeDecision(ctx context.Context, in ChangeInput, propose bool) (DecisionView, error) {
 	if strings.TrimSpace(in.Why) == "" {
 		return DecisionView{}, &ErrValidation{Msg: "change: --why is required (agents must know why a decision changed)"}
+	}
+	if in.Confidence != nil && (*in.Confidence < 0 || *in.Confidence > 1) {
+		return DecisionView{}, &ErrValidation{Msg: "change: confidence must be between 0 and 1"}
 	}
 	targetRef := in.DecisionID
 	decisionID, err := s.resolve(EntityDecision, in.DecisionID)
@@ -525,11 +541,15 @@ func (s *Service) changeDecision(ctx context.Context, in ChangeInput, propose bo
 	err = s.store.WithTx(func(stx *store.Store) error {
 		tx := s.withStore(stx)
 		var err error
+		conf := old.Confidence
+		if in.Confidence != nil {
+			conf = *in.Confidence
+		}
 		succ, err = stx.UpsertDecision(store.Decision{
-			ID: uuid.NewString(), Title: title, Body: in.Why,
+			ID: uuid.NewString(), Title: title, Body: in.Why, Confidence: conf,
 			SourceType: DefaultSourceType, Status: store.StatusActive,
 			ParentID: old.ParentID, Layer: old.Layer, Rule: rule,
-			DecidedBy: strings.TrimSpace(in.Actor), ChangeAuthority: authority,
+			DecidedBy: strings.TrimSpace(in.Actor), DecidedByModel: strings.TrimSpace(in.Model), ChangeAuthority: authority,
 			Lifecycle: lifecycle,
 		})
 		if err != nil {

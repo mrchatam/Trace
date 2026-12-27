@@ -169,6 +169,14 @@ func parseDecisionsMarkdown(content string) ([]batchEntry, error) {
 			})
 		case "by", "actor":
 			cur.in.Actor = value
+		case "model":
+			cur.in.Model = value
+		case "confidence":
+			f, err := strconv.ParseFloat(value, 64)
+			if err != nil || f < 0 || f > 1 {
+				return nil, fmt.Errorf("%s: confidence %q must be a number 0..1", ctx, value)
+			}
+			cur.in.Confidence = &f
 		case "propose":
 			b, err := strconv.ParseBool(value)
 			if err != nil {
@@ -176,7 +184,7 @@ func parseDecisionsMarkdown(content string) ([]batchEntry, error) {
 			}
 			cur.in.Propose = b
 		default:
-			return nil, fmt.Errorf("%s: unknown field %q (want rule|why|layer|authority|applies-to|parent|rel|by|propose)", ctx, key)
+			return nil, fmt.Errorf("%s: unknown field %q (want rule|why|layer|authority|applies-to|parent|rel|by|model|confidence|propose)", ctx, key)
 		}
 	}
 	if len(entries) == 0 {
@@ -251,6 +259,9 @@ func cmdDecideBatch(root, fromFile string, dryRun, asJSON bool, flagActor, flagA
 			in.AppliesTo = flagApplies
 		}
 		in.Actor, in.Authority, in.AppliesTo = cfg.ApplyDecisionDefaults(in.Actor, in.Authority, in.AppliesTo)
+		if in.Model == "" {
+			in.Model = cfg.DefaultModel
+		}
 		in.Proof = signUserAction(root, domain.UserAction{
 			Action: "decide", Actor: in.Actor, Title: in.Title, Rule: in.Rule, Why: in.Why,
 		})

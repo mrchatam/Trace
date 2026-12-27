@@ -27,6 +27,8 @@ type DecideInput struct {
 	Layer      *float64        `json:"layer,omitempty" jsonschema:"layer (default parent+1 or 0)"`
 	Authority  string          `json:"authority,omitempty" jsonschema:"user|agent|provisional (default: .trace/config.json default_authority, else user decider=user at any layer; agent decider layer0=user, deeper=agent)"`
 	AppliesTo  []string        `json:"applies_to,omitempty" jsonschema:"path globs this decision governs, e.g. auth/** (default: .trace/config.json default_applies_to)"`
+	Model      string          `json:"model,omitempty" jsonschema:"model/agent provenance (default: config default_model)"`
+	Confidence *float64        `json:"confidence,omitempty" jsonschema:"provenance confidence 0..1"`
 	Actor      string          `json:"actor,omitempty" jsonschema:"claimed actor: user[:name] | agent[:name] (default: .trace/config.json actor)"`
 	Propose    bool            `json:"propose,omitempty" jsonschema:"record as proposal instead of accepted (action=decide)"`
 	Proof      string          `json:"proof,omitempty" jsonschema:"base64 ed25519 user signature for user-authority actions when identity is enforced (user_public_key configured); omit when the server holds the key via TRACE_USER_KEY"`
@@ -72,9 +74,12 @@ func (s *Server) toolDecide(ctx context.Context, _ *sdkmcp.CallToolRequest, in D
 			return nil, nil, fmt.Errorf("trace_decide: %w", err)
 		}
 		in.Actor, in.Authority, in.AppliesTo = cfg.ApplyDecisionDefaults(in.Actor, in.Authority, in.AppliesTo)
+		if in.Model == "" {
+			in.Model = cfg.DefaultModel
+		}
 		di := domain.DecideInput{
 			Title: in.Title, Rule: in.Rule, Why: in.Why, ParentID: in.ParentID,
-			Authority: in.Authority, AppliesTo: in.AppliesTo, Actor: in.Actor, Propose: in.Propose,
+			Authority: in.Authority, AppliesTo: in.AppliesTo, Actor: in.Actor, Model: in.Model, Confidence: in.Confidence, Propose: in.Propose,
 			Proof: sign(domain.UserAction{Action: "decide", Actor: in.Actor, Title: in.Title, Rule: in.Rule, Why: in.Why}),
 		}
 		if in.Layer != nil {
@@ -92,7 +97,7 @@ func (s *Server) toolDecide(ctx context.Context, _ *sdkmcp.CallToolRequest, in D
 	case "propose", "supersede":
 		ci := domain.ChangeInput{
 			DecisionID: in.DecisionID, Title: in.Title, Rule: in.Rule, Why: in.Why,
-			Trigger: in.Trigger, Authority: in.Authority, Actor: in.Actor,
+			Trigger: in.Trigger, Authority: in.Authority, Actor: in.Actor, Model: in.Model, Confidence: in.Confidence,
 			Proof: sign(domain.UserAction{Action: "supersede", Actor: in.Actor, Target: in.DecisionID, Title: in.Title, Rule: in.Rule, Why: in.Why}),
 		}
 		if in.AppliesTo != nil {

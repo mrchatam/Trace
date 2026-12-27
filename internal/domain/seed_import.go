@@ -417,7 +417,7 @@ func (s *Service) ImportSeedDecision(ctx context.Context, in SeedEntity) (store.
 		ID: id, ShortID: in.ShortID, Title: strings.TrimSpace(in.Title), Body: in.Body,
 		SourceType: src, Status: status,
 		ParentID: parentID, Layer: in.Layer, Rule: in.Rule,
-		DecidedBy: in.DecidedBy, ChangeAuthority: authority,
+		DecidedBy: in.DecidedBy, DecidedByModel: in.DecidedByModel, Confidence: in.Confidence, ChangeAuthority: authority,
 		Lifecycle: lifecycle, SupersededByID: supersededByID,
 		NeedsReview: in.NeedsReview,
 	})

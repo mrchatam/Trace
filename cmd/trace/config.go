@@ -55,7 +55,7 @@ func cmdConfigSet(abs string, args []string) int {
 		rest = append(rest, a)
 	}
 	if len(rest) != 2 {
-		fmt.Fprintf(os.Stderr, "usage: trace config set <actor|default_applies_to|default_authority|enforce> <value> (empty value '' clears; see trace config --help)\n")
+		fmt.Fprintf(os.Stderr, "usage: trace config set <actor|default_model|default_applies_to|default_authority|enforce> <value> (empty value '' clears; see trace config --help)\n")
 		return exitUsage
 	}
 	cfg, err := config.SetField(abs, rest[0], rest[1])
@@ -102,6 +102,11 @@ func printConfig(abs string, cfg config.Config, exists, asJSON bool) int {
 		enforce = "off (default)"
 	}
 	fmt.Printf("actor: %s\n", actor)
+	model := cfg.DefaultModel
+	if model == "" {
+		model = "(unset)"
+	}
+	fmt.Printf("default_model: %s\n", model)
 	fmt.Printf("default_applies_to: %s\n", applies)
 	fmt.Printf("default_authority: %s\n", authority)
 	fmt.Printf("enforce: %s\n", enforce)
