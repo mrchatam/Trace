@@ -235,6 +235,26 @@ func (m *seedMerger) merge(ctx context.Context, doc SeedDocument) error {
 		m.remap(EntityTask, ent.ID, t.ShortID, ent.ShortID)
 	}
 
+	for _, sess := range doc.Sessions {
+		if sess.ID == "" {
+			return &ErrValidation{Msg: "seed session requires id"}
+		}
+		if _, err := s.store.GetSession(sess.ID); err == nil {
+			m.skipped("session")
+			continue
+		} else if !isNotFoundErr(err) {
+			return err
+		}
+		if err := s.store.RestoreSession(store.Session{
+			ID: sess.ID, Actor: sess.Actor, Model: sess.Model,
+			ParentSessionID: sess.ParentSessionID, SpawnedBy: sess.SpawnedBy,
+			StartedAt: sess.StartedAt, EndedAt: sess.EndedAt, Summary: sess.Summary,
+		}); err != nil {
+			return err
+		}
+		m.inserted("session", sess.ID)
+	}
+
 	for _, in := range doc.Decisions {
 		if err := m.mergeDecision(ctx, in); err != nil {
 			return err
@@ -402,6 +422,9 @@ func (m *seedMerger) mergeDecision(ctx context.Context, in SeedEntity) error {
 			d.str("rule", existing.Rule, in.Rule)
 			d.str("decided_by", existing.DecidedBy, in.DecidedBy)
 			d.str("decided_by_model", existing.DecidedByModel, in.DecidedByModel)
+			d.str("session_id", existing.SessionID, in.SessionID)
+			d.str("parent_session_id", existing.ParentSessionID, in.ParentSessionID)
+			d.str("spawned_by", existing.SpawnedBy, in.SpawnedBy)
 			d.str("change_authority", existing.ChangeAuthority, authority)
 			d.str("lifecycle", existing.Lifecycle, lifecycle)
 			d.str("superseded_by_id", existing.SupersededByID, supersededByID)

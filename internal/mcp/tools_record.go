@@ -14,15 +14,17 @@ import (
 // RecordInput mirrors `trace record`. Payload is a JSON object passed as a
 // nested object (not a string) so agents report structured detail directly.
 type RecordInput struct {
-	Project    string         `json:"project,omitempty" jsonschema:"optional project root override"`
-	Type       string         `json:"type" jsonschema:"event type: tool.call|command.run|file.edited|session.started|session.ended|agent.note or other lowercase dotted type"`
-	TaskID     string         `json:"task_id,omitempty" jsonschema:"task ref this event belongs to: short id T<n>, UUID, UUID prefix >=6 chars, or exact title"`
-	EntityType string         `json:"entity_type,omitempty" jsonschema:"entity type (with entity_id)"`
-	EntityID   string         `json:"entity_id,omitempty" jsonschema:"entity ref (with entity_type): short id, UUID, UUID prefix >=6 chars, or exact title"`
-	Actor      string         `json:"actor,omitempty" jsonschema:"who acted (agent/operator name; default: .trace/config.json actor)"`
-	SessionID  string         `json:"session_id,omitempty" jsonschema:"agent session id grouping this session's events"`
-	Summary    string         `json:"summary,omitempty" jsonschema:"one-line description of the action"`
-	Payload    map[string]any `json:"payload,omitempty" jsonschema:"structured detail object (tool, path, exit code, ...); summaries, not transcripts"`
+	Project         string         `json:"project,omitempty" jsonschema:"optional project root override"`
+	Type            string         `json:"type" jsonschema:"event type: tool.call|command.run|file.edited|session.started|session.ended|agent.note or other lowercase dotted type"`
+	TaskID          string         `json:"task_id,omitempty" jsonschema:"task ref this event belongs to: short id T<n>, UUID, UUID prefix >=6 chars, or exact title"`
+	EntityType      string         `json:"entity_type,omitempty" jsonschema:"entity type (with entity_id)"`
+	EntityID        string         `json:"entity_id,omitempty" jsonschema:"entity ref (with entity_type): short id, UUID, UUID prefix >=6 chars, or exact title"`
+	Actor           string         `json:"actor,omitempty" jsonschema:"who acted (agent/operator name; default: .trace/config.json actor)"`
+	SessionID       string         `json:"session_id,omitempty" jsonschema:"agent session id (default TRACE_SESSION_ID/config)"`
+	ParentSessionID string         `json:"parent_session_id,omitempty" jsonschema:"parent session id (spawn lineage)"`
+	SpawnedBy       string         `json:"spawned_by,omitempty" jsonschema:"actor that spawned this session"`
+	Summary         string         `json:"summary,omitempty" jsonschema:"one-line description of the action"`
+	Payload         map[string]any `json:"payload,omitempty" jsonschema:"structured detail object (tool, path, exit code, ...); summaries, not transcripts"`
 }
 
 func (s *Server) toolRecord(ctx context.Context, _ *sdkmcp.CallToolRequest, in RecordInput) (*sdkmcp.CallToolResult, any, error) {
@@ -36,15 +38,28 @@ func (s *Server) toolRecord(ctx context.Context, _ *sdkmcp.CallToolRequest, in R
 		return nil, nil, fmt.Errorf("trace_record: %w", err)
 	}
 	in.Actor = cfg.ApplyActorDefault(in.Actor)
+	ident := cfg.ResolveSessionIdentity()
+	if in.SessionID == "" {
+		in.SessionID = ident.SessionID
+	}
+	if in.ParentSessionID == "" {
+		in.ParentSessionID = ident.ParentSessionID
+	}
+	if in.SpawnedBy == "" {
+		in.SpawnedBy = ident.SpawnedBy
+	}
 
 	rec := domain.RecordInput{
-		Type:       in.Type,
-		TaskID:     in.TaskID,
-		EntityType: in.EntityType,
-		EntityID:   in.EntityID,
-		Actor:      in.Actor,
-		SessionID:  in.SessionID,
-		Summary:    in.Summary,
+		Type:            in.Type,
+		TaskID:          in.TaskID,
+		EntityType:      in.EntityType,
+		EntityID:        in.EntityID,
+		Actor:           in.Actor,
+		SessionID:       in.SessionID,
+		ParentSessionID: in.ParentSessionID,
+		SpawnedBy:       in.SpawnedBy,
+		Model:           ident.Model,
+		Summary:         in.Summary,
 	}
 	if in.Payload != nil {
 		raw, err := json.Marshal(in.Payload)

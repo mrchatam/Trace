@@ -64,7 +64,10 @@ type RecordInput struct {
 	// SessionID groups events from one agent session. Stamped into the
 	// payload as "session_id"; also usable as the entity when nothing else
 	// scopes the event (entity_type=session).
-	SessionID string
+	SessionID       string
+	ParentSessionID string
+	SpawnedBy       string
+	Model           string
 	// Summary is a one-line human description, stamped as "summary".
 	Summary string
 	// Payload is an optional JSON object with structured detail
@@ -164,11 +167,17 @@ func (s *Service) RecordEvent(ctx context.Context, in RecordInput) (RecordedEven
 	}
 	stamp("actor", in.Actor)
 	stamp("session_id", in.SessionID)
+	stamp("parent_session_id", in.ParentSessionID)
+	stamp("spawned_by", in.SpawnedBy)
+	stamp("model", in.Model)
 	stamp("summary", in.Summary)
 
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return RecordedEvent{}, fmt.Errorf("record: encode payload: %w", err)
+	}
+	if err := s.ensureSession(in.SessionID, in.ParentSessionID, in.SpawnedBy, in.Actor, in.Model); err != nil {
+		return RecordedEvent{}, err
 	}
 	ev, err := s.store.AppendEvent(store.Event{
 		Type:        typ,

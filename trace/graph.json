@@ -810,6 +810,25 @@
       "updated_at": "2026-12-27T01:16:02Z"
     },
     {
+      "id": "3cda47d7-0123-4fc1-bac0-20084ca3577b",
+      "short_id": "D27",
+      "title": "Spawn lineage is claimed provenance",
+      "body": "Which agent/session decided must survive session change (#136/#137); an agent-held key proves nothing the claim does not",
+      "layer": 2,
+      "rule": "Decisions/events stamp session_id/parent_session_id/spawned_by (env TRACE_SESSION_ID/TRACE_PARENT_SESSION_ID/TRACE_SPAWNED_BY \u003e config); lineage is claimed provenance, only user-authority actions are ed25519-enforced; per-agent signing rejected until a harness holds agent keys",
+      "decided_by": "agent:muse",
+      "session_id": "sess-loop7",
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "cmd/**",
+        "internal/domain/**",
+        "internal/mcp/**"
+      ],
+      "created_at": "2026-12-27T01:53:19Z",
+      "updated_at": "2026-12-27T01:53:19Z"
+    },
+    {
       "id": "7a90df07-4763-467d-a235-c4bf146a9367",
       "short_id": "D20",
       "title": "Capture extraction proposes, never writes",
@@ -1846,9 +1865,84 @@
       "to_id": "28f2f352-45cd-4339-b863-da58dbd84a11",
       "kind": "depends_on",
       "created_at": "2026-12-27T01:16:04Z"
+    },
+    {
+      "from_id": "3cda47d7-0123-4fc1-bac0-20084ca3577b",
+      "to_id": "53000280-e1ae-4464-83a9-fd82f24856e1",
+      "kind": "depends_on",
+      "created_at": "2026-12-27T01:53:19Z"
+    },
+    {
+      "from_id": "3cda47d7-0123-4fc1-bac0-20084ca3577b",
+      "to_id": "037626b4-0a9d-4212-a8fa-13bc73da2451",
+      "kind": "depends_on",
+      "created_at": "2026-12-27T01:53:21Z"
+    },
+    {
+      "from_id": "3cda47d7-0123-4fc1-bac0-20084ca3577b",
+      "to_id": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
+      "kind": "depends_on",
+      "created_at": "2026-12-27T01:53:21Z"
+    },
+    {
+      "from_id": "3cda47d7-0123-4fc1-bac0-20084ca3577b",
+      "to_id": "45d0dc6d-9cd3-4101-810e-65df624d0211",
+      "kind": "depends_on",
+      "created_at": "2026-12-27T01:53:21Z"
+    },
+    {
+      "from_id": "3cda47d7-0123-4fc1-bac0-20084ca3577b",
+      "to_id": "595e113c-8212-41ac-a629-66234e9b5c44",
+      "kind": "depends_on",
+      "created_at": "2026-12-27T01:53:21Z"
+    },
+    {
+      "from_id": "3cda47d7-0123-4fc1-bac0-20084ca3577b",
+      "to_id": "808497c8-7241-47bd-88da-514548592306",
+      "kind": "depends_on",
+      "created_at": "2026-12-27T01:53:21Z"
+    },
+    {
+      "from_id": "3cda47d7-0123-4fc1-bac0-20084ca3577b",
+      "to_id": "a9e4cfe7-469f-43a5-bc48-0f6f6be7738e",
+      "kind": "depends_on",
+      "created_at": "2026-12-27T01:53:21Z"
+    },
+    {
+      "from_id": "3cda47d7-0123-4fc1-bac0-20084ca3577b",
+      "to_id": "b4e2feb0-daec-4057-8f7c-b1270de8dcbf",
+      "kind": "depends_on",
+      "created_at": "2026-12-27T01:53:21Z"
+    },
+    {
+      "from_id": "3cda47d7-0123-4fc1-bac0-20084ca3577b",
+      "to_id": "ca0b70cd-bad8-453a-bd88-e5ec5bfe2256",
+      "kind": "depends_on",
+      "created_at": "2026-12-27T01:53:21Z"
+    },
+    {
+      "from_id": "3cda47d7-0123-4fc1-bac0-20084ca3577b",
+      "to_id": "a598a893-4b55-4996-810c-540aff8be760",
+      "kind": "depends_on",
+      "created_at": "2026-12-27T01:53:22Z"
+    },
+    {
+      "from_id": "3cda47d7-0123-4fc1-bac0-20084ca3577b",
+      "to_id": "b607e34c-2619-4c53-ab91-bd1e2d72451a",
+      "kind": "depends_on",
+      "created_at": "2026-12-27T01:53:22Z"
     }
   ],
-  "exported_at_commit": "85b196aca9e7b432471ee320446cec34b1a89029",
+  "sessions": [
+    {
+      "id": "sess-loop7",
+      "actor": "agent:muse",
+      "model": "claude",
+      "started_at": "2026-12-27T01:53:19Z",
+      "summary": "Loop 7 identity/lineage"
+    }
+  ],
+  "exported_at_commit": "58f255583aad52c0300eca499593f714e8cbbd11",
   "events": [
     {
       "id": "df9f8743-b6e7-45a9-8712-6dde6ff331af",
@@ -5634,6 +5728,250 @@
         "title": "Contradiction sweep is lexical and advisory",
         "to": "28f2f352-45cd-4339-b863-da58dbd84a11",
         "why": "sweep extends advisory conflict warnings"
+      }
+    },
+    {
+      "id": "fa52974e-0b32-44d6-9c04-1590b9962158",
+      "ts": "2026-12-27T01:53:19.12578223Z",
+      "type": "session.started",
+      "entity_type": "session",
+      "entity_id": "sess-loop7",
+      "payload": {
+        "actor": "agent:muse",
+        "model": "claude",
+        "parent_session_id": "",
+        "session_id": "sess-loop7",
+        "spawned_by": "",
+        "summary": "Loop 7 identity/lineage"
+      }
+    },
+    {
+      "id": "710c5e18-a930-41e7-8833-23088e9ee08f",
+      "ts": "2026-12-27T01:53:19.268237132Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "3cda47d7-0123-4fc1-bac0-20084ca3577b",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "rule": "Decisions/events stamp session_id/parent_session_id/spawned_by (env TRACE_SESSION_ID/TRACE_PARENT_SESSION_ID/TRACE_SPAWNED_BY \u003e config); lineage is claimed provenance, only user-authority actions are ed25519-enforced; per-agent signing rejected until a harness holds agent keys",
+        "session_id": "sess-loop7",
+        "spawned_by": "",
+        "title": "Spawn lineage is claimed provenance"
+      }
+    },
+    {
+      "id": "7c194ad2-4e0a-4ce5-a5a7-f4b3ff419499",
+      "ts": "2026-12-27T01:53:21.379389958Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "3cda47d7-0123-4fc1-bac0-20084ca3577b",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "decided_by_model": "",
+        "kind": "depends_on",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "sess-loop7",
+        "spawned_by": "",
+        "title": "Spawn lineage is claimed provenance",
+        "to": "ca0b70cd-bad8-453a-bd88-e5ec5bfe2256",
+        "why": "compose: lineage stamps through existing capture/seed/surfaces"
+      }
+    },
+    {
+      "id": "0b77a13c-93e9-4b66-a753-0cffca8d1ddb",
+      "ts": "2026-12-27T01:53:21.468741865Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "3cda47d7-0123-4fc1-bac0-20084ca3577b",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "decided_by_model": "",
+        "kind": "depends_on",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "sess-loop7",
+        "spawned_by": "",
+        "title": "Spawn lineage is claimed provenance",
+        "to": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
+        "why": "compose: lineage stamps through existing capture/seed/surfaces"
+      }
+    },
+    {
+      "id": "50165589-3295-4e8e-8e1f-d10cd782b01e",
+      "ts": "2026-12-27T01:53:21.558429165Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "3cda47d7-0123-4fc1-bac0-20084ca3577b",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "decided_by_model": "",
+        "kind": "depends_on",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "sess-loop7",
+        "spawned_by": "",
+        "title": "Spawn lineage is claimed provenance",
+        "to": "037626b4-0a9d-4212-a8fa-13bc73da2451",
+        "why": "compose: lineage stamps through existing capture/seed/surfaces"
+      }
+    },
+    {
+      "id": "59d08e47-a5b1-4a01-be90-71ce5c2798e8",
+      "ts": "2026-12-27T01:53:21.64212488Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "3cda47d7-0123-4fc1-bac0-20084ca3577b",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "decided_by_model": "",
+        "kind": "depends_on",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "sess-loop7",
+        "spawned_by": "",
+        "title": "Spawn lineage is claimed provenance",
+        "to": "595e113c-8212-41ac-a629-66234e9b5c44",
+        "why": "compose: lineage stamps through existing capture/seed/surfaces"
+      }
+    },
+    {
+      "id": "c0c90a8e-941e-4261-bf04-988f77dbbe07",
+      "ts": "2026-12-27T01:53:21.724828645Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "3cda47d7-0123-4fc1-bac0-20084ca3577b",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "decided_by_model": "",
+        "kind": "depends_on",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "sess-loop7",
+        "spawned_by": "",
+        "title": "Spawn lineage is claimed provenance",
+        "to": "45d0dc6d-9cd3-4101-810e-65df624d0211",
+        "why": "compose: lineage stamps through existing capture/seed/surfaces"
+      }
+    },
+    {
+      "id": "63d019c4-b6e1-49ad-b205-8070c541e9c5",
+      "ts": "2026-12-27T01:53:21.80793846Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "3cda47d7-0123-4fc1-bac0-20084ca3577b",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "decided_by_model": "",
+        "kind": "depends_on",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "sess-loop7",
+        "spawned_by": "",
+        "title": "Spawn lineage is claimed provenance",
+        "to": "b4e2feb0-daec-4057-8f7c-b1270de8dcbf",
+        "why": "compose: lineage stamps through existing capture/seed/surfaces"
+      }
+    },
+    {
+      "id": "ee6ac0f2-96e1-42ae-9b33-beeb052db4f6",
+      "ts": "2026-12-27T01:53:21.894567649Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "3cda47d7-0123-4fc1-bac0-20084ca3577b",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "decided_by_model": "",
+        "kind": "depends_on",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "sess-loop7",
+        "spawned_by": "",
+        "title": "Spawn lineage is claimed provenance",
+        "to": "808497c8-7241-47bd-88da-514548592306",
+        "why": "compose: lineage stamps through existing capture/seed/surfaces"
+      }
+    },
+    {
+      "id": "4867725a-790f-42da-901d-fce5527624f6",
+      "ts": "2026-12-27T01:53:21.976226336Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "3cda47d7-0123-4fc1-bac0-20084ca3577b",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "decided_by_model": "",
+        "kind": "depends_on",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "sess-loop7",
+        "spawned_by": "",
+        "title": "Spawn lineage is claimed provenance",
+        "to": "a9e4cfe7-469f-43a5-bc48-0f6f6be7738e",
+        "why": "compose: lineage stamps through existing capture/seed/surfaces"
+      }
+    },
+    {
+      "id": "77f1fa71-fe6e-4b50-8b53-182f15ecf1e9",
+      "ts": "2026-12-27T01:53:22.061626129Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "3cda47d7-0123-4fc1-bac0-20084ca3577b",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "decided_by_model": "",
+        "kind": "depends_on",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "sess-loop7",
+        "spawned_by": "",
+        "title": "Spawn lineage is claimed provenance",
+        "to": "b607e34c-2619-4c53-ab91-bd1e2d72451a",
+        "why": "compose: lineage stamps through existing capture/seed/surfaces"
+      }
+    },
+    {
+      "id": "f3ed2891-e3ac-4f90-beb2-bee251ad0ff4",
+      "ts": "2026-12-27T01:53:22.229195236Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "3cda47d7-0123-4fc1-bac0-20084ca3577b",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "decided_by_model": "",
+        "kind": "depends_on",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "sess-loop7",
+        "spawned_by": "",
+        "title": "Spawn lineage is claimed provenance",
+        "to": "a598a893-4b55-4996-810c-540aff8be760",
+        "why": "lineage claim model extends identity decision"
       }
     }
   ]

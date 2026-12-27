@@ -26,6 +26,7 @@ type SeedDocument struct {
 	DecisionReconsiderations []SeedDecisionReconsideration `json:"decision_reconsiderations,omitempty"`
 	DecisionRelations        []SeedDecisionRelation        `json:"decision_relations,omitempty"`
 	DecisionObservedFiles    []SeedDecisionObservedFile    `json:"decision_observed_files,omitempty"`
+	Sessions                 []SeedSession                 `json:"sessions,omitempty"`
 	ExportedAtCommit         string                        `json:"exported_at_commit,omitempty"`
 	Transitions              []SeedTransition              `json:"transitions,omitempty"`
 	// Events is the flight-recorder history. Opt-in only
@@ -61,6 +62,9 @@ type SeedEntity struct {
 	Rule            string   `json:"rule,omitempty"`
 	DecidedBy       string   `json:"decided_by,omitempty"`
 	DecidedByModel  string   `json:"decided_by_model,omitempty"`
+	SessionID       string   `json:"session_id,omitempty"`
+	ParentSessionID string   `json:"parent_session_id,omitempty"`
+	SpawnedBy       string   `json:"spawned_by,omitempty"`
 	Confidence      float64  `json:"confidence,omitempty"`
 	ChangeAuthority string   `json:"change_authority,omitempty"`
 	Lifecycle       string   `json:"lifecycle,omitempty"`
@@ -69,6 +73,18 @@ type SeedEntity struct {
 	AppliesTo       []string `json:"applies_to,omitempty"`
 	CreatedAt       string   `json:"created_at,omitempty"`
 	UpdatedAt       string   `json:"updated_at,omitempty"`
+}
+
+// SeedSession is one actor session with spawn lineage (#137).
+type SeedSession struct {
+	ID              string `json:"id"`
+	Actor           string `json:"actor,omitempty"`
+	Model           string `json:"model,omitempty"`
+	ParentSessionID string `json:"parent_session_id,omitempty"`
+	SpawnedBy       string `json:"spawned_by,omitempty"`
+	StartedAt       string `json:"started_at,omitempty"`
+	EndedAt         string `json:"ended_at,omitempty"`
+	Summary         string `json:"summary,omitempty"`
 }
 
 // SeedDecisionRelation is one typed decision->decision edge.
@@ -253,7 +269,7 @@ func BuildSeedDocument(ctx context.Context, st *store.Store, opts ExportOpts) (S
 		doc.Decisions = append(doc.Decisions, SeedEntity{
 			ID: d.ID, ShortID: d.ShortID, Title: d.Title, Body: d.Body,
 			ParentID: d.ParentID, Layer: d.Layer, Rule: d.Rule,
-			DecidedBy: d.DecidedBy, DecidedByModel: d.DecidedByModel, Confidence: d.Confidence, ChangeAuthority: d.ChangeAuthority,
+			DecidedBy: d.DecidedBy, DecidedByModel: d.DecidedByModel, Confidence: d.Confidence, ChangeAuthority: d.ChangeAuthority, SessionID: d.SessionID, ParentSessionID: d.ParentSessionID, SpawnedBy: d.SpawnedBy,
 			Lifecycle: d.Lifecycle, SupersededByID: d.SupersededByID,
 			NeedsReview: d.NeedsReview, AppliesTo: scopesByDecision[d.ID], CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt,
 		})
@@ -277,6 +293,18 @@ func BuildSeedDocument(ctx context.Context, st *store.Store, opts ExportOpts) (S
 			DecisionID: o.DecisionID, Path: o.Path, FirstSeenAt: o.FirstSeenAt,
 			LastSeenAt: o.LastSeenAt, TouchCount: o.TouchCount,
 			LastCommit: o.LastCommit, LastSource: o.LastSource,
+		})
+	}
+
+	sessions, err := st.ListSessions()
+	if err != nil {
+		return SeedDocument{}, err
+	}
+	for _, sess := range sessions {
+		doc.Sessions = append(doc.Sessions, SeedSession{
+			ID: sess.ID, Actor: sess.Actor, Model: sess.Model,
+			ParentSessionID: sess.ParentSessionID, SpawnedBy: sess.SpawnedBy,
+			StartedAt: sess.StartedAt, EndedAt: sess.EndedAt, Summary: sess.Summary,
 		})
 	}
 

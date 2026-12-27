@@ -8,9 +8,10 @@ func ServerInstructions() string {
 2. **Pick work:** trace_tasks (creation order; capped page; default limit 50 — pass cursor/limit/work_state, all=true caps at 500) → trace_context task_id=<T<n>|uuid|title> [query=<optional agent query>] (prefer format=json; avoid format=both)
 3. **Gate before edits:** trace_gate for=edit with the paths you will touch — or CLI trace gate --for edit; resolve violations[] before proceeding. The gate returns governing rules and blocks on needs_review governance.
 4. **Review path:** trace_review before DONE; trace_transition with evidence
-5. **Decide as you shape:** when a project-shaping choice is settled (skeleton, pages, architecture, auth, styles), record it with trace_decide action=decide (rule + why + applies_to globs + authority) so the next agent inherits it as a rule, not a rumor.
-6. **Contradiction sweep:** trace_decide action=sweep (CLI trace decisions sweep) in the gap pass — deterministic polarity/antonym scan across accepted decisions + discoveries/assumptions vs rules; ranked advisory findings, resolve by relate/supersede/retire/propose, never ignore silently.
-7. **Flight recorder:** trace_record each consequential action as it happens (tool.call, command.run, file.edited, session.started/ended) scoped to the task; trace_timeline reads the history back. Trace does not capture actions you do not report.
+5. **Session lineage:** at session start call trace_decide action=session_start (or CLI trace session start) with actor/model; spawning a child agent, pass TRACE_PARENT_SESSION_ID=<your session> + TRACE_SPAWNED_BY=agent:<you> (child sets own TRACE_SESSION_ID) so decisions/events carry the spawn chain. action=lineage decision_id=<ref> traces a decision to actor/model/session chain; action=session_show session_id=<id> lists its decisions/events/children.
+6. **Decide as you shape:** when a project-shaping choice is settled (skeleton, pages, architecture, auth, styles), record it with trace_decide action=decide (rule + why + applies_to globs + authority) so the next agent inherits it as a rule, not a rumor.
+7. **Contradiction sweep:** trace_decide action=sweep (CLI trace decisions sweep) in the gap pass — deterministic polarity/antonym scan across accepted decisions + discoveries/assumptions vs rules; ranked advisory findings, resolve by relate/supersede/retire/propose, never ignore silently.
+8. **Flight recorder:** trace_record each consequential action as it happens (tool.call, command.run, file.edited, session.started/ended) scoped to the task; trace_timeline reads the history back. Trace does not capture actions you do not report.
 
 Decisions/tasks/goals have short ids (D1/T1/G1…); anywhere an id is accepted, a short id, UUID prefix (>=6 chars), or exact title works too.
 
