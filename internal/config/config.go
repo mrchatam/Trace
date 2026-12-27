@@ -12,10 +12,16 @@ import (
 	"strings"
 )
 
-// Config is .trace/config.json: local, per-checkout defaults. It is
-// deliberately not part of the seed graph — who is acting and which
-// paths they usually touch are properties of this checkout/agent, not
-// of the project's decisions.
+// Config is .trace/config.json: mostly local, per-checkout defaults.
+// It is deliberately not part of the seed graph — who is acting and
+// which paths they usually touch are properties of this
+// checkout/agent, not of the project's decisions. The exception is
+// user_public_key, which is meant to be committed so clones enforce
+// the same user identity; committing the file therefore requires a
+// .gitignore exception for it (.trace/* + !.trace/config.json, the
+// rest of .trace/ stays local) and removing local-only fields
+// (actor, default_model, user_key_path, session lineage) first.
+// `trace auth keygen` prints both warnings when they apply.
 //
 // Precedence everywhere these apply: explicit flag/field > config >
 // built-in default. A present-but-invalid file is an error naming the

@@ -395,6 +395,15 @@
       "goal_id": "",
       "created_at": "2026-12-26T17:37:32Z",
       "updated_at": "2026-12-26T17:37:32Z"
+    },
+    {
+      "id": "12126d46-47ff-4aba-960b-b60b43a5a29f",
+      "short_id": "T42",
+      "title": "Fix keygen gitignore guidance",
+      "body": "",
+      "goal_id": "",
+      "created_at": "2026-12-27T04:16:54Z",
+      "updated_at": "2026-12-27T04:16:54Z"
     }
   ],
   "decisions": [
@@ -955,6 +964,26 @@
       ],
       "created_at": "2026-12-27T03:49:28Z",
       "updated_at": "2026-12-27T03:49:28Z"
+    },
+    {
+      "id": "c1021240-e847-47e5-abe9-74ba13e9ed77",
+      "short_id": "D35",
+      "title": "Keygen guidance names the gitignore exception",
+      "body": "Ali hit the trap on 2026-12-27: keygen said commit the config while .gitignore ignored all of .trace/, and config mixes shareable public key with local actor/session/key-path fields; testers would hit the same silent failure",
+      "layer": 2,
+      "rule": "trace auth keygen must detect when git ignores .trace/config.json and print the .trace/* plus !.trace/config.json exception, and must name local-only config fields present before the user commits the public key",
+      "decided_by": "agent:muse",
+      "session_id": "sess-keygen-guidance",
+      "spawned_by": "user:ali",
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "README.md",
+        "cmd/**",
+        "internal/config/**"
+      ],
+      "created_at": "2026-12-27T04:16:51Z",
+      "updated_at": "2026-12-27T04:16:51Z"
     },
     {
       "id": "7a90df07-4763-467d-a235-c4bf146a9367",
@@ -2065,6 +2094,702 @@
       "to_id": "3cda47d7-0123-4fc1-bac0-20084ca3577b",
       "kind": "depends_on",
       "created_at": "2026-12-27T03:22:13Z"
+    },
+    {
+      "from_id": "c1021240-e847-47e5-abe9-74ba13e9ed77",
+      "to_id": "a598a893-4b55-4996-810c-540aff8be760",
+      "kind": "refines",
+      "created_at": "2026-12-27T04:16:54Z"
+    }
+  ],
+  "decision_observed_files": [
+    {
+      "decision_id": "025c713a-a3ce-4af9-9a48-e562e2f7a3b1",
+      "path": "cmd/trace/auth.go",
+      "first_seen_at": "2026-12-27T04:16:56.420353134Z",
+      "last_seen_at": "2026-12-27T04:18:21.80442208Z",
+      "touch_count": 2,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "025c713a-a3ce-4af9-9a48-e562e2f7a3b1",
+      "path": "cmd/trace/auth_test.go",
+      "first_seen_at": "2026-12-27T04:18:23.524382558Z",
+      "last_seen_at": "2026-12-27T04:18:23.524382558Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "025c713a-a3ce-4af9-9a48-e562e2f7a3b1",
+      "path": "cmd/trace/help.go",
+      "first_seen_at": "2026-12-27T04:18:25.488625086Z",
+      "last_seen_at": "2026-12-27T04:18:25.488625086Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "037626b4-0a9d-4212-a8fa-13bc73da2451",
+      "path": "internal/config/config.go",
+      "first_seen_at": "2026-12-27T04:18:27.904717927Z",
+      "last_seen_at": "2026-12-27T04:18:27.904717927Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
+      "path": "cmd/trace/auth.go",
+      "first_seen_at": "2026-12-27T04:16:56.676686862Z",
+      "last_seen_at": "2026-12-27T04:18:22.031511813Z",
+      "touch_count": 2,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
+      "path": "cmd/trace/auth_test.go",
+      "first_seen_at": "2026-12-27T04:18:23.817184218Z",
+      "last_seen_at": "2026-12-27T04:18:23.817184218Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
+      "path": "cmd/trace/help.go",
+      "first_seen_at": "2026-12-27T04:18:25.709193617Z",
+      "last_seen_at": "2026-12-27T04:18:25.709193617Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
+      "path": "internal/config/config.go",
+      "first_seen_at": "2026-12-27T04:18:27.688118009Z",
+      "last_seen_at": "2026-12-27T04:18:27.688118009Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "060cedb7-84e2-4e37-b28e-3f63463fb115",
+      "path": "README.md",
+      "first_seen_at": "2026-12-27T04:18:27.176944613Z",
+      "last_seen_at": "2026-12-27T04:18:27.176944613Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "060cedb7-84e2-4e37-b28e-3f63463fb115",
+      "path": "cmd/trace/auth.go",
+      "first_seen_at": "2026-12-27T04:16:56.281526765Z",
+      "last_seen_at": "2026-12-27T04:18:21.65789482Z",
+      "touch_count": 2,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "060cedb7-84e2-4e37-b28e-3f63463fb115",
+      "path": "cmd/trace/auth_test.go",
+      "first_seen_at": "2026-12-27T04:18:23.372831252Z",
+      "last_seen_at": "2026-12-27T04:18:23.372831252Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "060cedb7-84e2-4e37-b28e-3f63463fb115",
+      "path": "cmd/trace/help.go",
+      "first_seen_at": "2026-12-27T04:18:25.334436485Z",
+      "last_seen_at": "2026-12-27T04:18:25.334436485Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "060cedb7-84e2-4e37-b28e-3f63463fb115",
+      "path": "internal/config/config.go",
+      "first_seen_at": "2026-12-27T04:18:27.615181214Z",
+      "last_seen_at": "2026-12-27T04:18:27.615181214Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
+      "path": "cmd/trace/auth.go",
+      "first_seen_at": "2026-12-27T04:16:56.98084032Z",
+      "last_seen_at": "2026-12-27T04:18:22.251803008Z",
+      "touch_count": 2,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
+      "path": "cmd/trace/auth_test.go",
+      "first_seen_at": "2026-12-27T04:18:24.07006004Z",
+      "last_seen_at": "2026-12-27T04:18:24.07006004Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
+      "path": "cmd/trace/help.go",
+      "first_seen_at": "2026-12-27T04:18:25.936819184Z",
+      "last_seen_at": "2026-12-27T04:18:25.936819184Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
+      "path": "internal/config/config.go",
+      "first_seen_at": "2026-12-27T04:18:27.832716095Z",
+      "last_seen_at": "2026-12-27T04:18:27.832716095Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "28f2f352-45cd-4339-b863-da58dbd84a11",
+      "path": "cmd/trace/auth.go",
+      "first_seen_at": "2026-12-27T04:16:56.594196958Z",
+      "last_seen_at": "2026-12-27T04:18:21.955573156Z",
+      "touch_count": 2,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "28f2f352-45cd-4339-b863-da58dbd84a11",
+      "path": "cmd/trace/auth_test.go",
+      "first_seen_at": "2026-12-27T04:18:23.739713813Z",
+      "last_seen_at": "2026-12-27T04:18:23.739713813Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "28f2f352-45cd-4339-b863-da58dbd84a11",
+      "path": "cmd/trace/help.go",
+      "first_seen_at": "2026-12-27T04:18:25.635929592Z",
+      "last_seen_at": "2026-12-27T04:18:25.635929592Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "3cda47d7-0123-4fc1-bac0-20084ca3577b",
+      "path": "cmd/trace/auth.go",
+      "first_seen_at": "2026-12-27T04:16:57.339212756Z",
+      "last_seen_at": "2026-12-27T04:18:22.623220251Z",
+      "touch_count": 2,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "3cda47d7-0123-4fc1-bac0-20084ca3577b",
+      "path": "cmd/trace/auth_test.go",
+      "first_seen_at": "2026-12-27T04:18:24.476223071Z",
+      "last_seen_at": "2026-12-27T04:18:24.476223071Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "3cda47d7-0123-4fc1-bac0-20084ca3577b",
+      "path": "cmd/trace/help.go",
+      "first_seen_at": "2026-12-27T04:18:26.329362166Z",
+      "last_seen_at": "2026-12-27T04:18:26.329362166Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "45d0dc6d-9cd3-4101-810e-65df624d0211",
+      "path": "cmd/trace/auth.go",
+      "first_seen_at": "2026-12-27T04:16:57.198314389Z",
+      "last_seen_at": "2026-12-27T04:18:22.474849146Z",
+      "touch_count": 2,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "45d0dc6d-9cd3-4101-810e-65df624d0211",
+      "path": "cmd/trace/auth_test.go",
+      "first_seen_at": "2026-12-27T04:18:24.326942121Z",
+      "last_seen_at": "2026-12-27T04:18:24.326942121Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "45d0dc6d-9cd3-4101-810e-65df624d0211",
+      "path": "cmd/trace/help.go",
+      "first_seen_at": "2026-12-27T04:18:26.167719032Z",
+      "last_seen_at": "2026-12-27T04:18:26.167719032Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "51addff4-6213-469c-93e9-0083fd099c45",
+      "path": "cmd/trace/auth.go",
+      "first_seen_at": "2026-12-27T04:16:57.47769588Z",
+      "last_seen_at": "2026-12-27T04:18:22.767627771Z",
+      "touch_count": 2,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "51addff4-6213-469c-93e9-0083fd099c45",
+      "path": "cmd/trace/auth_test.go",
+      "first_seen_at": "2026-12-27T04:18:24.622174067Z",
+      "last_seen_at": "2026-12-27T04:18:24.622174067Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "51addff4-6213-469c-93e9-0083fd099c45",
+      "path": "cmd/trace/help.go",
+      "first_seen_at": "2026-12-27T04:18:26.479197057Z",
+      "last_seen_at": "2026-12-27T04:18:26.479197057Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "53000280-e1ae-4464-83a9-fd82f24856e1",
+      "path": "cmd/trace/auth.go",
+      "first_seen_at": "2026-12-27T04:16:56.35095711Z",
+      "last_seen_at": "2026-12-27T04:18:21.731126738Z",
+      "touch_count": 2,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "53000280-e1ae-4464-83a9-fd82f24856e1",
+      "path": "cmd/trace/auth_test.go",
+      "first_seen_at": "2026-12-27T04:18:23.447835247Z",
+      "last_seen_at": "2026-12-27T04:18:23.447835247Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "53000280-e1ae-4464-83a9-fd82f24856e1",
+      "path": "cmd/trace/help.go",
+      "first_seen_at": "2026-12-27T04:18:25.413475573Z",
+      "last_seen_at": "2026-12-27T04:18:25.413475573Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "53840526-c434-4384-9c19-5a736f688732",
+      "path": "cmd/trace/auth.go",
+      "first_seen_at": "2026-12-27T04:16:56.746878449Z",
+      "last_seen_at": "2026-12-27T04:18:22.104682859Z",
+      "touch_count": 2,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "53840526-c434-4384-9c19-5a736f688732",
+      "path": "cmd/trace/auth_test.go",
+      "first_seen_at": "2026-12-27T04:18:23.895400311Z",
+      "last_seen_at": "2026-12-27T04:18:23.895400311Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "53840526-c434-4384-9c19-5a736f688732",
+      "path": "cmd/trace/help.go",
+      "first_seen_at": "2026-12-27T04:18:25.783769881Z",
+      "last_seen_at": "2026-12-27T04:18:25.783769881Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "595e113c-8212-41ac-a629-66234e9b5c44",
+      "path": "README.md",
+      "first_seen_at": "2026-12-27T04:18:27.25046346Z",
+      "last_seen_at": "2026-12-27T04:18:27.25046346Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "595e113c-8212-41ac-a629-66234e9b5c44",
+      "path": "cmd/trace/auth.go",
+      "first_seen_at": "2026-12-27T04:16:57.05509389Z",
+      "last_seen_at": "2026-12-27T04:18:22.326290819Z",
+      "touch_count": 2,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "595e113c-8212-41ac-a629-66234e9b5c44",
+      "path": "cmd/trace/auth_test.go",
+      "first_seen_at": "2026-12-27T04:18:24.180945487Z",
+      "last_seen_at": "2026-12-27T04:18:24.180945487Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "595e113c-8212-41ac-a629-66234e9b5c44",
+      "path": "cmd/trace/help.go",
+      "first_seen_at": "2026-12-27T04:18:26.018205303Z",
+      "last_seen_at": "2026-12-27T04:18:26.018205303Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "95cacb7c-8cb6-44c9-a42b-9738a1abbac6",
+      "path": "README.md",
+      "first_seen_at": "2026-12-27T04:18:26.950505185Z",
+      "last_seen_at": "2026-12-27T04:18:26.950505185Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "95cacb7c-8cb6-44c9-a42b-9738a1abbac6",
+      "path": "cmd/trace/auth.go",
+      "first_seen_at": "2026-12-27T04:16:56.054236141Z",
+      "last_seen_at": "2026-12-27T04:18:21.43278033Z",
+      "touch_count": 2,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "95cacb7c-8cb6-44c9-a42b-9738a1abbac6",
+      "path": "cmd/trace/auth_test.go",
+      "first_seen_at": "2026-12-27T04:18:23.147752075Z",
+      "last_seen_at": "2026-12-27T04:18:23.147752075Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "95cacb7c-8cb6-44c9-a42b-9738a1abbac6",
+      "path": "cmd/trace/help.go",
+      "first_seen_at": "2026-12-27T04:18:25.108224979Z",
+      "last_seen_at": "2026-12-27T04:18:25.108224979Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "95cacb7c-8cb6-44c9-a42b-9738a1abbac6",
+      "path": "internal/config/config.go",
+      "first_seen_at": "2026-12-27T04:18:27.399232793Z",
+      "last_seen_at": "2026-12-27T04:18:27.399232793Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "a598a893-4b55-4996-810c-540aff8be760",
+      "path": "cmd/trace/auth.go",
+      "first_seen_at": "2026-12-27T04:16:57.125453248Z",
+      "last_seen_at": "2026-12-27T04:18:22.400941955Z",
+      "touch_count": 2,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "a598a893-4b55-4996-810c-540aff8be760",
+      "path": "cmd/trace/auth_test.go",
+      "first_seen_at": "2026-12-27T04:18:24.254428962Z",
+      "last_seen_at": "2026-12-27T04:18:24.254428962Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "a598a893-4b55-4996-810c-540aff8be760",
+      "path": "cmd/trace/help.go",
+      "first_seen_at": "2026-12-27T04:18:26.093395688Z",
+      "last_seen_at": "2026-12-27T04:18:26.093395688Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "b607e34c-2619-4c53-ab91-bd1e2d72451a",
+      "path": "cmd/trace/auth.go",
+      "first_seen_at": "2026-12-27T04:16:57.26890827Z",
+      "last_seen_at": "2026-12-27T04:18:22.548749656Z",
+      "touch_count": 2,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "b607e34c-2619-4c53-ab91-bd1e2d72451a",
+      "path": "cmd/trace/auth_test.go",
+      "first_seen_at": "2026-12-27T04:18:24.401176552Z",
+      "last_seen_at": "2026-12-27T04:18:24.401176552Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "b607e34c-2619-4c53-ab91-bd1e2d72451a",
+      "path": "cmd/trace/help.go",
+      "first_seen_at": "2026-12-27T04:18:26.254722937Z",
+      "last_seen_at": "2026-12-27T04:18:26.254722937Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "c1021240-e847-47e5-abe9-74ba13e9ed77",
+      "path": "README.md",
+      "first_seen_at": "2026-12-27T04:18:27.32427009Z",
+      "last_seen_at": "2026-12-27T04:18:27.32427009Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "c1021240-e847-47e5-abe9-74ba13e9ed77",
+      "path": "cmd/trace/auth.go",
+      "first_seen_at": "2026-12-27T04:16:57.767913904Z",
+      "last_seen_at": "2026-12-27T04:18:23.069534699Z",
+      "touch_count": 2,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "c1021240-e847-47e5-abe9-74ba13e9ed77",
+      "path": "cmd/trace/auth_test.go",
+      "first_seen_at": "2026-12-27T04:18:25.028529166Z",
+      "last_seen_at": "2026-12-27T04:18:25.028529166Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "c1021240-e847-47e5-abe9-74ba13e9ed77",
+      "path": "cmd/trace/help.go",
+      "first_seen_at": "2026-12-27T04:18:26.779111867Z",
+      "last_seen_at": "2026-12-27T04:18:26.779111867Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "c1021240-e847-47e5-abe9-74ba13e9ed77",
+      "path": "internal/config/config.go",
+      "first_seen_at": "2026-12-27T04:18:28.125271225Z",
+      "last_seen_at": "2026-12-27T04:18:28.125271225Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "c1490086-9fc1-415e-ab04-9dc533503f90",
+      "path": "cmd/trace/auth.go",
+      "first_seen_at": "2026-12-27T04:16:57.617556319Z",
+      "last_seen_at": "2026-12-27T04:18:22.921570044Z",
+      "touch_count": 2,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "c1490086-9fc1-415e-ab04-9dc533503f90",
+      "path": "cmd/trace/auth_test.go",
+      "first_seen_at": "2026-12-27T04:18:24.857171821Z",
+      "last_seen_at": "2026-12-27T04:18:24.857171821Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "c1490086-9fc1-415e-ab04-9dc533503f90",
+      "path": "cmd/trace/help.go",
+      "first_seen_at": "2026-12-27T04:18:26.629717436Z",
+      "last_seen_at": "2026-12-27T04:18:26.629717436Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "c1490086-9fc1-415e-ab04-9dc533503f90",
+      "path": "internal/config/config.go",
+      "first_seen_at": "2026-12-27T04:18:27.978644566Z",
+      "last_seen_at": "2026-12-27T04:18:27.978644566Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "ca0b70cd-bad8-453a-bd88-e5ec5bfe2256",
+      "path": "cmd/trace/auth.go",
+      "first_seen_at": "2026-12-27T04:16:56.819977056Z",
+      "last_seen_at": "2026-12-27T04:18:22.178659083Z",
+      "touch_count": 2,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "ca0b70cd-bad8-453a-bd88-e5ec5bfe2256",
+      "path": "cmd/trace/auth_test.go",
+      "first_seen_at": "2026-12-27T04:18:23.9669466Z",
+      "last_seen_at": "2026-12-27T04:18:23.9669466Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "ca0b70cd-bad8-453a-bd88-e5ec5bfe2256",
+      "path": "cmd/trace/help.go",
+      "first_seen_at": "2026-12-27T04:18:25.857780947Z",
+      "last_seen_at": "2026-12-27T04:18:25.857780947Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "ca0b70cd-bad8-453a-bd88-e5ec5bfe2256",
+      "path": "internal/config/config.go",
+      "first_seen_at": "2026-12-27T04:18:27.761189906Z",
+      "last_seen_at": "2026-12-27T04:18:27.761189906Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "da2f45c7-0355-4993-b553-be313e0a39d1",
+      "path": "cmd/trace/auth.go",
+      "first_seen_at": "2026-12-27T04:16:57.40887597Z",
+      "last_seen_at": "2026-12-27T04:18:22.696121222Z",
+      "touch_count": 2,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "da2f45c7-0355-4993-b553-be313e0a39d1",
+      "path": "cmd/trace/auth_test.go",
+      "first_seen_at": "2026-12-27T04:18:24.55036942Z",
+      "last_seen_at": "2026-12-27T04:18:24.55036942Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "da2f45c7-0355-4993-b553-be313e0a39d1",
+      "path": "cmd/trace/help.go",
+      "first_seen_at": "2026-12-27T04:18:26.404323307Z",
+      "last_seen_at": "2026-12-27T04:18:26.404323307Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "e13ed62b-e583-4779-b43d-a31466b6dadd",
+      "path": "cmd/trace/auth.go",
+      "first_seen_at": "2026-12-27T04:16:57.547977391Z",
+      "last_seen_at": "2026-12-27T04:18:22.85021422Z",
+      "touch_count": 2,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "e13ed62b-e583-4779-b43d-a31466b6dadd",
+      "path": "cmd/trace/auth_test.go",
+      "first_seen_at": "2026-12-27T04:18:24.693848197Z",
+      "last_seen_at": "2026-12-27T04:18:24.693848197Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "e13ed62b-e583-4779-b43d-a31466b6dadd",
+      "path": "cmd/trace/help.go",
+      "first_seen_at": "2026-12-27T04:18:26.55465988Z",
+      "last_seen_at": "2026-12-27T04:18:26.55465988Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "e18c6a07-ba30-4a80-a54e-4096d9eddbe6",
+      "path": "README.md",
+      "first_seen_at": "2026-12-27T04:18:27.024845075Z",
+      "last_seen_at": "2026-12-27T04:18:27.024845075Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "e18c6a07-ba30-4a80-a54e-4096d9eddbe6",
+      "path": "cmd/trace/auth.go",
+      "first_seen_at": "2026-12-27T04:16:56.139228389Z",
+      "last_seen_at": "2026-12-27T04:18:21.506681251Z",
+      "touch_count": 2,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "e18c6a07-ba30-4a80-a54e-4096d9eddbe6",
+      "path": "cmd/trace/auth_test.go",
+      "first_seen_at": "2026-12-27T04:18:23.222764112Z",
+      "last_seen_at": "2026-12-27T04:18:23.222764112Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "e18c6a07-ba30-4a80-a54e-4096d9eddbe6",
+      "path": "cmd/trace/help.go",
+      "first_seen_at": "2026-12-27T04:18:25.183687663Z",
+      "last_seen_at": "2026-12-27T04:18:25.183687663Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "e18c6a07-ba30-4a80-a54e-4096d9eddbe6",
+      "path": "internal/config/config.go",
+      "first_seen_at": "2026-12-27T04:18:27.470019363Z",
+      "last_seen_at": "2026-12-27T04:18:27.470019363Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "e3e49d6a-2ca7-40af-a240-2424d01c092a",
+      "path": "cmd/trace/auth.go",
+      "first_seen_at": "2026-12-27T04:16:57.697107926Z",
+      "last_seen_at": "2026-12-27T04:18:22.996691976Z",
+      "touch_count": 2,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "e3e49d6a-2ca7-40af-a240-2424d01c092a",
+      "path": "cmd/trace/auth_test.go",
+      "first_seen_at": "2026-12-27T04:18:24.95257147Z",
+      "last_seen_at": "2026-12-27T04:18:24.95257147Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "e3e49d6a-2ca7-40af-a240-2424d01c092a",
+      "path": "cmd/trace/help.go",
+      "first_seen_at": "2026-12-27T04:18:26.705384656Z",
+      "last_seen_at": "2026-12-27T04:18:26.705384656Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "e3e49d6a-2ca7-40af-a240-2424d01c092a",
+      "path": "internal/config/config.go",
+      "first_seen_at": "2026-12-27T04:18:28.052231046Z",
+      "last_seen_at": "2026-12-27T04:18:28.052231046Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
+      "path": "README.md",
+      "first_seen_at": "2026-12-27T04:18:27.097423832Z",
+      "last_seen_at": "2026-12-27T04:18:27.097423832Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
+      "path": "cmd/trace/auth.go",
+      "first_seen_at": "2026-12-27T04:16:56.210982399Z",
+      "last_seen_at": "2026-12-27T04:18:21.581690485Z",
+      "touch_count": 2,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
+      "path": "cmd/trace/auth_test.go",
+      "first_seen_at": "2026-12-27T04:18:23.297874397Z",
+      "last_seen_at": "2026-12-27T04:18:23.297874397Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
+      "path": "cmd/trace/help.go",
+      "first_seen_at": "2026-12-27T04:18:25.259158899Z",
+      "last_seen_at": "2026-12-27T04:18:25.259158899Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
+      "path": "internal/config/config.go",
+      "first_seen_at": "2026-12-27T04:18:27.542556668Z",
+      "last_seen_at": "2026-12-27T04:18:27.542556668Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "fb6ab0e1-f58a-40f8-b224-494bcf78cb15",
+      "path": "cmd/trace/auth.go",
+      "first_seen_at": "2026-12-27T04:16:56.500635106Z",
+      "last_seen_at": "2026-12-27T04:18:21.881345154Z",
+      "touch_count": 2,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "fb6ab0e1-f58a-40f8-b224-494bcf78cb15",
+      "path": "cmd/trace/auth_test.go",
+      "first_seen_at": "2026-12-27T04:18:23.598663138Z",
+      "last_seen_at": "2026-12-27T04:18:23.598663138Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "fb6ab0e1-f58a-40f8-b224-494bcf78cb15",
+      "path": "cmd/trace/help.go",
+      "first_seen_at": "2026-12-27T04:18:25.562410654Z",
+      "last_seen_at": "2026-12-27T04:18:25.562410654Z",
+      "touch_count": 1,
+      "last_source": "record"
     }
   ],
   "sessions": [
@@ -2096,9 +2821,26 @@
       "id": "sess-loop13",
       "actor": "agent:muse",
       "started_at": "2026-12-27T03:43:52Z"
+    },
+    {
+      "id": "sess-keygen-guidance",
+      "actor": "agent:muse",
+      "spawned_by": "user:ali",
+      "started_at": "2026-12-27T04:16:51Z",
+      "summary": "Fix keygen gitignore guidance, then draft tester outreach"
     }
   ],
-  "exported_at_commit": "aa4788a31aafd7182c2fd1f8eceb61aee0b924ba",
+  "actor_claims": [
+    {
+      "id": "claim-a3639ba5",
+      "session_id": "sess-keygen-guidance",
+      "path": "internal/config/config.go",
+      "note": "keygen guidance fix",
+      "claimed_at": "2026-12-27T04:16:51.277003238Z",
+      "expires_at": "2026-12-27T06:16:51.277003238Z"
+    }
+  ],
+  "exported_at_commit": "92319427ac38228c3a8ccbfb94ed5eed92f605fd",
   "events": [
     {
       "id": "df9f8743-b6e7-45a9-8712-6dde6ff331af",
@@ -6368,6 +7110,107 @@
         "session_id": "",
         "spawned_by": "",
         "title": "Skill/tool routing is deterministic and advisory"
+      }
+    },
+    {
+      "id": "4f957abe-d241-4290-81ce-87a5ae4f9cbb",
+      "ts": "2026-12-27T04:16:51.140845663Z",
+      "type": "session.started",
+      "entity_type": "session",
+      "entity_id": "sess-keygen-guidance",
+      "payload": {
+        "actor": "agent:muse",
+        "model": "",
+        "parent_session_id": "",
+        "session_id": "sess-keygen-guidance",
+        "spawned_by": "user:ali",
+        "summary": "Fix keygen gitignore guidance, then draft tester outreach"
+      }
+    },
+    {
+      "id": "2e7353a8-1c70-4433-8812-c2c95f164942",
+      "ts": "2026-12-27T04:16:51.48125846Z",
+      "type": "actor.claimed",
+      "entity_type": "actor_claim",
+      "entity_id": "claim-a3639ba5",
+      "payload": {
+        "actor": "",
+        "claim_id": "claim-a3639ba5",
+        "expires_at": "2026-12-27T06:16:51.277003238Z",
+        "note": "keygen guidance fix",
+        "path": "internal/config/config.go",
+        "session_id": "sess-keygen-guidance",
+        "summary": "actor.claimed internal/config/config.go",
+        "task_id": ""
+      }
+    },
+    {
+      "id": "29bc6501-4bbe-4e6e-a89c-3aaae2e9cb5e",
+      "ts": "2026-12-27T04:16:51.62019943Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "c1021240-e847-47e5-abe9-74ba13e9ed77",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "rule": "trace auth keygen must detect when git ignores .trace/config.json and print the .trace/* plus !.trace/config.json exception, and must name local-only config fields present before the user commits the public key",
+        "session_id": "sess-keygen-guidance",
+        "spawned_by": "user:ali",
+        "title": "Keygen guidance names the gitignore exception"
+      }
+    },
+    {
+      "id": "69a2fa8f-f05a-4d12-abd5-db99c2953cfc",
+      "ts": "2026-12-27T04:16:54.778497883Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "c1021240-e847-47e5-abe9-74ba13e9ed77",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "decided_by_model": "",
+        "kind": "refines",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "sess-keygen-guidance",
+        "spawned_by": "user:ali",
+        "title": "Keygen guidance names the gitignore exception",
+        "to": "a598a893-4b55-4996-810c-540aff8be760",
+        "why": "Keygen output guidance is the identity decision made usable at commit time"
+      }
+    },
+    {
+      "id": "868bb2a1-6044-4fe6-aeda-caca91eac461",
+      "ts": "2026-12-27T04:16:54.941429199Z",
+      "type": "entity.created",
+      "entity_type": "task",
+      "entity_id": "12126d46-47ff-4aba-960b-b60b43a5a29f",
+      "payload": {
+        "title": "Fix keygen gitignore guidance"
+      }
+    },
+    {
+      "id": "daa914de-f2cb-4457-a0f4-71741325855a",
+      "ts": "2026-12-27T04:18:21.354457727Z",
+      "type": "file.edited",
+      "entity_type": "task",
+      "entity_id": "12126d46-47ff-4aba-960b-b60b43a5a29f",
+      "payload": {
+        "actor": "agent:muse",
+        "paths": [
+          "cmd/trace/auth.go",
+          "cmd/trace/auth_test.go",
+          "cmd/trace/help.go",
+          "README.md",
+          "internal/config/config.go"
+        ],
+        "session_id": "sess-keygen-guidance",
+        "summary": "Keygen gitignore guidance fix"
       }
     }
   ]
