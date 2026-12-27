@@ -99,8 +99,9 @@ func (s *Server) registerTools() {
 		Name:        "trace_add",
 		Description: descAdd,
 		InputSchema: schemaFor[AddInput](map[string]propConstraint{
-			"kind":   enumOf(addKinds...),
-			"status": enumOf(provenanceStatus...),
+			"kind":       enumOf(addKinds...),
+			"status":     enumOf(provenanceStatus...),
+			"confidence": rangeOf(0, 1),
 		}),
 		Annotations: &sdkmcp.ToolAnnotations{
 			Title:           "Add",
@@ -142,8 +143,9 @@ func (s *Server) registerTools() {
 		Name:        "trace_review",
 		Description: descReview,
 		InputSchema: schemaFor[ReviewInput](map[string]propConstraint{
-			"action": enumOf(reviewActions...),
-			"result": enumOf(reviewResults...),
+			"action":     enumOf(reviewActions...),
+			"result":     enumOf(reviewResults...),
+			"confidence": rangeOf(0, 1),
 		}),
 		Annotations: &sdkmcp.ToolAnnotations{
 			Title:           "Review",
@@ -239,8 +241,9 @@ func (s *Server) registerTools() {
 		Name:        "trace_decide",
 		Description: descDecide,
 		InputSchema: schemaFor[DecideInput](map[string]propConstraint{
-			"action":    enumOf(decideActions...),
-			"authority": enumOf(authorities...),
+			"action":     enumOf(decideActions...),
+			"authority":  enumOf(authorities...),
+			"confidence": rangeOf(0, 1),
 		}),
 		Annotations: &sdkmcp.ToolAnnotations{
 			Title:           "Decide",

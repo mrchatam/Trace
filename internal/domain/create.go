@@ -81,9 +81,16 @@ type PlanChangeInput struct {
 	LastVerifiedAt *string
 }
 
-func applyProvenance(title, sourceType, status string) (string, string, error) {
+// applyProvenance validates title and, when supplied, provenance
+// confidence range 0..1 (#158: schema range and domain agree).
+func applyProvenance(title, sourceType, status string, confidence ...float64) (string, string, error) {
 	if strings.TrimSpace(title) == "" {
 		return "", "", &ErrValidation{Msg: "title is required"}
+	}
+	for _, c := range confidence {
+		if c < 0 || c > 1 {
+			return "", "", &ErrValidation{Msg: "confidence must be between 0 and 1"}
+		}
 	}
 	if sourceType == "" {
 		sourceType = DefaultSourceType
@@ -116,7 +123,7 @@ func (s *Service) appendCreatedBy(entityType, entityID, title, actor string) err
 // CreateGoal persists a goal and appends entity.created.
 func (s *Service) CreateGoal(ctx context.Context, in GoalInput) (store.Goal, error) {
 	_ = ctx
-	src, status, err := applyProvenance(in.Title, in.SourceType, in.Status)
+	src, status, err := applyProvenance(in.Title, in.SourceType, in.Status, in.Confidence)
 	if err != nil {
 		return store.Goal{}, err
 	}
@@ -156,7 +163,7 @@ func (s *Service) CreateGoal(ctx context.Context, in GoalInput) (store.Goal, err
 // CreateDecision persists a decision and appends entity.created.
 func (s *Service) CreateDecision(ctx context.Context, in DecisionInput) (store.Decision, error) {
 	_ = ctx
-	src, status, err := applyProvenance(in.Title, in.SourceType, in.Status)
+	src, status, err := applyProvenance(in.Title, in.SourceType, in.Status, in.Confidence)
 	if err != nil {
 		return store.Decision{}, err
 	}
@@ -196,7 +203,7 @@ func (s *Service) CreateDecision(ctx context.Context, in DecisionInput) (store.D
 // CreateAssumption persists an assumption and appends entity.created.
 func (s *Service) CreateAssumption(ctx context.Context, in AssumptionInput) (store.Assumption, error) {
 	_ = ctx
-	src, status, err := applyProvenance(in.Title, in.SourceType, in.Status)
+	src, status, err := applyProvenance(in.Title, in.SourceType, in.Status, in.Confidence)
 	if err != nil {
 		return store.Assumption{}, err
 	}
@@ -268,7 +275,7 @@ func (s *Service) CreateAssumption(ctx context.Context, in AssumptionInput) (sto
 // CreateTask persists a task (default work_state PENDING) and appends entity.created.
 func (s *Service) CreateTask(ctx context.Context, in TaskInput) (store.Task, error) {
 	_ = ctx
-	src, status, err := applyProvenance(in.Title, in.SourceType, in.Status)
+	src, status, err := applyProvenance(in.Title, in.SourceType, in.Status, in.Confidence)
 	if err != nil {
 		return store.Task{}, err
 	}
@@ -321,7 +328,7 @@ func (s *Service) CreateTask(ctx context.Context, in TaskInput) (store.Task, err
 // CreateDiscovery persists a discovery and appends entity.created.
 func (s *Service) CreateDiscovery(ctx context.Context, in DiscoveryInput) (store.Discovery, error) {
 	_ = ctx
-	src, status, err := applyProvenance(in.Title, in.SourceType, in.Status)
+	src, status, err := applyProvenance(in.Title, in.SourceType, in.Status, in.Confidence)
 	if err != nil {
 		return store.Discovery{}, err
 	}
@@ -389,7 +396,7 @@ func (s *Service) SetDiscoverySeverity(ctx context.Context, discoveryID, severit
 // CreatePlanChange persists a plan_change and appends entity.created.
 func (s *Service) CreatePlanChange(ctx context.Context, in PlanChangeInput) (store.PlanChange, error) {
 	_ = ctx
-	src, status, err := applyProvenance(in.Title, in.SourceType, in.Status)
+	src, status, err := applyProvenance(in.Title, in.SourceType, in.Status, in.Confidence)
 	if err != nil {
 		return store.PlanChange{}, err
 	}

@@ -114,6 +114,17 @@ func (s *Store) ListTasksByGoalID(goalID string) ([]Task, error) {
 // then insertion order (rowid), so same-second inserts keep creation
 // order instead of degenerating to UUID order (#160). Limit -1 = unbounded.
 func (s *Store) ListTasksFiltered(f TaskListFilter) (TaskListResult, error) {
+	// Fail closed on unknown work_state vocabulary (#154): a typo'd
+	// filter must error, not return an authoritative empty list.
+	for _, ws := range f.WorkStates {
+		switch ws {
+		case WorkStatePending, WorkStateInProgress, WorkStateAwaitingReview,
+			WorkStateBlocked, WorkStateFailed, WorkStateDone,
+			WorkStateStale, WorkStateSkipped:
+		default:
+			return TaskListResult{}, fmt.Errorf("store: list tasks: invalid work_state %q (want PENDING|IN_PROGRESS|AWAITING_REVIEW|BLOCKED|FAILED|DONE|STALE|SKIPPED)", ws)
+		}
+	}
 	limit := f.Limit
 	unbounded := limit < 0
 	if !unbounded {

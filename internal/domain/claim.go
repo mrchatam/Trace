@@ -33,7 +33,7 @@ type EvidenceInput struct {
 // CreateClaim persists a claim and appends entity.created.
 func (s *Service) CreateClaim(ctx context.Context, in ClaimInput) (store.Claim, error) {
 	_ = ctx
-	src, status, err := applyProvenance(in.Title, in.SourceType, in.Status)
+	src, status, err := applyProvenance(in.Title, in.SourceType, in.Status, in.Confidence)
 	if err != nil {
 		return store.Claim{}, err
 	}
@@ -73,7 +73,7 @@ func (s *Service) CreateClaim(ctx context.Context, in ClaimInput) (store.Claim, 
 // CreateEvidence persists an evidence and appends entity.created.
 func (s *Service) CreateEvidence(ctx context.Context, in EvidenceInput) (store.Evidence, error) {
 	_ = ctx
-	src, status, err := applyProvenance(in.Title, in.SourceType, in.Status)
+	src, status, err := applyProvenance(in.Title, in.SourceType, in.Status, in.Confidence)
 	if err != nil {
 		return store.Evidence{}, err
 	}

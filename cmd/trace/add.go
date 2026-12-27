@@ -22,7 +22,8 @@ func cmdAdd(root string, args []string) int {
 	fs.SetOutput(os.Stderr)
 	title := fs.String("title", "", "entity title (required)")
 	body := fs.String("body", "", "entity body")
-	id := fs.String("id", "", "optional UUID")
+	id := fs.String("id", "", "optional UUID; must not already exist unless --replace")
+	replace := fs.Bool("replace", false, "allow overwriting an existing entity with the same --id")
 	sourceType := fs.String("source-type", "", "provenance source_type")
 	confidence := fs.Float64("confidence", 0, "provenance confidence")
 	status := fs.String("status", "", "provenance status")
@@ -63,6 +64,39 @@ func cmdAdd(root string, args []string) int {
 		return exitFail
 	}
 	ctx := context.Background()
+
+	// Mirror MCP trace_add fail-closed guards (#150/#151): a supplied
+	// id must be a UUID, and an existing id is refused unless
+	// --replace, instead of silently overwriting via upsert.
+	created := true
+	if strings.TrimSpace(*fromDiscovery) == "" {
+		normalizedKind, err := domain.NormalizeAddKind(kind)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "add: %v\n", err)
+			return exitUsage
+		}
+		kind = normalizedKind
+		entityID, err := domain.ValidateEntityID("id", *id)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "add: %v\n", err)
+			return exitUsage
+		}
+		*id = entityID
+		if entityID != "" {
+			exists, err := svc.EntityExists(ctx, kind, entityID)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "add: %v\n", err)
+				return exitFail
+			}
+			if exists {
+				if !*replace {
+					fmt.Fprintf(os.Stderr, "add: %s %q already exists; pass --replace to overwrite it (or omit --id to create a new entity)\n", kind, entityID)
+					return exitFail
+				}
+				created = false
+			}
+		}
+	}
 
 	var outID, outType, outShortID string
 	switch kind {
@@ -166,7 +200,7 @@ func cmdAdd(root string, args []string) int {
 		}
 		outID, outType = d.ID, domain.EntityDiscovery
 		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{
-			"ok": true, "type": outType, "id": outID, "severity": d.Severity,
+			"ok": true, "type": outType, "id": outID, "created": created, "severity": d.Severity,
 		})
 		return exitOK
 	case "plan-change":
@@ -204,7 +238,7 @@ func cmdAdd(root string, args []string) int {
 		return exitUsage
 	}
 
-	out := map[string]any{"ok": true, "type": outType, "id": outID}
+	out := map[string]any{"ok": true, "type": outType, "id": outID, "created": created}
 	if outShortID != "" {
 		out["short_id"] = outShortID
 	}
