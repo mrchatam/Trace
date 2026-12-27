@@ -70,6 +70,24 @@ an unsigned `--by user` is rejected and agents propose instead.
 Whoever holds the private key is the user — harness identity, not
 PKI.
 
+**Spawn lineage** (#136/#137): sessions register who ran them, under
+which parent session, spawned by whom — so a decision answers "which
+agent/session decided this, in what chain", not just a bare actor
+string. `trace session start` at session start (MCP
+`trace_decide action=session_start`); a parent spawning a child agent
+passes `TRACE_PARENT_SESSION_ID=<its session>` +
+`TRACE_SPAWNED_BY=agent:<parent>` (child sets its own
+`TRACE_SESSION_ID`; config `session_id`/`parent_session_id`/
+`spawned_by` is the fallback, env wins). Decisions and recorder
+events stamp session/parent/spawned_by automatically;
+`trace whoami` shows effective identity, `trace decisions lineage
+<ref>` traces a decision to actor/model/session chain (root first),
+`trace session show <id>` lists a session's decisions, events and
+child sessions. Lineage is claimed provenance like actor strings;
+per-agent signing was evaluated and rejected for now — a key held by
+the agent process itself proves nothing the claim doesn't. Only
+user-authority actions are cryptographically enforced (above).
+
 ## Install
 
 CGO, honestly: the **`trace` binary requires CGO** (`CGO_ENABLED=1` plus a

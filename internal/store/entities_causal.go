@@ -29,6 +29,9 @@ type Decision struct {
 	Rule            string
 	DecidedBy       string
 	DecidedByModel  string // model/agent that produced it (#49), optional
+	SessionID       string // session that decided it (#137), optional
+	ParentSessionID string // parent of that session, optional
+	SpawnedBy       string // actor that spawned the session, optional
 	ChangeAuthority string
 	Lifecycle       string
 	SupersededByID  string
@@ -173,8 +176,8 @@ func (s *Store) upsertDecision(d Decision) (Decision, error) {
 
 	_, err = s.db.Exec(`
 		INSERT INTO decisions(id, short_id, title, body, source_type, confidence, status, created_at, updated_at, last_verified_at,
-			parent_id, layer, rule, decided_by, decided_by_model, change_authority, lifecycle, superseded_by_id, needs_review)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			parent_id, layer, rule, decided_by, decided_by_model, change_authority, lifecycle, superseded_by_id, needs_review, session_id, parent_session_id, spawned_by)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			short_id = CASE WHEN decisions.short_id IS NULL OR decisions.short_id = '' THEN excluded.short_id ELSE decisions.short_id END,
 			title = excluded.title,
@@ -192,10 +195,13 @@ func (s *Store) upsertDecision(d Decision) (Decision, error) {
 			change_authority = excluded.change_authority,
 			lifecycle = excluded.lifecycle,
 			superseded_by_id = excluded.superseded_by_id,
-			needs_review = excluded.needs_review
+			needs_review = excluded.needs_review,
+			session_id = excluded.session_id,
+			parent_session_id = excluded.parent_session_id,
+			spawned_by = excluded.spawned_by
 	`, d.ID, d.ShortID, d.Title, d.Body, d.SourceType, d.Confidence, d.Status, d.CreatedAt, d.UpdatedAt, nullStr(d.LastVerifiedAt),
 		nullIfEmpty(d.ParentID), d.Layer, d.Rule, d.DecidedBy, d.DecidedByModel, d.ChangeAuthority, d.Lifecycle,
-		nullIfEmpty(d.SupersededByID), needsReview)
+		nullIfEmpty(d.SupersededByID), needsReview, d.SessionID, d.ParentSessionID, d.SpawnedBy)
 	if err != nil {
 		return Decision{}, fmt.Errorf("store: upsert decision: %w", err)
 	}

@@ -116,6 +116,11 @@ Commands:
                         built-in defaults. Invalid config is an error
                         naming the file/field, never silently ignored.
                         Example: trace config set actor agent:claude
+  session start|end|show|lineage
+                        Spawn lineage: register session + parent/spawner;
+                        show session decisions/events/children; lineage
+                        traces a decision to actor/model/session chain.
+  whoami                Effective actor/model/session (env > config)
   migrate status        Report applied / embed migration versions
   backup -o <path>      Snapshot .trace/trace.db (optional --include-token)
   restore <path>        Install snapshot into .trace/trace.db ([--force])

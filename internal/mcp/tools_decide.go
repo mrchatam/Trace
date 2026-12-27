@@ -15,23 +15,26 @@ import (
 // `trace decisions` (action=tree). Actor is a claimed string, not verified
 // identity: "user"/"user:<name>" claims the user, anything else is an agent.
 type DecideInput struct {
-	Project    string          `json:"project,omitempty" jsonschema:"optional project root override"`
-	Action     string          `json:"action" jsonschema:"decide|propose|supersede|accept|reject|reconfirm|retire|relayer|relate|unrelate|retype|tree|sweep"`
-	DecisionID string          `json:"decision_id,omitempty" jsonschema:"target decision (propose/supersede) or proposal (accept/reject/reconfirm); ref: short id D<n>, UUID, UUID prefix >=6 chars, or exact title"`
-	Title      string          `json:"title,omitempty" jsonschema:"decision title (decide; successor title for propose/supersede)"`
-	Rule       string          `json:"rule,omitempty" jsonschema:"enforceable rule statement"`
-	Why        string          `json:"why,omitempty" jsonschema:"rationale; required for propose/supersede"`
-	Trigger    string          `json:"trigger,omitempty" jsonschema:"change trigger e.g. new_evidence|changed_requirement|better_judgement"`
-	ParentID   string          `json:"parent_id,omitempty" jsonschema:"parent decision ref this refines: short id D<n>, UUID, UUID prefix >=6 chars, or exact title"`
-	Relations  []RelationInput `json:"relations,omitempty" jsonschema:"typed relations from the new decision (action=decide): [{kind: refines|constrains|depends_on|conflicts_with|supersedes, to_id: decision ref}]"`
-	Layer      *float64        `json:"layer,omitempty" jsonschema:"layer (default parent+1 or 0)"`
-	Authority  string          `json:"authority,omitempty" jsonschema:"user|agent|provisional (default: .trace/config.json default_authority, else user decider=user at any layer; agent decider layer0=user, deeper=agent)"`
-	AppliesTo  []string        `json:"applies_to,omitempty" jsonschema:"path globs this decision governs, e.g. auth/** (default: .trace/config.json default_applies_to)"`
-	Model      string          `json:"model,omitempty" jsonschema:"model/agent provenance (default: config default_model)"`
-	Confidence *float64        `json:"confidence,omitempty" jsonschema:"provenance confidence 0..1"`
-	Actor      string          `json:"actor,omitempty" jsonschema:"claimed actor: user[:name] | agent[:name] (default: .trace/config.json actor)"`
-	Propose    bool            `json:"propose,omitempty" jsonschema:"record as proposal instead of accepted (action=decide)"`
-	Proof      string          `json:"proof,omitempty" jsonschema:"base64 ed25519 user signature for user-authority actions when identity is enforced (user_public_key configured); omit when the server holds the key via TRACE_USER_KEY"`
+	Project         string          `json:"project,omitempty" jsonschema:"optional project root override"`
+	Action          string          `json:"action" jsonschema:"decide|propose|supersede|accept|reject|reconfirm|retire|relayer|relate|unrelate|retype|tree|sweep|lineage|session_start|session_end|session_show"`
+	DecisionID      string          `json:"decision_id,omitempty" jsonschema:"target decision (propose/supersede) or proposal (accept/reject/reconfirm); ref: short id D<n>, UUID, UUID prefix >=6 chars, or exact title"`
+	Title           string          `json:"title,omitempty" jsonschema:"decision title (decide; successor title for propose/supersede)"`
+	Rule            string          `json:"rule,omitempty" jsonschema:"enforceable rule statement"`
+	Why             string          `json:"why,omitempty" jsonschema:"rationale; required for propose/supersede"`
+	Trigger         string          `json:"trigger,omitempty" jsonschema:"change trigger e.g. new_evidence|changed_requirement|better_judgement"`
+	ParentID        string          `json:"parent_id,omitempty" jsonschema:"parent decision ref this refines: short id D<n>, UUID, UUID prefix >=6 chars, or exact title"`
+	Relations       []RelationInput `json:"relations,omitempty" jsonschema:"typed relations from the new decision (action=decide): [{kind: refines|constrains|depends_on|conflicts_with|supersedes, to_id: decision ref}]"`
+	Layer           *float64        `json:"layer,omitempty" jsonschema:"layer (default parent+1 or 0)"`
+	Authority       string          `json:"authority,omitempty" jsonschema:"user|agent|provisional (default: .trace/config.json default_authority, else user decider=user at any layer; agent decider layer0=user, deeper=agent)"`
+	AppliesTo       []string        `json:"applies_to,omitempty" jsonschema:"path globs this decision governs, e.g. auth/** (default: .trace/config.json default_applies_to)"`
+	Model           string          `json:"model,omitempty" jsonschema:"model/agent provenance (default: config default_model)"`
+	Confidence      *float64        `json:"confidence,omitempty" jsonschema:"provenance confidence 0..1"`
+	SessionID       string          `json:"session_id,omitempty" jsonschema:"session lineage id (default TRACE_SESSION_ID/config); lineage/session_show target"`
+	ParentSessionID string          `json:"parent_session_id,omitempty" jsonschema:"parent session id (spawn lineage)"`
+	SpawnedBy       string          `json:"spawned_by,omitempty" jsonschema:"actor that spawned this session"`
+	Actor           string          `json:"actor,omitempty" jsonschema:"claimed actor: user[:name] | agent[:name] (default: .trace/config.json actor)"`
+	Propose         bool            `json:"propose,omitempty" jsonschema:"record as proposal instead of accepted (action=decide)"`
+	Proof           string          `json:"proof,omitempty" jsonschema:"base64 ed25519 user signature for user-authority actions when identity is enforced (user_public_key configured); omit when the server holds the key via TRACE_USER_KEY"`
 }
 
 // RelationInput is one typed decision->decision edge (trace_decide).
@@ -77,9 +80,19 @@ func (s *Server) toolDecide(ctx context.Context, _ *sdkmcp.CallToolRequest, in D
 		if in.Model == "" {
 			in.Model = cfg.DefaultModel
 		}
+		ident := cfg.ResolveSessionIdentity()
+		if in.SessionID == "" {
+			in.SessionID = ident.SessionID
+		}
+		if in.ParentSessionID == "" {
+			in.ParentSessionID = ident.ParentSessionID
+		}
+		if in.SpawnedBy == "" {
+			in.SpawnedBy = ident.SpawnedBy
+		}
 		di := domain.DecideInput{
 			Title: in.Title, Rule: in.Rule, Why: in.Why, ParentID: in.ParentID,
-			Authority: in.Authority, AppliesTo: in.AppliesTo, Actor: in.Actor, Model: in.Model, Confidence: in.Confidence, Propose: in.Propose,
+			Authority: in.Authority, AppliesTo: in.AppliesTo, Actor: in.Actor, Model: in.Model, Confidence: in.Confidence, Propose: in.Propose, SessionID: in.SessionID, ParentSessionID: in.ParentSessionID, SpawnedBy: in.SpawnedBy,
 			Proof: sign(domain.UserAction{Action: "decide", Actor: in.Actor, Title: in.Title, Rule: in.Rule, Why: in.Why}),
 		}
 		if in.Layer != nil {
@@ -97,7 +110,7 @@ func (s *Server) toolDecide(ctx context.Context, _ *sdkmcp.CallToolRequest, in D
 	case "propose", "supersede":
 		ci := domain.ChangeInput{
 			DecisionID: in.DecisionID, Title: in.Title, Rule: in.Rule, Why: in.Why,
-			Trigger: in.Trigger, Authority: in.Authority, Actor: in.Actor, Model: in.Model, Confidence: in.Confidence,
+			Trigger: in.Trigger, Authority: in.Authority, Actor: in.Actor, Model: in.Model, Confidence: in.Confidence, SessionID: in.SessionID, ParentSessionID: in.ParentSessionID, SpawnedBy: in.SpawnedBy,
 			Proof: sign(domain.UserAction{Action: "supersede", Actor: in.Actor, Target: in.DecisionID, Title: in.Title, Rule: in.Rule, Why: in.Why}),
 		}
 		if in.AppliesTo != nil {
@@ -205,6 +218,45 @@ func (s *Server) toolDecide(ctx context.Context, _ *sdkmcp.CallToolRequest, in D
 			return nil, nil, wrapToolErr("trace_decide", err)
 		}
 		out = map[string]any{"ok": true, "tree": tree}
+	case "lineage":
+		out2, err := svc.LineageForDecision(in.DecisionID)
+		if err != nil {
+			return nil, nil, wrapToolErr("trace_decide", err)
+		}
+		out = map[string]any{"ok": true, "lineage": out2}
+	case "session_start":
+		cfg, _, err := config.Load(abs)
+		if err != nil {
+			return nil, nil, fmt.Errorf("trace_decide: %w", err)
+		}
+		ident := cfg.ResolveSessionIdentity()
+		pick := func(a, b string) string {
+			if a != "" {
+				return a
+			}
+			return b
+		}
+		sess, err := svc.StartSession(domain.SessionInput{
+			ID: pick(in.SessionID, ident.SessionID), Actor: pick(in.Actor, ident.Actor),
+			Model: pick(in.Model, ident.Model), ParentSessionID: pick(in.ParentSessionID, ident.ParentSessionID),
+			SpawnedBy: pick(in.SpawnedBy, ident.SpawnedBy), Summary: in.Why,
+		})
+		if err != nil {
+			return nil, nil, wrapToolErr("trace_decide", err)
+		}
+		out = map[string]any{"ok": true, "session": sess}
+	case "session_end":
+		sess, err := svc.EndSession(in.SessionID, in.Actor, in.Why)
+		if err != nil {
+			return nil, nil, wrapToolErr("trace_decide", err)
+		}
+		out = map[string]any{"ok": true, "session": sess}
+	case "session_show":
+		out2, err := svc.LineageForSession(in.SessionID)
+		if err != nil {
+			return nil, nil, wrapToolErr("trace_decide", err)
+		}
+		out = map[string]any{"ok": true, "lineage": out2}
 	default:
 		return nil, nil, fmt.Errorf("trace_decide: action %q must be %s", in.Action, join(decideActions))
 	}

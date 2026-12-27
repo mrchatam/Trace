@@ -42,7 +42,7 @@ type DecisionScope struct {
 }
 
 const decisionCols = `id, short_id, title, body, source_type, confidence, status, created_at, updated_at, last_verified_at,
-	parent_id, layer, rule, decided_by, decided_by_model, change_authority, lifecycle, superseded_by_id, needs_review`
+	parent_id, layer, rule, decided_by, decided_by_model, change_authority, lifecycle, superseded_by_id, needs_review, session_id, parent_session_id, spawned_by`
 
 func scanDecision(scan func(...any) error) (Decision, error) {
 	var d Decision
@@ -51,7 +51,7 @@ func scanDecision(scan func(...any) error) (Decision, error) {
 	err := scan(&d.ID, &shortID, &d.Title, &d.Body, &d.SourceType, &d.Confidence, &d.Status,
 		&d.CreatedAt, &d.UpdatedAt, &lastVerified,
 		&parentID, &d.Layer, &d.Rule, &d.DecidedBy, &d.DecidedByModel, &d.ChangeAuthority, &d.Lifecycle,
-		&supersededBy, &needsReview)
+		&supersededBy, &needsReview, &d.SessionID, &d.ParentSessionID, &d.SpawnedBy)
 	if err != nil {
 		return Decision{}, err
 	}

@@ -201,6 +201,19 @@ func (s *Service) importSeedDocumentBody(ctx context.Context, doc SeedDocument, 
 		}
 	}
 
+	for _, sess := range doc.Sessions {
+		if sess.ID == "" {
+			return &ErrValidation{Msg: "seed session requires id"}
+		}
+		if err := s.store.RestoreSession(store.Session{
+			ID: sess.ID, Actor: sess.Actor, Model: sess.Model,
+			ParentSessionID: sess.ParentSessionID, SpawnedBy: sess.SpawnedBy,
+			StartedAt: sess.StartedAt, EndedAt: sess.EndedAt, Summary: sess.Summary,
+		}); err != nil {
+			return err
+		}
+	}
+
 	for _, r := range doc.DecisionReconsiderations {
 		if _, err := s.ImportSeedDecisionReconsideration(ctx, r); err != nil {
 			return err
@@ -417,7 +430,7 @@ func (s *Service) ImportSeedDecision(ctx context.Context, in SeedEntity) (store.
 		ID: id, ShortID: in.ShortID, Title: strings.TrimSpace(in.Title), Body: in.Body,
 		SourceType: src, Status: status,
 		ParentID: parentID, Layer: in.Layer, Rule: in.Rule,
-		DecidedBy: in.DecidedBy, DecidedByModel: in.DecidedByModel, Confidence: in.Confidence, ChangeAuthority: authority,
+		DecidedBy: in.DecidedBy, DecidedByModel: in.DecidedByModel, Confidence: in.Confidence, ChangeAuthority: authority, SessionID: in.SessionID, ParentSessionID: in.ParentSessionID, SpawnedBy: in.SpawnedBy,
 		Lifecycle: lifecycle, SupersededByID: supersededByID,
 		NeedsReview: in.NeedsReview,
 	})

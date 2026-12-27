@@ -13,7 +13,13 @@ as rules with reasons, instead of re-deciding or silently undoing them.
    (`trace propose <id> --why …` / MCP `trace_decide action=propose`)
    and keep following the current rule until it is accepted.
    `needs_review` rules must be re-confirmed before you rely on them.
-2. **Decide as you shape:** when you settle a project-shaping choice
+2. **Session lineage:** start with `trace session start` (MCP
+   `trace_decide action=session_start`); spawning a child agent, pass
+   `TRACE_PARENT_SESSION_ID=<your session> TRACE_SPAWNED_BY=agent:<you>`
+   so its decisions/events carry the spawn chain. `trace whoami`
+   shows effective identity; `trace decisions lineage <ref>` traces a
+   decision to actor/model/session chain.
+3. **Decide as you shape:** when you settle a project-shaping choice
    (skeleton, pages, contents, styles, architecture, auth, data model),
    record your own decision before building on it:
    `trace decide "<title>" --rule "…" --why "…" --applies-to '<glob>' --authority agent|user --by agent:<you>`
@@ -23,11 +29,11 @@ as rules with reasons, instead of re-deciding or silently undoing them.
    user-authority decisions you can only propose — the user accepts or
    rejects, with the reason recorded. Changing an agent decision:
    supersede it with a recorded why, never edit history away.
-3. **Record consequential actions:** `trace record` / MCP
+4. **Record consequential actions:** `trace record` / MCP
    `trace_record` each consequential action as it happens
    (session.started/ended, tool.call, command.run, file.edited).
    Trace does not capture what nobody reports.
-4. **Gate before done:** `trace gate --for done` (add
+5. **Gate before done:** `trace gate --for done` (add
    `--task "$TRACE_TASK_ID"` when a seed task is active) and resolve
    `violations[]`, including `needs_review` governance, before
    marking work DONE. Before edits under an active task, also
