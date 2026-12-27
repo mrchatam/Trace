@@ -85,7 +85,10 @@ var (
 
 	descRules = "Governing accepted decisions for a path and/or task_id, ancestors first, with pending proposals and " +
 		"needs_review/provisional warnings. Call BEFORE editing governed paths and follow the rules returned. " +
-		"Mirrors `trace rules --for <path>`." + refNote
+		"Optional budget (estimated chars) or budget_tokens (~tokens, 4 chars/token) trims low-relevance rules by " +
+		"relevance score (layer/authority/scope specificity/observed affects/recency), always keeping layer-0/" +
+		"user-authority/needs_review; dropped[] explains each trim with its score and sufficiency signals " +
+		"full|sufficient|partial|over_budget_core. Mirrors `trace rules --for <path> [--budget <chars|Nt>]`." + refNote
 
 	descTimeline = "Flight-recorder history in chronological (insertion) order: domain events plus recorded agent actions. " +
 		"Optional task_id or entity_type+entity_id scope; unscoped = most recent across the project (limit default 50, cap 500). " +

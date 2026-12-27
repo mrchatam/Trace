@@ -329,10 +329,12 @@ func (s *Server) toolDecide(ctx context.Context, _ *sdkmcp.CallToolRequest, in D
 
 // RulesInput mirrors `trace rules`.
 type RulesInput struct {
-	Project string `json:"project,omitempty" jsonschema:"optional project root override"`
-	Path    string `json:"path,omitempty" jsonschema:"project-relative path being edited"`
-	TaskID  string `json:"task_id,omitempty" jsonschema:"task ref: short id T<n>, UUID, UUID prefix >=6 chars, or exact title"`
-	Core    bool   `json:"core,omitempty" jsonschema:"return always-on core rules (layer 0 / user-authority) + markdown block instead of path packet"`
+	Project      string `json:"project,omitempty" jsonschema:"optional project root override"`
+	Path         string `json:"path,omitempty" jsonschema:"project-relative path being edited"`
+	TaskID       string `json:"task_id,omitempty" jsonschema:"task ref: short id T<n>, UUID, UUID prefix >=6 chars, or exact title"`
+	Core         bool   `json:"core,omitempty" jsonschema:"return always-on core rules (layer 0 / user-authority) + markdown block instead of path packet"`
+	Budget       *int   `json:"budget,omitempty" jsonschema:"relevance budget in estimated chars: trim low-relevance rules to fit, always keep layer-0/user-authority/needs_review, explain trims in dropped[] with scores + sufficiency signal"`
+	BudgetTokens *int   `json:"budget_tokens,omitempty" jsonschema:"relevance budget in approx tokens (4 chars/token); alternative to budget, not both"`
 }
 
 func (s *Server) toolRules(ctx context.Context, _ *sdkmcp.CallToolRequest, in RulesInput) (*sdkmcp.CallToolResult, any, error) {
@@ -341,6 +343,22 @@ func (s *Server) toolRules(ctx context.Context, _ *sdkmcp.CallToolRequest, in Ru
 		return nil, nil, err
 	}
 	defer st.Close()
+	budgetChars := 0
+	if in.Budget != nil && in.BudgetTokens != nil {
+		return nil, nil, wrapToolErr("trace_rules", fmt.Errorf("budget and budget_tokens are mutually exclusive"))
+	}
+	if in.Budget != nil {
+		budgetChars = *in.Budget
+	}
+	if in.BudgetTokens != nil {
+		budgetChars = *in.BudgetTokens * 4
+	}
+	if (in.Budget != nil || in.BudgetTokens != nil) && budgetChars <= 0 {
+		return nil, nil, wrapToolErr("trace_rules", fmt.Errorf("budget must be positive"))
+	}
+	if budgetChars > 0 && in.Core {
+		return nil, nil, wrapToolErr("trace_rules", fmt.Errorf("budget applies to the path/task packet, not core"))
+	}
 	if in.Core {
 		rules, err := domain.New(st).CoreRules(ctx)
 		if err != nil {
@@ -352,7 +370,7 @@ func (s *Server) toolRules(ctx context.Context, _ *sdkmcp.CallToolRequest, in Ru
 		}
 		return textResult(string(b)), nil, nil
 	}
-	res, err := domain.New(st).RulesFor(ctx, in.Path, in.TaskID)
+	res, err := domain.New(st).RulesForBudget(ctx, in.Path, in.TaskID, budgetChars)
 	if err != nil {
 		return nil, nil, wrapToolErr("trace_rules", err)
 	}

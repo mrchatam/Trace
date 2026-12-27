@@ -253,7 +253,7 @@ func (s *Server) registerTools() {
 	sdkmcp.AddTool(s.mcp, &sdkmcp.Tool{
 		Name:        "trace_rules",
 		Description: descRules,
-		InputSchema: schemaFor[RulesInput](nil),
+		InputSchema: schemaFor[RulesInput](map[string]propConstraint{"budget": rangeOf(1, 10000000), "budget_tokens": rangeOf(1, 2500000)}),
 		Annotations: &sdkmcp.ToolAnnotations{
 			Title:         "Rules",
 			ReadOnlyHint:  true,

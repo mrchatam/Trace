@@ -190,10 +190,16 @@ Commands:
                         with source/confidence comments. Never writes
                         decisions: review, then decide --from-file
                         --dry-run. Format: trace extract --help
-  rules --for <path> [--task <id>] [--json]
+  rules --for <path> [--task <id>] [--budget <chars|Nt>] [--json]
                         Governing accepted decisions for a path/task,
                         ancestors first, with pending proposals + warnings.
                         Read this BEFORE editing governed paths.
+                        --budget trims low-relevance rules to fit
+                        (N chars, or Nt ~tokens); layer-0/user/
+                        needs_review always kept, dropped[] explains
+                        each trim with its relevance score, and
+                        sufficiency signals full|sufficient|partial|
+                        over_budget_core.
   rules --core [--write|--check] [--agents <path>] [--json]
                         Always-on core rules (layer 0 / user-authority) as
                         a markdown block. --write splices it into AGENTS.md

@@ -131,6 +131,10 @@ type DecisionView struct {
 	AppliesTo       []string `json:"applies_to,omitempty"`
 	Warnings        []string `json:"warnings,omitempty"` // possible-conflict notices (decide/accept/supersede)
 	CreatedAt       string   `json:"created_at,omitempty"`
+	// RelevanceScore/ScoreBreakdown are set only on budgeted rules
+	// packets (#28-31), so unbudgeted packets stay byte-identical.
+	RelevanceScore float64         `json:"relevance_score,omitempty"`
+	ScoreBreakdown *ScoreBreakdown `json:"score_breakdown,omitempty"`
 }
 
 // shortLabel is the human handle for a decision: its short id when
@@ -952,6 +956,18 @@ type RulesResult struct {
 	Rules    []DecisionView `json:"rules"`
 	Pending  []DecisionView `json:"pending_proposals,omitempty"`
 	Warnings []string       `json:"warnings,omitempty"`
+	// Budget fields (#28-31), set only when a budget was requested:
+	// dropped[] explains every trimmed rule with its score, and
+	// sufficiency says whether the trimmed packet is safe to rely on
+	// (full|sufficient|partial|over_budget_core).
+	BudgetChars         int           `json:"budget_chars,omitempty"`
+	TotalRules          int           `json:"total_rules,omitempty"`
+	EstimatedChars      int           `json:"estimated_chars,omitempty"`
+	EstimatedTokens     int           `json:"estimated_tokens_approx,omitempty"`
+	TotalEstimatedChars int           `json:"total_estimated_chars,omitempty"`
+	Dropped             []DroppedRule `json:"dropped,omitempty"`
+	Sufficiency         string        `json:"sufficiency,omitempty"`
+	SufficiencyDetail   string        `json:"sufficiency_detail,omitempty"`
 }
 
 // RulesFor compiles the accepted decisions governing a path and/or task:
@@ -960,7 +976,18 @@ type RulesResult struct {
 // of those. Ancestors first (layer, then creation). Pending proposals
 // touching governing decisions are reported, never silently applied.
 func (s *Service) RulesFor(ctx context.Context, path, taskID string) (RulesResult, error) {
+	return s.RulesForBudget(ctx, path, taskID, 0)
+}
+
+// RulesForBudget is RulesFor with an optional relevance budget in
+// estimated chars (0 = full packet; ~4 chars per token). Budgeted
+// packets always keep layer-0 / user-authority / needs_review rules
+// and explain trimmed rules in dropped[] (see rules_budget.go).
+func (s *Service) RulesForBudget(ctx context.Context, path, taskID string, budgetChars int) (RulesResult, error) {
 	_ = ctx
+	if budgetChars < 0 {
+		return RulesResult{}, &ErrValidation{Msg: "rules: --budget must be a positive number of chars (or tokens with a t suffix)"}
+	}
 	if strings.TrimSpace(path) == "" && strings.TrimSpace(taskID) == "" {
 		return RulesResult{}, &ErrValidation{Msg: "rules: --for <path> or --task <id> is required"}
 	}
@@ -1070,7 +1097,14 @@ func (s *Service) RulesFor(ctx context.Context, path, taskID string) (RulesResul
 		res.Warnings = append(res.Warnings, fmt.Sprintf(
 			"%d possible-conflict pairs among governing decisions (same layer, overlapping scopes, no relation); list them with `trace decisions conflicts`, record relations for pairs that compose", len(conflicts)))
 	}
+	if budgetChars > 0 {
+		if err := s.applyRulesBudget(&res, budgetChars); err != nil {
+			return RulesResult{}, err
+		}
+	}
 	// Pending proposals that would supersede a governing decision.
+	// Proposals are never budget-trimmed: a pending change to a
+	// governing rule is exactly what the reader must not miss.
 	for _, r := range rels {
 		if r.Kind != store.RelKindSupersedes || !governing[r.ToID] {
 			continue
