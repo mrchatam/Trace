@@ -258,6 +258,21 @@ assumptions older than N days (default 90) whose linked files
 changed (2x threshold flags on age alone). Ranked advisory
 findings with evidence; remedy reconfirm vs supersede/propose/
 invalidate. Writes nothing; uncommitted changes not counted.`,
+	"route": `usage: trace route --task <ref> | --text <description> | --for <path>… [--limit N] [--record] [--record-decision] [--by <actor>] [--json]
+       trace route <words…>   (positional words = --text)
+Deterministic skill/tool routing (#50), no LLM/network: ranked
+recommendations (trace tools, test/build with inferred command,
+search, review, domain skills) with per-recommendation reasons,
+scored from task title/body/text, touched paths (path-like tokens
+in the text count too), governing decisions (incl. needs_review /
+pending proposals), task work_state, and custom routes from
+.trace/config.json "routes" [{name,kind:tool|skill|command,when:
+[keywords],paths:[globs],command,reason,priority:-100..100}] — a
+custom route named like a built-in merges with/overrides it.
+Advisory only; writes nothing unless --record appends a
+route.recommended flight-recorder event (needs --task or a session)
+and/or --record-decision records an agent-authority decision.
+MCP mirror: trace_decide action=route.`,
 	"decisions export-files": `usage: trace decisions export-files <dir> [--json]
 Write one markdown file per decision (<shortid>-<slug>.md) into
 <dir> (relative paths resolve under the project root; created if
@@ -331,6 +346,10 @@ Show or set capture defaults in .trace/config.json:
                      events older than N days (0/empty clears)
   timeline_keep_events     compact policy: keep newest N
                      non-governance events (0/empty clears)
+routes             custom skill/tool routes for trace route (#50),
+                     edited as JSON in the file (not via config set):
+                     [{name,kind:tool|skill|command,when:[keywords],
+                     paths:[globs],command,reason,priority}]
 Explicit flags win over config; config wins over built-in defaults.
 Example: trace config set actor agent:claude`,
 	"config set": `usage: trace config set <field> <value>

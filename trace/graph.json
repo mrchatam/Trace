@@ -940,6 +940,23 @@
       "updated_at": "2026-12-27T03:43:52Z"
     },
     {
+      "id": "e3e49d6a-2ca7-40af-a240-2424d01c092a",
+      "short_id": "D34",
+      "title": "Skill/tool routing is deterministic and advisory",
+      "body": "agents should inherit which tools/skills fit a task and why, from the same decisions that govern the work, instead of re-deriving it per session (#50)",
+      "layer": 2,
+      "rule": "trace route --task ref|--text desc|--for path (MCP trace_decide action=route) ranks tool/skill recommendations (trace tools, test/build with inferred command, search, review, domain skills) deterministically (score desc, name asc) from task text, touched paths, governing decisions incl needs_review/pending, and task work_state; every recommendation carries reasons; custom routes in .trace/config.json routes [{name,kind,when,paths,command,reason,priority}] merge with same-named built-ins; advisory only, writes nothing unless --record (route.recommended event, task/session scoped) and/or --record-decision (agent-authority decision); no LLM/network, routing never blocks (gate does)",
+      "decided_by": "agent:muse",
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "cmd/**",
+        "internal/**"
+      ],
+      "created_at": "2026-12-27T03:49:28Z",
+      "updated_at": "2026-12-27T03:49:28Z"
+    },
+    {
       "id": "7a90df07-4763-467d-a235-c4bf146a9367",
       "short_id": "D20",
       "title": "Capture extraction proposes, never writes",
@@ -2081,7 +2098,7 @@
       "started_at": "2026-12-27T03:43:52Z"
     }
   ],
-  "exported_at_commit": "f7c84f0aa5b6eff71b92f9afb31920a538fa97c3",
+  "exported_at_commit": "aa4788a31aafd7182c2fd1f8eceb61aee0b924ba",
   "events": [
     {
       "id": "df9f8743-b6e7-45a9-8712-6dde6ff331af",
@@ -6332,6 +6349,25 @@
         "session_id": "sess-loop13",
         "spawned_by": "",
         "title": "Timeline compaction never touches governance"
+      }
+    },
+    {
+      "id": "fe67929c-4db5-4a2a-8b10-50d9acd6d83e",
+      "ts": "2026-12-27T03:49:28.79353809Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "e3e49d6a-2ca7-40af-a240-2424d01c092a",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "rule": "trace route --task ref|--text desc|--for path (MCP trace_decide action=route) ranks tool/skill recommendations (trace tools, test/build with inferred command, search, review, domain skills) deterministically (score desc, name asc) from task text, touched paths, governing decisions incl needs_review/pending, and task work_state; every recommendation carries reasons; custom routes in .trace/config.json routes [{name,kind,when,paths,command,reason,priority}] merge with same-named built-ins; advisory only, writes nothing unless --record (route.recommended event, task/session scoped) and/or --record-decision (agent-authority decision); no LLM/network, routing never blocks (gate does)",
+        "session_id": "",
+        "spawned_by": "",
+        "title": "Skill/tool routing is deterministic and advisory"
       }
     }
   ]

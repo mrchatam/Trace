@@ -245,6 +245,17 @@ Commands:
                         (age threshold N days, default 90). Ranked
                         advisory findings, remedy reconfirm vs
                         supersede; writes nothing. No network/LLM.
+  route --task <ref> | --text <description> | --for <path>…
+                        [--limit N] [--record] [--record-decision] [--json]
+                        Deterministic skill/tool routing (#50): ranked
+                        recommendations (trace tools, test/build, search,
+                        review, domain skills) with reasons, from task
+                        text + touched paths + governing decisions +
+                        custom routes in .trace/config.json ("routes":
+                        [{name,kind,when,paths,command,reason,priority}]).
+                        Positional words count as --text. Advisory;
+                        writes nothing unless --record (route.recommended
+                        event) and/or --record-decision (agent decision).
   decisions export-files <dir> [--json]
                         One markdown file per decision
                         (<shortid>-<slug>.md, frontmatter + Rule/Why/
