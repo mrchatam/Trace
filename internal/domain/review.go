@@ -30,7 +30,7 @@ type ReviewResultOptions struct {
 // CreateReview persists a review with empty result and appends entity.created atomically.
 func (s *Service) CreateReview(ctx context.Context, in ReviewInput) (store.Review, error) {
 	_ = ctx
-	src, status, err := applyProvenance(in.Title, in.SourceType, in.Status)
+	src, status, err := applyProvenance(in.Title, in.SourceType, in.Status, in.Confidence)
 	if err != nil {
 		return store.Review{}, err
 	}

@@ -35,7 +35,8 @@ Foreground fsnotify watcher; debounced index per change; SIGINT exits.`,
 Alias of trace index.`,
 	"add": `usage: trace add <kind> --title <title> [flags]
 kind: goal|task|decision|assumption|discovery|plan-change|claim|evidence
-  --body <text>  --id <uuid>  --source-type <s>  --confidence <f>  --status <s>
+  --body <text>  --id <uuid> [--replace]  --source-type <s>  --confidence <0..1>  --status <s>
+  --id must be a UUID and must not already exist unless --replace
   task:     --goal-id <ref> | --from-discovery <id>
   discovery:--severity INFO|PLAN_AFFECTING|BLOCKING
   decision: --rule <text> (required) [--why <text>] [--parent <ref>]
@@ -146,10 +147,12 @@ JSON list of install targets and their state (no writes).`,
 	"install claude":      `usage: trace install claude [--write] [--bin <path>]`,
 	"install cursor-hook": `usage: trace install cursor-hook [--write]`,
 	"install git-hook":    `usage: trace install git-hook [--write]`,
-	"search": `usage: trace search <query> [--limit N] [--kind decision|task|symbol|all]
+	"search": `usage: trace search <query> [--limit N] [--kind decision|task|symbol|all] [--matcher and|ops]
 Decisions-first full-text search (JSON): decision hits rank above
 other governance entities, which rank above file/symbol code hits.
---kind restricts to one kind (default all).`,
+--kind restricts to one kind (default all). --matcher ops honors
+AND|OR|NOT|NEAR/phrase/*; under and, operator queries carry query_note.
+Response reports graph_sync_honesty when the code index is stale/unbuilt.`,
 	"decide": `usage: trace decide "<title>" [--rule <text>] [--why <text>]
          [--parent <ref>] [--layer N] [--authority user|agent|provisional]
          [--applies-to <glob>]… [--rel kind:<ref>]…

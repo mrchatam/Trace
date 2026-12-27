@@ -309,10 +309,11 @@ Commands:
                         retention policy from config
                         (timeline_retention_days/timeline_keep_events);
                         neither flag nor policy is a usage error.
-  search <query> [--limit N] [--kind decision|task|symbol|all]
+  search <query> [--limit N] [--kind decision|task|symbol|all] [--matcher and|ops]
                         Decisions-first full-text search (decisions rank
                         above code symbols; --kind symbol for code lookup);
-                        JSON {ok,kind,hits,count} on stdout
+                        JSON {ok,hits,count,limit,matcher,kind,query_note?,
+                        graph_sync_honesty?} on stdout
 Handoff:
   Thin handoff SoT — predecessor task body (+ linked decisions via retrieval) is
   the source of truth (no first-class handoff entity). Successors must Trace-pull
