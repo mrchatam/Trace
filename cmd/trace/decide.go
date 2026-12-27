@@ -296,6 +296,8 @@ func cmdDecisions(root string, args []string) int {
 			return cmdDecisionRetype(root, args[1:])
 		case "conflicts":
 			return cmdDecisionConflicts(root, args[1:])
+		case "sweep":
+			return cmdDecisionSweep(root, args[1:])
 		case "export-files":
 			return cmdDecisionsExportFiles(root, args[1:])
 		case "import-files":
@@ -520,6 +522,48 @@ func cmdDecisionConflicts(root string, args []string) int {
 	for _, w := range warnings {
 		fmt.Printf("⚠ %s\n", w)
 	}
+	return exitOK
+}
+
+// cmdDecisionSweep implements `trace decisions sweep [--json]`:
+// deterministic contradiction sweep across accepted decisions (all
+// layers) + active discoveries/assumptions vs governing rules.
+// Advisory ranked findings with evidence; writes nothing.
+func cmdDecisionSweep(root string, args []string) int {
+	fs := flag.NewFlagSet("decisions sweep", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	asJSON := fs.Bool("json", false, "JSON output")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
+		fmt.Fprintf(os.Stderr, "usage: trace decisions sweep [--json]\n")
+		return exitUsage
+	}
+	st, svc, code := openGovernanceRead(root, "decisions")
+	if st == nil {
+		return code
+	}
+	defer st.Close()
+	rep, err := svc.ContradictionSweep()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "decisions sweep: %v\n", err)
+		return exitFail
+	}
+	if *asJSON {
+		if err := json.NewEncoder(os.Stdout).Encode(map[string]any{"ok": true, "sweep": rep}); err != nil {
+			fmt.Fprintf(os.Stderr, "decisions sweep: %v\n", err)
+			return exitFail
+		}
+		return exitOK
+	}
+	if rep.Count == 0 {
+		fmt.Printf("No contradiction candidates (%d accepted decisions scanned). %s\n", rep.Scanned["accepted_decisions"], rep.Note)
+		return exitOK
+	}
+	for _, f := range rep.Findings {
+		fmt.Printf("[%s %d] %s\n  evidence: %s; shared: %s\n  remedy: %s\n",
+			f.Severity, f.Score, f.Summary,
+			strings.Join(f.PolarityCues, "; "), strings.Join(f.SharedTerms, ", "), f.Remedy)
+	}
+	fmt.Println(rep.Note)
 	return exitOK
 }
 

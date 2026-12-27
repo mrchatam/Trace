@@ -37,60 +37,6 @@
       "updated_at": "2026-12-26T03:27:10Z"
     },
     {
-      "id": "224d5bc9-bf0c-4dda-ae26-0eb0a6ee3d24",
-      "short_id": "T8",
-      "title": "ui-disc-1787306958380-task",
-      "body": "ui promote smoke",
-      "goal_id": "rl010000-0000-4000-8000-000000000001",
-      "created_at": "2026-12-26T03:51:48Z",
-      "updated_at": "2026-12-26T03:51:48Z"
-    },
-    {
-      "id": "33dc89f3-e0bd-45c4-b640-e7f7efbbe85f",
-      "short_id": "T9",
-      "title": "e2e-promoted-1787306958036",
-      "body": "from discovery",
-      "goal_id": "rl010000-0000-4000-8000-000000000001",
-      "created_at": "2026-12-26T03:51:48Z",
-      "updated_at": "2026-12-26T03:51:48Z"
-    },
-    {
-      "id": "6eb156e9-a3ca-4975-b6da-f2742b68812b",
-      "short_id": "T5",
-      "title": "e2e-promoted-1787306814320",
-      "body": "from discovery",
-      "goal_id": "rl010000-0000-4000-8000-000000000001",
-      "created_at": "2026-12-26T03:51:48Z",
-      "updated_at": "2026-12-26T03:51:48Z"
-    },
-    {
-      "id": "cdd8acbf-6144-4789-b0b1-abd6a24dadb5",
-      "short_id": "T6",
-      "title": "e2e-promoted-1787306860669",
-      "body": "from discovery",
-      "goal_id": "rl010000-0000-4000-8000-000000000001",
-      "created_at": "2026-12-26T03:51:48Z",
-      "updated_at": "2026-12-26T03:51:48Z"
-    },
-    {
-      "id": "e146553e-4a38-4e3e-97c1-28a8b2aa3e99",
-      "short_id": "T10",
-      "title": "e2e-promoted-1787307653728",
-      "body": "from discovery",
-      "goal_id": "rl010000-0000-4000-8000-000000000001",
-      "created_at": "2026-12-26T03:51:48Z",
-      "updated_at": "2026-12-26T03:51:48Z"
-    },
-    {
-      "id": "ff9862bc-2f0c-4eef-b7ce-3138e61dd466",
-      "short_id": "T7",
-      "title": "ui-disc-1787306861013-task",
-      "body": "ui promote smoke",
-      "goal_id": "rl010000-0000-4000-8000-000000000001",
-      "created_at": "2026-12-26T03:51:48Z",
-      "updated_at": "2026-12-26T03:51:48Z"
-    },
-    {
       "id": "rl010000-0000-4000-8000-000000000010",
       "short_id": "T2",
       "title": "A1: v2 baseline (cursor + Bearer)",
@@ -118,63 +64,63 @@
       "updated_at": "2026-12-26T03:51:48Z"
     },
     {
-      "id": "04966adf-e337-4382-bac9-ad76e0753335",
-      "short_id": "T26",
-      "title": "e2e-promoted-1787319619036",
+      "id": "6eb156e9-a3ca-4975-b6da-f2742b68812b",
+      "short_id": "T5",
+      "title": "e2e-promoted-1787306814320",
       "body": "from discovery",
       "goal_id": "rl010000-0000-4000-8000-000000000001",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
+      "created_at": "2026-12-26T03:51:48Z",
+      "updated_at": "2026-12-26T03:51:48Z"
     },
     {
-      "id": "1e6f0fda-21fb-4718-b815-19164e7af4bd",
-      "short_id": "T17",
-      "title": "ui-disc-1787318179329-task",
+      "id": "cdd8acbf-6144-4789-b0b1-abd6a24dadb5",
+      "short_id": "T6",
+      "title": "e2e-promoted-1787306860669",
+      "body": "from discovery",
+      "goal_id": "rl010000-0000-4000-8000-000000000001",
+      "created_at": "2026-12-26T03:51:48Z",
+      "updated_at": "2026-12-26T03:51:48Z"
+    },
+    {
+      "id": "ff9862bc-2f0c-4eef-b7ce-3138e61dd466",
+      "short_id": "T7",
+      "title": "ui-disc-1787306861013-task",
       "body": "ui promote smoke",
       "goal_id": "rl010000-0000-4000-8000-000000000001",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
+      "created_at": "2026-12-26T03:51:48Z",
+      "updated_at": "2026-12-26T03:51:48Z"
     },
     {
-      "id": "4512966e-0ef9-4de8-86a8-96c3102014fa",
-      "short_id": "T25",
-      "title": "e2e-promoted-1787319535227",
-      "body": "from discovery",
-      "goal_id": "rl010000-0000-4000-8000-000000000001",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "4d48bbce-e04a-4efd-a283-7c90189c1eaa",
-      "short_id": "T13",
-      "title": "ui-disc-1787318058703-task",
+      "id": "224d5bc9-bf0c-4dda-ae26-0eb0a6ee3d24",
+      "short_id": "T8",
+      "title": "ui-disc-1787306958380-task",
       "body": "ui promote smoke",
       "goal_id": "rl010000-0000-4000-8000-000000000001",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
+      "created_at": "2026-12-26T03:51:48Z",
+      "updated_at": "2026-12-26T03:51:48Z"
     },
     {
-      "id": "5153660e-af81-4c74-8f18-408983daecb8",
-      "short_id": "T15",
-      "title": "e2e-promoted-1787318157239",
+      "id": "33dc89f3-e0bd-45c4-b640-e7f7efbbe85f",
+      "short_id": "T9",
+      "title": "e2e-promoted-1787306958036",
       "body": "from discovery",
       "goal_id": "rl010000-0000-4000-8000-000000000001",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
+      "created_at": "2026-12-26T03:51:48Z",
+      "updated_at": "2026-12-26T03:51:48Z"
     },
     {
-      "id": "55156fd7-f337-4980-9b1e-1ca7032155b0",
-      "short_id": "T23",
-      "title": "e2e-promoted-1787318816959",
+      "id": "e146553e-4a38-4e3e-97c1-28a8b2aa3e99",
+      "short_id": "T10",
+      "title": "e2e-promoted-1787307653728",
       "body": "from discovery",
       "goal_id": "rl010000-0000-4000-8000-000000000001",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
+      "created_at": "2026-12-26T03:51:48Z",
+      "updated_at": "2026-12-26T03:51:48Z"
     },
     {
-      "id": "58a3319e-fa8b-4b35-b922-e36234a0eed2",
-      "short_id": "T20",
-      "title": "ui-disc-1787318300244-task",
+      "id": "bb3ecf1d-1ccf-49a3-ac7f-7a59d8efd23a",
+      "short_id": "T11",
+      "title": "ui-disc-1787307654106-task",
       "body": "ui promote smoke",
       "goal_id": "rl010000-0000-4000-8000-000000000001",
       "created_at": "2026-12-26T03:51:49Z",
@@ -190,27 +136,27 @@
       "updated_at": "2026-12-26T03:51:49Z"
     },
     {
-      "id": "6c29119d-3049-4a17-8021-aeb1c060dbe7",
-      "short_id": "T27",
-      "title": "ui-disc-1787319619405-task",
+      "id": "4d48bbce-e04a-4efd-a283-7c90189c1eaa",
+      "short_id": "T13",
+      "title": "ui-disc-1787318058703-task",
       "body": "ui promote smoke",
       "goal_id": "rl010000-0000-4000-8000-000000000001",
       "created_at": "2026-12-26T03:51:49Z",
       "updated_at": "2026-12-26T03:51:49Z"
     },
     {
-      "id": "7970dac6-e709-4a3d-bf71-5d27f3b6803a",
-      "short_id": "T24",
-      "title": "ui-disc-1787318817469-task",
-      "body": "ui promote smoke",
+      "id": "baea6103-8118-41a0-80a8-60fbf680a927",
+      "short_id": "T14",
+      "title": "e2e-promoted-1787318058082",
+      "body": "from discovery",
       "goal_id": "rl010000-0000-4000-8000-000000000001",
       "created_at": "2026-12-26T03:51:49Z",
       "updated_at": "2026-12-26T03:51:49Z"
     },
     {
-      "id": "9341b9c0-4db6-459b-8d8d-4c45e0eb201c",
-      "short_id": "T18",
-      "title": "e2e-promoted-1787318179006",
+      "id": "5153660e-af81-4c74-8f18-408983daecb8",
+      "short_id": "T15",
+      "title": "e2e-promoted-1787318157239",
       "body": "from discovery",
       "goal_id": "rl010000-0000-4000-8000-000000000001",
       "created_at": "2026-12-26T03:51:49Z",
@@ -226,10 +172,37 @@
       "updated_at": "2026-12-26T03:51:49Z"
     },
     {
+      "id": "1e6f0fda-21fb-4718-b815-19164e7af4bd",
+      "short_id": "T17",
+      "title": "ui-disc-1787318179329-task",
+      "body": "ui promote smoke",
+      "goal_id": "rl010000-0000-4000-8000-000000000001",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
+    },
+    {
+      "id": "9341b9c0-4db6-459b-8d8d-4c45e0eb201c",
+      "short_id": "T18",
+      "title": "e2e-promoted-1787318179006",
+      "body": "from discovery",
+      "goal_id": "rl010000-0000-4000-8000-000000000001",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
+    },
+    {
       "id": "a17e8ef7-5995-47ae-a5d8-ecb5743e275e",
       "short_id": "T19",
       "title": "e2e-promoted-1787318299901",
       "body": "from discovery",
+      "goal_id": "rl010000-0000-4000-8000-000000000001",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
+    },
+    {
+      "id": "58a3319e-fa8b-4b35-b922-e36234a0eed2",
+      "short_id": "T20",
+      "title": "ui-disc-1787318300244-task",
+      "body": "ui promote smoke",
       "goal_id": "rl010000-0000-4000-8000-000000000001",
       "created_at": "2026-12-26T03:51:49Z",
       "updated_at": "2026-12-26T03:51:49Z"
@@ -244,27 +217,54 @@
       "updated_at": "2026-12-26T03:51:49Z"
     },
     {
-      "id": "baea6103-8118-41a0-80a8-60fbf680a927",
-      "short_id": "T14",
-      "title": "e2e-promoted-1787318058082",
-      "body": "from discovery",
-      "goal_id": "rl010000-0000-4000-8000-000000000001",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "bb3ecf1d-1ccf-49a3-ac7f-7a59d8efd23a",
-      "short_id": "T11",
-      "title": "ui-disc-1787307654106-task",
+      "id": "db09081f-e9ea-410c-bf65-a1bd633099de",
+      "short_id": "T22",
+      "title": "ui-disc-1787318730501-task",
       "body": "ui promote smoke",
       "goal_id": "rl010000-0000-4000-8000-000000000001",
       "created_at": "2026-12-26T03:51:49Z",
       "updated_at": "2026-12-26T03:51:49Z"
     },
     {
-      "id": "db09081f-e9ea-410c-bf65-a1bd633099de",
-      "short_id": "T22",
-      "title": "ui-disc-1787318730501-task",
+      "id": "55156fd7-f337-4980-9b1e-1ca7032155b0",
+      "short_id": "T23",
+      "title": "e2e-promoted-1787318816959",
+      "body": "from discovery",
+      "goal_id": "rl010000-0000-4000-8000-000000000001",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
+    },
+    {
+      "id": "7970dac6-e709-4a3d-bf71-5d27f3b6803a",
+      "short_id": "T24",
+      "title": "ui-disc-1787318817469-task",
+      "body": "ui promote smoke",
+      "goal_id": "rl010000-0000-4000-8000-000000000001",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
+    },
+    {
+      "id": "4512966e-0ef9-4de8-86a8-96c3102014fa",
+      "short_id": "T25",
+      "title": "e2e-promoted-1787319535227",
+      "body": "from discovery",
+      "goal_id": "rl010000-0000-4000-8000-000000000001",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
+    },
+    {
+      "id": "04966adf-e337-4382-bac9-ad76e0753335",
+      "short_id": "T26",
+      "title": "e2e-promoted-1787319619036",
+      "body": "from discovery",
+      "goal_id": "rl010000-0000-4000-8000-000000000001",
+      "created_at": "2026-12-26T03:51:49Z",
+      "updated_at": "2026-12-26T03:51:49Z"
+    },
+    {
+      "id": "6c29119d-3049-4a17-8021-aeb1c060dbe7",
+      "short_id": "T27",
+      "title": "ui-disc-1787319619405-task",
       "body": "ui promote smoke",
       "goal_id": "rl010000-0000-4000-8000-000000000001",
       "created_at": "2026-12-26T03:51:49Z",
@@ -280,55 +280,10 @@
       "updated_at": "2026-12-26T04:01:53Z"
     },
     {
-      "id": "176880a2-bc8a-4cfa-b229-ef96843a3deb",
-      "short_id": "T34",
-      "title": "Loop 3: decision files as portable form (revisit D3)",
-      "body": "Per-decision markdown files in-repo vs seed JSON graph.json: diffability, review in PRs, merge conflicts; D3 deferred this",
-      "goal_id": "",
-      "created_at": "2026-12-26T04:01:54Z",
-      "updated_at": "2026-12-26T05:05:28Z"
-    },
-    {
-      "id": "3af36dd5-d4df-4b33-9cb2-56dea8eca984",
-      "short_id": "T32",
-      "title": "Loop 3: demote explore/search surface",
-      "body": "Search/explore/graph-dump surfaces invite knowledge-graph drift against D6; demote or scope them to decision retrieval (rules/why/impact)",
-      "goal_id": "",
-      "created_at": "2026-12-26T04:01:54Z",
-      "updated_at": "2026-12-26T05:05:13Z"
-    },
-    {
       "id": "4424b5b7-e8be-4630-b052-80aef065ceb5",
       "short_id": "T29",
       "title": "Loop 3: legacy decision curation (D8-D11 layer-0, no rule)",
       "body": "D8/D9/D10 are removed API-era contracts, D11 is a review verdict not a rule; all layer 0 agent authority pollute rules --core/AGENTS.md. Supersede/retire or re-layer with rule+applies_to; needs a retire path that does not fabricate a successor rule",
-      "goal_id": "",
-      "created_at": "2026-12-26T04:01:54Z",
-      "updated_at": "2026-12-26T04:01:54Z"
-    },
-    {
-      "id": "5397e9e2-9dfd-4e73-be8b-ffbba8069c33",
-      "short_id": "T35",
-      "title": "Loop 3: MCP EOF drain",
-      "body": "trace-mcp stdio server should drain in-flight requests on stdin EOF instead of dropping them",
-      "goal_id": "",
-      "created_at": "2026-12-26T04:01:54Z",
-      "updated_at": "2026-12-26T05:05:35Z"
-    },
-    {
-      "id": "a6c5c771-6c85-4504-a3c8-15cc156022aa",
-      "short_id": "T33",
-      "title": "Loop 3: capture extraction from session/commit",
-      "body": "Extract candidate decisions from a session or diff for human/agent confirmation into batch markdown, instead of hand-writing every skeleton; explicit-reporting honesty per D2",
-      "goal_id": "",
-      "created_at": "2026-12-26T04:01:54Z",
-      "updated_at": "2026-12-26T05:05:21Z"
-    },
-    {
-      "id": "c7b60cb7-e926-4529-a6c8-a45c94519661",
-      "short_id": "T31",
-      "title": "Loop 3: semantic conflict detection between decisions",
-      "body": "Overlapping applies_to with contradictory rules is undetected; gate/rules should flag likely conflicts at decide time, not only needs_review on ancestor change",
       "goal_id": "",
       "created_at": "2026-12-26T04:01:54Z",
       "updated_at": "2026-12-26T04:01:54Z"
@@ -343,13 +298,49 @@
       "updated_at": "2026-12-26T04:01:54Z"
     },
     {
-      "id": "2468ad87-cfb1-40a0-a338-f46dc3c14426",
-      "short_id": "T37",
-      "title": "Loop 5: semantic rule-text contradiction detection",
-      "body": "D18 v1 is scope-overlap only; rule-text contradiction between overlapping decisions is not judged. Deterministic-first options (negation/antonym heuristics, must/never polarity) vs opt-in model check; advisory only, never block. Continues T31 framing.",
+      "id": "c7b60cb7-e926-4529-a6c8-a45c94519661",
+      "short_id": "T31",
+      "title": "Loop 3: semantic conflict detection between decisions",
+      "body": "Overlapping applies_to with contradictory rules is undetected; gate/rules should flag likely conflicts at decide time, not only needs_review on ancestor change",
       "goal_id": "",
-      "created_at": "2026-12-26T05:05:44Z",
-      "updated_at": "2026-12-26T05:05:44Z"
+      "created_at": "2026-12-26T04:01:54Z",
+      "updated_at": "2026-12-26T04:01:54Z"
+    },
+    {
+      "id": "3af36dd5-d4df-4b33-9cb2-56dea8eca984",
+      "short_id": "T32",
+      "title": "Loop 3: demote explore/search surface",
+      "body": "Search/explore/graph-dump surfaces invite knowledge-graph drift against D6; demote or scope them to decision retrieval (rules/why/impact)",
+      "goal_id": "",
+      "created_at": "2026-12-26T04:01:54Z",
+      "updated_at": "2026-12-26T05:05:13Z"
+    },
+    {
+      "id": "a6c5c771-6c85-4504-a3c8-15cc156022aa",
+      "short_id": "T33",
+      "title": "Loop 3: capture extraction from session/commit",
+      "body": "Extract candidate decisions from a session or diff for human/agent confirmation into batch markdown, instead of hand-writing every skeleton; explicit-reporting honesty per D2",
+      "goal_id": "",
+      "created_at": "2026-12-26T04:01:54Z",
+      "updated_at": "2026-12-26T05:05:21Z"
+    },
+    {
+      "id": "176880a2-bc8a-4cfa-b229-ef96843a3deb",
+      "short_id": "T34",
+      "title": "Loop 3: decision files as portable form (revisit D3)",
+      "body": "Per-decision markdown files in-repo vs seed JSON graph.json: diffability, review in PRs, merge conflicts; D3 deferred this",
+      "goal_id": "",
+      "created_at": "2026-12-26T04:01:54Z",
+      "updated_at": "2026-12-26T05:05:28Z"
+    },
+    {
+      "id": "5397e9e2-9dfd-4e73-be8b-ffbba8069c33",
+      "short_id": "T35",
+      "title": "Loop 3: MCP EOF drain",
+      "body": "trace-mcp stdio server should drain in-flight requests on stdin EOF instead of dropping them",
+      "goal_id": "",
+      "created_at": "2026-12-26T04:01:54Z",
+      "updated_at": "2026-12-26T05:05:35Z"
     },
     {
       "id": "9bbf3b93-d561-48be-a504-d823578c5f3e",
@@ -361,10 +352,10 @@
       "updated_at": "2026-12-26T05:05:44Z"
     },
     {
-      "id": "a29b8253-2286-4e7b-b5eb-4deff8779ffe",
-      "short_id": "T40",
-      "title": "Loop 5: tag v0.1.0 after merge",
-      "body": "After strip/decision-core merges: tag v0.1.0 to trigger goreleaser release per D15 (checksums, CGO truth in install docs); verify release archives for both binaries.",
+      "id": "2468ad87-cfb1-40a0-a338-f46dc3c14426",
+      "short_id": "T37",
+      "title": "Loop 5: semantic rule-text contradiction detection",
+      "body": "D18 v1 is scope-overlap only; rule-text contradiction between overlapping decisions is not judged. Deterministic-first options (negation/antonym heuristics, must/never polarity) vs opt-in model check; advisory only, never block. Continues T31 framing.",
       "goal_id": "",
       "created_at": "2026-12-26T05:05:44Z",
       "updated_at": "2026-12-26T05:05:44Z"
@@ -383,6 +374,15 @@
       "short_id": "T39",
       "title": "Loop 5: commit decision-files projection dir?",
       "body": "D22: decision files are a reviewable projection, graph.json canonical. Decide whether to commit an exported projection dir (e.g. trace/decisions/) for PR diffs, and if so add a freshness check (re-export byte-identical) so it cannot drift from graph.json.",
+      "goal_id": "",
+      "created_at": "2026-12-26T05:05:44Z",
+      "updated_at": "2026-12-26T05:05:44Z"
+    },
+    {
+      "id": "a29b8253-2286-4e7b-b5eb-4deff8779ffe",
+      "short_id": "T40",
+      "title": "Loop 5: tag v0.1.0 after merge",
+      "body": "After strip/decision-core merges: tag v0.1.0 to trigger goreleaser release per D15 (checksums, CGO truth in install docs); verify release archives for both binaries.",
       "goal_id": "",
       "created_at": "2026-12-26T05:05:44Z",
       "updated_at": "2026-12-26T05:05:44Z"
@@ -791,6 +791,25 @@
       "updated_at": "2026-12-26T17:37:28Z"
     },
     {
+      "id": "b607e34c-2619-4c53-ab91-bd1e2d72451a",
+      "short_id": "D26",
+      "title": "Contradiction sweep is lexical and advisory",
+      "body": "Loop 6 #48/#43: semantic contradiction without LLM; dogfood 3 medium findings on 22 decisions, all false positives on reading but plausible review queue",
+      "layer": 2,
+      "rule": "Contradiction detection stays deterministic lexical (polarity/antonym + shared subject + scope overlap), advisory ranked findings only; never auto-change decisions and never claim absence of findings proves consistency",
+      "decided_by": "agent:muse",
+      "decided_by_model": "claude",
+      "confidence": 0.8,
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "cmd/**",
+        "internal/domain/**"
+      ],
+      "created_at": "2026-12-27T01:16:02Z",
+      "updated_at": "2026-12-27T01:16:02Z"
+    },
+    {
       "id": "7a90df07-4763-467d-a235-c4bf146a9367",
       "short_id": "D20",
       "title": "Capture extraction proposes, never writes",
@@ -1006,36 +1025,6 @@
     {
       "rel": "goal_has_task",
       "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "224d5bc9-bf0c-4dda-ae26-0eb0a6ee3d24"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "33dc89f3-e0bd-45c4-b640-e7f7efbbe85f"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "6eb156e9-a3ca-4975-b6da-f2742b68812b"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "cdd8acbf-6144-4789-b0b1-abd6a24dadb5"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "e146553e-4a38-4e3e-97c1-28a8b2aa3e99"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "ff9862bc-2f0c-4eef-b7ce-3138e61dd466"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
       "to": "rl010000-0000-4000-8000-000000000010"
     },
     {
@@ -1051,77 +1040,32 @@
     {
       "rel": "goal_has_task",
       "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "04966adf-e337-4382-bac9-ad76e0753335"
+      "to": "6eb156e9-a3ca-4975-b6da-f2742b68812b"
     },
     {
       "rel": "goal_has_task",
       "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "1e6f0fda-21fb-4718-b815-19164e7af4bd"
+      "to": "cdd8acbf-6144-4789-b0b1-abd6a24dadb5"
     },
     {
       "rel": "goal_has_task",
       "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "4512966e-0ef9-4de8-86a8-96c3102014fa"
+      "to": "ff9862bc-2f0c-4eef-b7ce-3138e61dd466"
     },
     {
       "rel": "goal_has_task",
       "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "4d48bbce-e04a-4efd-a283-7c90189c1eaa"
+      "to": "224d5bc9-bf0c-4dda-ae26-0eb0a6ee3d24"
     },
     {
       "rel": "goal_has_task",
       "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "5153660e-af81-4c74-8f18-408983daecb8"
+      "to": "33dc89f3-e0bd-45c4-b640-e7f7efbbe85f"
     },
     {
       "rel": "goal_has_task",
       "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "55156fd7-f337-4980-9b1e-1ca7032155b0"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "58a3319e-fa8b-4b35-b922-e36234a0eed2"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "5edbd66d-3288-4152-a3a3-efca8c05d76a"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "6c29119d-3049-4a17-8021-aeb1c060dbe7"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "7970dac6-e709-4a3d-bf71-5d27f3b6803a"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "9341b9c0-4db6-459b-8d8d-4c45e0eb201c"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "9f45097a-6d1e-44d4-8694-ef3cff242e64"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "a17e8ef7-5995-47ae-a5d8-ecb5743e275e"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "b62b3975-654c-469d-bc26-eea225ebd292"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "baea6103-8118-41a0-80a8-60fbf680a927"
+      "to": "e146553e-4a38-4e3e-97c1-28a8b2aa3e99"
     },
     {
       "rel": "goal_has_task",
@@ -1131,7 +1075,82 @@
     {
       "rel": "goal_has_task",
       "from": "rl010000-0000-4000-8000-000000000001",
+      "to": "5edbd66d-3288-4152-a3a3-efca8c05d76a"
+    },
+    {
+      "rel": "goal_has_task",
+      "from": "rl010000-0000-4000-8000-000000000001",
+      "to": "4d48bbce-e04a-4efd-a283-7c90189c1eaa"
+    },
+    {
+      "rel": "goal_has_task",
+      "from": "rl010000-0000-4000-8000-000000000001",
+      "to": "baea6103-8118-41a0-80a8-60fbf680a927"
+    },
+    {
+      "rel": "goal_has_task",
+      "from": "rl010000-0000-4000-8000-000000000001",
+      "to": "5153660e-af81-4c74-8f18-408983daecb8"
+    },
+    {
+      "rel": "goal_has_task",
+      "from": "rl010000-0000-4000-8000-000000000001",
+      "to": "9f45097a-6d1e-44d4-8694-ef3cff242e64"
+    },
+    {
+      "rel": "goal_has_task",
+      "from": "rl010000-0000-4000-8000-000000000001",
+      "to": "1e6f0fda-21fb-4718-b815-19164e7af4bd"
+    },
+    {
+      "rel": "goal_has_task",
+      "from": "rl010000-0000-4000-8000-000000000001",
+      "to": "9341b9c0-4db6-459b-8d8d-4c45e0eb201c"
+    },
+    {
+      "rel": "goal_has_task",
+      "from": "rl010000-0000-4000-8000-000000000001",
+      "to": "a17e8ef7-5995-47ae-a5d8-ecb5743e275e"
+    },
+    {
+      "rel": "goal_has_task",
+      "from": "rl010000-0000-4000-8000-000000000001",
+      "to": "58a3319e-fa8b-4b35-b922-e36234a0eed2"
+    },
+    {
+      "rel": "goal_has_task",
+      "from": "rl010000-0000-4000-8000-000000000001",
+      "to": "b62b3975-654c-469d-bc26-eea225ebd292"
+    },
+    {
+      "rel": "goal_has_task",
+      "from": "rl010000-0000-4000-8000-000000000001",
       "to": "db09081f-e9ea-410c-bf65-a1bd633099de"
+    },
+    {
+      "rel": "goal_has_task",
+      "from": "rl010000-0000-4000-8000-000000000001",
+      "to": "55156fd7-f337-4980-9b1e-1ca7032155b0"
+    },
+    {
+      "rel": "goal_has_task",
+      "from": "rl010000-0000-4000-8000-000000000001",
+      "to": "7970dac6-e709-4a3d-bf71-5d27f3b6803a"
+    },
+    {
+      "rel": "goal_has_task",
+      "from": "rl010000-0000-4000-8000-000000000001",
+      "to": "4512966e-0ef9-4de8-86a8-96c3102014fa"
+    },
+    {
+      "rel": "goal_has_task",
+      "from": "rl010000-0000-4000-8000-000000000001",
+      "to": "04966adf-e337-4382-bac9-ad76e0753335"
+    },
+    {
+      "rel": "goal_has_task",
+      "from": "rl010000-0000-4000-8000-000000000001",
+      "to": "6c29119d-3049-4a17-8021-aeb1c060dbe7"
     },
     {
       "rel": "decision_affects_task",
@@ -1821,9 +1840,15 @@
       "to_id": "ca0b70cd-bad8-453a-bd88-e5ec5bfe2256",
       "kind": "depends_on",
       "created_at": "2026-12-26T17:37:30Z"
+    },
+    {
+      "from_id": "b607e34c-2619-4c53-ab91-bd1e2d72451a",
+      "to_id": "28f2f352-45cd-4339-b863-da58dbd84a11",
+      "kind": "depends_on",
+      "created_at": "2026-12-27T01:16:04Z"
     }
   ],
-  "exported_at_commit": "edb8ec002e42defb6b304322cb85d2006ff53a09",
+  "exported_at_commit": "85b196aca9e7b432471ee320446cec34b1a89029",
   "events": [
     {
       "id": "df9f8743-b6e7-45a9-8712-6dde6ff331af",
@@ -5577,6 +5602,38 @@
       "payload": {
         "actor": "agent:muse",
         "summary": "Loop 5: retyped 35 constrains-\u003edepends_on, packet 12-\u003e9, conflicts 8 user pairs +1 new D2-D24"
+      }
+    },
+    {
+      "id": "65040389-226f-4975-adb7-45abfaa73732",
+      "ts": "2026-12-27T01:16:02.949710262Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "b607e34c-2619-4c53-ab91-bd1e2d72451a",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "rule": "Contradiction detection stays deterministic lexical (polarity/antonym + shared subject + scope overlap), advisory ranked findings only; never auto-change decisions and never claim absence of findings proves consistency",
+        "title": "Contradiction sweep is lexical and advisory"
+      }
+    },
+    {
+      "id": "38144428-4fb6-4717-a85c-bec03e13055d",
+      "ts": "2026-12-27T01:16:04.402039096Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "b607e34c-2619-4c53-ab91-bd1e2d72451a",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "kind": "depends_on",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "title": "Contradiction sweep is lexical and advisory",
+        "to": "28f2f352-45cd-4339-b863-da58dbd84a11",
+        "why": "sweep extends advisory conflict warnings"
       }
     }
   ]

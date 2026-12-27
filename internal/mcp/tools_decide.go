@@ -16,7 +16,7 @@ import (
 // identity: "user"/"user:<name>" claims the user, anything else is an agent.
 type DecideInput struct {
 	Project    string          `json:"project,omitempty" jsonschema:"optional project root override"`
-	Action     string          `json:"action" jsonschema:"decide|propose|supersede|accept|reject|reconfirm|retire|relayer|relate|unrelate|retype|tree"`
+	Action     string          `json:"action" jsonschema:"decide|propose|supersede|accept|reject|reconfirm|retire|relayer|relate|unrelate|retype|tree|sweep"`
 	DecisionID string          `json:"decision_id,omitempty" jsonschema:"target decision (propose/supersede) or proposal (accept/reject/reconfirm); ref: short id D<n>, UUID, UUID prefix >=6 chars, or exact title"`
 	Title      string          `json:"title,omitempty" jsonschema:"decision title (decide; successor title for propose/supersede)"`
 	Rule       string          `json:"rule,omitempty" jsonschema:"enforceable rule statement"`
@@ -193,6 +193,12 @@ func (s *Server) toolDecide(ctx context.Context, _ *sdkmcp.CallToolRequest, in D
 			return nil, nil, wrapToolErr("trace_decide", err)
 		}
 		out = map[string]any{"ok": true, "from": in.DecisionID, "from_kind": rel.FromKind, "to_kind": rel.Kind, "to": rel.ToID}
+	case "sweep":
+		rep, err := svc.ContradictionSweep()
+		if err != nil {
+			return nil, nil, wrapToolErr("trace_decide", err)
+		}
+		out = map[string]any{"ok": true, "sweep": rep}
 	case "tree":
 		tree, err := svc.DecisionTree(ctx)
 		if err != nil {

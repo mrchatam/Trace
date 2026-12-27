@@ -350,7 +350,15 @@ for the touched paths and returns them as `rules[]`, blocks when a
 governing decision is flagged `needs_review` (stale governance), and
 warns on pending proposals. It cannot judge semantic conflict from a
 path list — it surfaces the rules; following them is the agent's job,
-proposing changes is the escape hatch.
+proposing changes is the escape hatch. `trace decisions sweep`
+(MCP `trace_decide action=sweep`) is the deterministic
+contradiction sweep: lexical polarity/antonym opposition in rule
+text gated on shared subject terms and scope overlap, across all
+layers, plus active discoveries/assumptions against governing
+rules. Ranked advisory findings with evidence; it writes nothing
+and uses no LLM. Lexical limits apply: paraphrased contradictions
+with no shared terms will be missed, and absence of findings is
+not proof of consistency.
 
 ## What it is / isn't
 

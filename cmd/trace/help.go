@@ -202,8 +202,14 @@ Commands:
                         Change a relation kind (audited)
   decisions conflicts [--json]
                         List possible-conflict pairs: same layer,
-                        overlapping applies_to, no relation (advisory;
-                        rule-text contradiction is not judged)
+                        overlapping applies_to, no relation (advisory)
+  decisions sweep [--json]
+                        Deterministic contradiction sweep: rule-text
+                        polarity/antonym opposition + shared subject +
+                        scope overlap across all layers, plus active
+                        discoveries/assumptions vs governing rules.
+                        Ranked advisory findings with evidence;
+                        writes nothing. No LLM.
   decisions export-files <dir> [--json]
                         One markdown file per decision
                         (<shortid>-<slug>.md, frontmatter + Rule/Why/
