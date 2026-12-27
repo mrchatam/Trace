@@ -8,7 +8,7 @@ package install
 // FM-02: discoveries/decisions must be written before seed export --strict --enforce.
 const GapPassPrompt = `After completing build work, run a mandatory gap pass:
 0. **Continuity check:** every project-shaping decision you made this session is recorded (` + "`trace decide`" + ` with rule + why + applies_to), so the next agent/session inherits it. Unrecorded shaping choices are gaps.
-1. Call ` + "`trace gate --task \"$TRACE_TASK_ID\" --for done`" + ` to surface open gaps (violations/warnings), and ` + "`trace rules --for <path>`" + ` for governing decisions.
+1. Run ` + "`trace decisions sweep`" + ` — resolve ranked contradiction findings (relate/supersede/retire/propose) or record why they compose. Then call ` + "`trace gate --task \"$TRACE_TASK_ID\" --for done`" + ` to surface open gaps (violations/warnings), and ` + "`trace rules --for <path>`" + ` for governing decisions.
 2. For each BLOCKING gap: either fix inline or spawn a new task via ` + "`trace add task`" + `.
 3. **Post-discovery nudge (FM-08):** after ` + "`trace add discovery`" + ` / MCP ` + "`trace_add`" + ` kind=discovery (especially BLOCKING), promote to a task via ` + "`trace add task --from-discovery <id>`" + ` **before product edits** — prefer the task/promotion path; do not discovery-only then edit.
 4. After ` + "`trace seed import`" + `, read stdout ` + "`promotion_candidates`" + ` and promote or explicitly decline — do not invent task UUIDs.

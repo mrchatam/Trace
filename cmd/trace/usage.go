@@ -202,7 +202,7 @@ a guess; authority defaults to agent. Next step after review:
 Governing accepted decisions for a path/task, ancestors first; or the
 always-on core rules block for AGENTS.md.`,
 	"decisions": `usage: trace decisions [--json]
-       trace decisions reconfirm|retire|relayer|relate|unrelate|retype|conflicts …
+       trace decisions reconfirm|retire|relayer|relate|unrelate|retype|conflicts|sweep …
        trace decisions export-files <dir> [--json]
        trace decisions import-files <dir> [--dry-run] [--by <actor>] [--json]
 Decision skeleton tree by layer; reconfirm clears needs_review.
@@ -229,6 +229,11 @@ Change a relation kind (audited), e.g. constrains -> depends_on.`,
 	"decisions conflicts": `usage: trace decisions conflicts [--json]
 List possible-conflict pairs: same layer, overlapping applies_to,
 no relation (advisory).`,
+	"decisions sweep": `usage: trace decisions sweep [--json]
+Deterministic contradiction sweep (no LLM): polarity/antonym
+opposition in rule text + shared subject terms + scope overlap,
+all layers, plus discoveries/assumptions vs governing rules.
+Ranked advisory findings with evidence; writes nothing.`,
 	"decisions export-files": `usage: trace decisions export-files <dir> [--json]
 Write one markdown file per decision (<shortid>-<slug>.md) into
 <dir> (relative paths resolve under the project root; created if
