@@ -61,8 +61,20 @@ Actor (`--by`) is a claimed string by default (`user`/`user:<name>`
 claims the user) — claim mode, fine for a solo checkout. Run
 `trace auth keygen` to enforce identity: it creates an ed25519
 keypair (private key at `~/.config/trace/user.key`, 0600, never in
-the repo; public key in `.trace/config.json` — commit the config so
-clones enforce it). From then on, user-authority actions (minting,
+the repo; public key in `.trace/config.json`). Commit the config so
+clones enforce it, but keep the rest of `.trace/` local: if
+`.gitignore` has a `.trace/` line, replace it with
+
+```gitignore
+.trace/*
+!.trace/config.json
+```
+
+and remove local-only fields (`actor`, `default_model`,
+`user_key_path`, `session_id`, `parent_session_id`, `spawned_by`)
+from the config before committing — `keygen` warns when git ignores
+the config and names any local-only fields present. From then on,
+user-authority actions (minting,
 superseding, retiring, re-layering, accepting/rejecting proposals
 that touch one) require a signature, signed transparently by the
 CLI/MCP when the key is available (`TRACE_USER_KEY` points at it);

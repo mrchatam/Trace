@@ -4,9 +4,12 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
+	"strings"
 
 	"github.com/mrchatam/Trace/internal/config"
 	"github.com/mrchatam/Trace/internal/domain"
+	"github.com/mrchatam/Trace/internal/indexwalk"
 	"github.com/mrchatam/Trace/internal/store"
 )
 
@@ -90,7 +93,10 @@ func cmdAuth(root string, args []string) int {
 // into .trace/config.json user_public_key. From then on,
 // user-authority actions require a signature; unsigned --by user is
 // rejected. Commit the config (public key) so clones enforce the
-// same identity; never commit the private key.
+// same identity; never commit the private key. The output names the
+// two traps in that commit: a .gitignore that swallows all of
+// .trace/ (config included) and local-only config fields that must
+// not ride along with the public key.
 func cmdAuthKeygen(abs string, args []string) int {
 	fs := flag.NewFlagSet("auth keygen", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
@@ -137,7 +143,53 @@ func cmdAuthKeygen(abs string, args []string) int {
 	}
 	fmt.Printf("user identity enforced for this project\n")
 	fmt.Printf("  private key: %s (0600, keep out of the repo; TRACE_USER_KEY overrides)\n", path)
-	fmt.Printf("  public key:  %s (in .trace/config.json user_public_key; commit the config so clones enforce it)\n", pub)
+	fmt.Printf("  public key:  %s (in .trace/config.json user_public_key)\n", pub)
+	fmt.Println("  commit .trace/config.json so clones enforce it; keep the rest of .trace/ local")
+	if indexwalk.GitIgnored(abs, ".trace/config.json") && !configTrackedByGit(abs) {
+		fmt.Println("  warning: git currently ignores .trace/config.json, so it will not show up to commit.")
+		fmt.Println("  If .gitignore has a `.trace/` line, replace it with:")
+		fmt.Println("    .trace/*")
+		fmt.Println("    !.trace/config.json")
+	}
+	if local := localOnlyConfigFields(cfg); len(local) > 0 {
+		fmt.Printf("  before committing, remove local-only fields from .trace/config.json: %s\n", strings.Join(local, ", "))
+	}
 	fmt.Println("  user-authority actions now require a signature; agents propose instead of forging --by user")
 	return exitOK
+}
+
+// localOnlyConfigFields names config fields that describe this
+// checkout/agent/session rather than the project. They must not be
+// committed alongside user_public_key: a committed actor/session
+// would misattribute every clone's work, and user_key_path points
+// at one machine's private key location.
+func localOnlyConfigFields(cfg config.Config) []string {
+	var out []string
+	if cfg.Actor != "" {
+		out = append(out, "actor")
+	}
+	if cfg.DefaultModel != "" {
+		out = append(out, "default_model")
+	}
+	if cfg.UserKeyPath != "" {
+		out = append(out, "user_key_path")
+	}
+	if cfg.SessionID != "" {
+		out = append(out, "session_id")
+	}
+	if cfg.ParentSessionID != "" {
+		out = append(out, "parent_session_id")
+	}
+	if cfg.SpawnedBy != "" {
+		out = append(out, "spawned_by")
+	}
+	return out
+}
+
+// configTrackedByGit reports whether .trace/config.json is already
+// in the git index. A tracked file commits fine even when an ignore
+// pattern also matches it, so the gitignore warning would be noise.
+func configTrackedByGit(abs string) bool {
+	cmd := exec.Command("git", "-C", abs, "ls-files", "--error-unmatch", "--", ".trace/config.json")
+	return cmd.Run() == nil
 }

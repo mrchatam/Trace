@@ -141,10 +141,13 @@ Commands:
   auth keygen [--key <path>] [--force]
                         Create user ed25519 keypair: private key outside
                         repo (~/.config/trace/user.key), public key in
-                        .trace/config.json. Then user-authority actions
-                        require a signature; unsigned --by user is
-                        rejected (agents propose). Without a key, actor
-                        is a claimed string (claim mode).
+                        .trace/config.json. Commit the config so clones
+                        enforce it (keygen warns if git ignores it and
+                        names local-only fields to remove first); keep
+                        the rest of .trace/ local. Then user-authority
+                        actions require a signature; unsigned --by user
+                        is rejected (agents propose). Without a key,
+                        actor is a claimed string (claim mode).
   auth set|clear|status Local .trace/access.token gate (TRACE_ACCESS_TOKEN);
                         status also reports user-identity mode
   install detect|uninstall <target>|cursor|claude|cursor-hook|git-hook|merge-driver …
