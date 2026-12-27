@@ -120,14 +120,25 @@ Local .trace/access.token gate (TRACE_ACCESS_TOKEN).`,
 	"auth set":    `usage: trace auth set <token>`,
 	"auth clear":  `usage: trace auth clear`,
 	"auth status": `usage: trace auth status`,
-	"install": `usage: trace install detect|uninstall <target>|cursor|claude|cursor-hook|git-hook …
+	"install": `usage: trace install detect|uninstall <target>|cursor|claude|cursor-hook|git-hook|merge-driver …
   detect                     JSON list of targets (no writes)
   cursor [--write] [--bin <path>] [--mcp-json <path>]
   claude [--write] [--bin <path>]
   cursor-hook [--write]      preToolUse hook → trace gate --for edit
   git-hook [--write]         post-commit + pre-push fragments
+  merge-driver [--write]     .gitattributes + git config for semantic graph.json merges
   uninstall <target> [--mcp-json <path>]
 Configures agent/MCP/hook snippets; does not put binaries on PATH.`,
+	"merge-driver": `usage: trace merge-driver %O %A %B [%P]
+Git merge driver for trace/graph.json (invoked by git, see
+trace install merge-driver). Semantic 3-way seed merge: entities by
+id, field-level, governance conflicts never auto-picked. Exit 0
+clean; nonzero = conflict, result in %A with "_merge_conflicts"
+report to resolve then delete.`,
+	"install merge-driver": `usage: trace install merge-driver [--write] [--bin path]
+Writes .gitattributes (trace/graph.json merge=trace) and git config
+merge.trace.driver. Without --write, prints the plan. Each clone
+must run it once (git config is local).`,
 	"install detect": `usage: trace install detect
 JSON list of install targets and their state (no writes).`,
 	"install uninstall":   `usage: trace install uninstall <target> [--mcp-json <path>]`,

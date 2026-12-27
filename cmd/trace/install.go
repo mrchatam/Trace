@@ -15,7 +15,7 @@ const installCursorReloadTip = install.CursorReloadTip
 
 func cmdInstall(root string, args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintf(os.Stderr, "usage: trace install detect|uninstall <target>|cursor|claude|cursor-hook|git-hook …\n")
+		fmt.Fprintf(os.Stderr, "usage: trace install detect|uninstall <target>|cursor|claude|cursor-hook|git-hook|merge-driver …\n")
 		return exitUsage
 	}
 	abs, err := resolveRoot(root)
@@ -36,9 +36,11 @@ func cmdInstall(root string, args []string) int {
 		return cmdInstallGitHook(abs, args[1:])
 	case install.TargetCursorHook:
 		return cmdInstallCursorHook(abs, args[1:])
+	case "merge-driver":
+		return cmdInstallMergeDriver(abs, args[1:])
 	default:
 		fmt.Fprintf(os.Stderr, "unknown install target: %s\n", args[0])
-		fmt.Fprintf(os.Stderr, "usage: trace install detect|uninstall <target>|cursor|claude|cursor-hook|git-hook …\n")
+		fmt.Fprintf(os.Stderr, "usage: trace install detect|uninstall <target>|cursor|claude|cursor-hook|git-hook|merge-driver …\n")
 		return exitUsage
 	}
 }

@@ -91,6 +91,8 @@ func run(args []string) int {
 		return cmdAuth(root, cmdArgs)
 	case "install":
 		return cmdInstall(root, cmdArgs)
+	case "merge-driver":
+		return cmdMergeDriver(cmdArgs)
 	case "search":
 		return cmdSearch(root, cmdArgs)
 	case "decide":

@@ -133,7 +133,7 @@ Commands:
                         is a claimed string (claim mode).
   auth set|clear|status Local .trace/access.token gate (TRACE_ACCESS_TOKEN);
                         status also reports user-identity mode
-  install detect|uninstall <target>|cursor|claude|cursor-hook|git-hook …
+  install detect|uninstall <target>|cursor|claude|cursor-hook|git-hook|merge-driver …
                         Marker-gated install registry: detect (JSON, no writes);
                         install cursor [--write] [--bin] [--mcp-json]
                         (MCP + project enforcement rules .cursor/rules/trace-enforcement.mdc

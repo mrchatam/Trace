@@ -289,6 +289,27 @@ left unchanged. Non-conflicting records still apply, the summary JSON
 carries per-kind inserted/skipped/conflicts/remaps counts, and the
 exit code is nonzero when any conflict was reported.
 
+For git branches that both touch `trace/graph.json`, install the
+semantic merge driver once per clone:
+
+```sh
+trace install merge-driver --write   # .gitattributes + git config merge.trace.driver
+```
+
+Git then merges the seed by entity id and field instead of textually:
+disjoint decisions union, one-side field changes win, `applies_to`
+merges as a set, events/links/relations union, duplicate short ids
+renumber, and descendants of a newly superseded/retired decision are
+flagged `needs_review`. Governance is never auto-picked — both sides
+changing the same field, or one side superseding/retiring a decision
+the other side edited, is a conflict: the driver exits nonzero and
+leaves the result in the file with an embedded `_merge_conflicts`
+report (conflicted fields keep the "ours" value). Resolve by editing
+the fields, deleting `_merge_conflicts`, and `git add`. The report
+key is not a valid seed key, so an unresolved file cannot be imported
+silently. `.gitattributes` is committed and shared; the `git config`
+half is local, so every clone/agent worktree runs the install once.
+
 For reviewable diffs of the decision layer itself, export one
 markdown file per decision (ADR-style):
 
