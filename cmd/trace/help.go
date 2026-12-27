@@ -101,9 +101,11 @@ Commands:
   context <task-id>     Rules-first context packet: governing rules,
                         linked provenance, decisions-first hits, impact
                         (json|markdown|both; no graph expansion)
-  gate --task <id> [--for edit|done|export] [--path <p>]
+  gate --task <id> [--for edit|done|export] [--path <p>] [--session <id>]
                         Gate check: task exists, not terminal (edit), index
-                        not drifted (done). JSON {allowed,violations} on
+                        not drifted (done); governing rules returned,
+                        needs_review blocks, other sessions' overlapping
+                        actor claims warn. JSON {allowed,violations} on
                         stdout. Exit 0 allowed, 1 blocked (default --for edit)
   config [--json]       Show effective .trace/config.json + path.
   config set <field> <value>
@@ -121,6 +123,18 @@ Commands:
                         show session decisions/events/children; lineage
                         traces a decision to actor/model/session chain.
   whoami                Effective actor/model/session (env > config)
+  actors [--for <path>] [--task <ref>] [--since 168h] [--json]
+                        Relevance-scoped view of other actors: active
+                        claims overlapping the path/task (or its
+                        subsystem) + recent decisions governing it.
+                        Unscoped = presence only (active claims).
+  claim --path <p>|--task <ref> [--ttl 2h] [--note …] [--json]
+                        Advisory presence claim with expiry: announce
+                        what this session is working on. Overlapping
+                        claims warn at the gate, never block. Renew
+                        by claiming again; session end releases.
+  claim list [--all]    Active claims (--all: incl. expired/released)
+  claim release <id>    Release own claim early
   migrate status        Report applied / embed migration versions
   backup -o <path>      Snapshot .trace/trace.db (optional --include-token)
   restore <path>        Install snapshot into .trace/trace.db ([--force])

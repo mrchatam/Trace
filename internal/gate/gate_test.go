@@ -155,3 +155,58 @@ func TestGateEditObservesTouchedPaths(t *testing.T) {
 		t.Fatalf("observed=%+v, want auth/login.go via gate only", obs)
 	}
 }
+
+// #139/#140: another session's overlapping claim warns at the gate
+// but never blocks; own claim and expired claims stay silent.
+func TestGateActorClaimWarning(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	svc := domain.New(st)
+	task, err := st.UpsertTask(store.Task{Title: "work", WorkState: store.WorkStateInProgress})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ClaimWork(domain.ClaimWorkInput{
+		SessionID: "sess-other", Actor: "agent:other", Path: "internal/gate/**",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := gate.Evaluate(ctx, st, gate.Input{
+		TaskID: task.ID, For: gate.ForEdit,
+		Paths: []string{"internal/gate/gate.go"}, SessionID: "sess-me", Actor: "agent:me",
+	})
+	if err != nil || !res.Allowed || len(res.Claims) != 1 || len(res.Warnings) != 1 {
+		t.Fatalf("gate claim warning: %+v err=%v", res, err)
+	}
+	// Own session: no self-warning.
+	res, err = gate.Evaluate(ctx, st, gate.Input{
+		TaskID: task.ID, For: gate.ForEdit,
+		Paths: []string{"internal/gate/gate.go"}, SessionID: "sess-other", Actor: "agent:other",
+	})
+	if err != nil || !res.Allowed || len(res.Claims) != 0 || len(res.Warnings) != 0 {
+		t.Fatalf("gate own claim: %+v err=%v", res, err)
+	}
+	// Unrelated path + task: silent.
+	res, err = gate.Evaluate(ctx, st, gate.Input{
+		TaskID: task.ID, For: gate.ForEdit,
+		Paths: []string{"web/app.tsx"}, SessionID: "sess-me",
+	})
+	if err != nil || len(res.Claims) != 0 {
+		t.Fatalf("gate unrelated: %+v err=%v", res, err)
+	}
+	// Released claim: silent again.
+	claims, err := svc.ActiveClaims()
+	if err != nil || len(claims) != 1 {
+		t.Fatalf("active=%+v err=%v", claims, err)
+	}
+	if _, err := svc.ReleaseClaim(claims[0].ID, "sess-other"); err != nil {
+		t.Fatal(err)
+	}
+	res, err = gate.Evaluate(ctx, st, gate.Input{
+		TaskID: task.ID, For: gate.ForEdit,
+		Paths: []string{"internal/gate/gate.go"}, SessionID: "sess-me",
+	})
+	if err != nil || len(res.Claims) != 0 || len(res.Warnings) != 0 {
+		t.Fatalf("gate after release: %+v err=%v", res, err)
+	}
+}

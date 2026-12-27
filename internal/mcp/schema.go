@@ -83,7 +83,7 @@ var (
 	impactActions    = []string{"finding", "alternative", "report", "walk"}
 	impactOps        = []string{"add", "list", "recommend"}
 	gateFors         = []string{"edit", "done", "export"}
-	decideActions    = []string{"decide", "propose", "supersede", "accept", "reject", "reconfirm", "retire", "relayer", "relate", "unrelate", "retype", "tree", "sweep", "lineage", "session_start", "session_end", "session_show"}
+	decideActions    = []string{"decide", "propose", "supersede", "accept", "reject", "reconfirm", "retire", "relayer", "relate", "unrelate", "retype", "tree", "sweep", "lineage", "session_start", "session_end", "session_show", "claim", "claim_release", "claims", "actors"}
 	authorities      = []string{"user", "agent", "provisional"}
 	linkRels         = []string{
 		"goal-task", "decision-task", "discovery-plan-change", "discovery-mentions-task",

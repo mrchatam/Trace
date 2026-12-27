@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/mrchatam/Trace/internal/store"
 )
@@ -253,6 +254,30 @@ func (m *seedMerger) merge(ctx context.Context, doc SeedDocument) error {
 			return err
 		}
 		m.inserted("session", sess.ID)
+	}
+
+	for _, c := range doc.ActorClaims {
+		if c.ID == "" {
+			return &ErrValidation{Msg: "seed actor_claim requires id"}
+		}
+		if !claimActiveAt(store.ActorClaim{ExpiresAt: c.ExpiresAt}, time.Now().UTC()) {
+			m.skipped("actor_claim")
+			continue
+		}
+		if _, err := s.store.GetActorClaim(c.ID); err == nil {
+			m.skipped("actor_claim")
+			continue
+		} else if !isNotFoundErr(err) {
+			return err
+		}
+		if _, err := s.store.UpsertActorClaim(store.ActorClaim{
+			ID: c.ID, SessionID: c.SessionID, Actor: c.Actor,
+			TaskID: c.TaskID, Path: c.Path, Note: c.Note,
+			ClaimedAt: c.ClaimedAt, ExpiresAt: c.ExpiresAt,
+		}); err != nil {
+			return err
+		}
+		m.inserted("actor_claim", c.ID)
 	}
 
 	for _, in := range doc.Decisions {

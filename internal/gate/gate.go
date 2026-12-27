@@ -18,7 +18,9 @@
 // re-confirmed). Pending proposals touching governed paths are
 // warnings, not violations: the current rule still binds. The gate
 // cannot judge semantic conflict from a path list, so it surfaces the
-// rules and blocks on stale governance only.
+// rules and blocks on stale governance only. Other sessions'
+// active actor claims overlapping the task/paths are warnings
+// (advisory presence #139/#140), never violations.
 package gate
 
 import (
@@ -59,6 +61,11 @@ type Input struct {
 	TaskID string
 	For    For
 	Paths  []string
+	// SessionID/Actor identify the caller so its own actor claims
+	// (#139/#140) do not warn against itself. Empty = unknown
+	// caller: every overlapping claim warns.
+	SessionID string
+	Actor     string
 }
 
 // Violation is one reason a gate refused (or, for advisories, warned).
@@ -80,6 +87,9 @@ type Result struct {
 	Violations []Violation           `json:"violations"`
 	Rules      []domain.DecisionView `json:"rules,omitempty"`
 	Warnings   []string              `json:"warnings,omitempty"`
+	// Claims are other sessions' active actor claims overlapping
+	// this task/paths (advisory presence, never a violation).
+	Claims []store.ActorClaim `json:"claims,omitempty"`
 }
 
 // Evaluate runs the gate. A missing task is a violation, not an error;
@@ -187,6 +197,17 @@ func Evaluate(ctx context.Context, st *store.Store, in Input) (Result, error) {
 			return Result{}, fmt.Errorf("gate: rules for %q: %w", path, err)
 		}
 		collect(rr)
+	}
+
+	// Concurrent-actor presence (#139/#140): warn (never block)
+	// when another session claims this task or an overlapping path.
+	conflicts, err := svc.ConflictingClaims(in.TaskID, in.Paths, in.SessionID, in.Actor)
+	if err != nil {
+		return Result{}, fmt.Errorf("gate: actor claims: %w", err)
+	}
+	res.Claims = conflicts
+	for _, c := range conflicts {
+		res.Warnings = append(res.Warnings, domain.ClaimConflictWarning(c))
 	}
 
 	res.Allowed = len(res.Violations) == 0

@@ -22,7 +22,12 @@ as rules with reasons, instead of re-deciding or silently undoing them.
    `TRACE_PARENT_SESSION_ID=<your session> TRACE_SPAWNED_BY=agent:<you>`
    so its decisions/events carry the spawn chain. `trace whoami`
    shows effective identity; `trace decisions lineage <ref>` traces a
-   decision to actor/model/session chain.
+   decision to actor/model/session chain. Concurrent actors:
+   `trace actors --for <path>` (MCP `trace_decide action=actors`)
+   shows other sessions' relevant claims + recent decisions;
+   `trace claim --path <p>` (action=claim) announces your presence
+   until expiry — gate overlap warns, never blocks; session end
+   releases your claims.
 3. **Decide as you shape:** when you settle a project-shaping choice
    (skeleton, pages, contents, styles, architecture, auth, data model),
    record your own decision before building on it:

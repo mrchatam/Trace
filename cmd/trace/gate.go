@@ -22,6 +22,8 @@ func cmdGate(root string, args []string) int {
 	forWhat := fs.String("for", "edit", "gate moment: edit|done|export")
 	var paths stringList
 	fs.Var(&paths, "path", "project-relative path the action touches (repeatable)")
+	session := fs.String("session", "", "own session id (default: env/config; own claims do not warn)")
+	actor := fs.String("actor", "", "own actor (default: env/config)")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
@@ -45,8 +47,17 @@ func cmdGate(root string, args []string) int {
 		return exitFail
 	}
 	defer st.Close()
+	ident := sessionIdentity(root)
+	ownSession, ownActor := *session, *actor
+	if ownSession == "" {
+		ownSession = ident.SessionID
+	}
+	if ownActor == "" {
+		ownActor = ident.Actor
+	}
 	res, err := gate.Evaluate(context.Background(), st, gate.Input{
 		TaskID: *taskID, For: gf, Paths: []string(paths),
+		SessionID: ownSession, Actor: ownActor,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "gate: %v\n", err)
@@ -55,7 +66,7 @@ func cmdGate(root string, args []string) int {
 	_ = json.NewEncoder(os.Stdout).Encode(map[string]any{
 		"ok": res.Allowed, "allowed": res.Allowed, "for": res.For,
 		"task_id": res.TaskID, "violations": res.Violations,
-		"rules": res.Rules, "warnings": res.Warnings,
+		"rules": res.Rules, "warnings": res.Warnings, "claims": res.Claims,
 	})
 	if !res.Allowed {
 		return exitGateBlocked

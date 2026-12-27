@@ -27,6 +27,7 @@ type SeedDocument struct {
 	DecisionRelations        []SeedDecisionRelation        `json:"decision_relations,omitempty"`
 	DecisionObservedFiles    []SeedDecisionObservedFile    `json:"decision_observed_files,omitempty"`
 	Sessions                 []SeedSession                 `json:"sessions,omitempty"`
+	ActorClaims              []SeedActorClaim              `json:"actor_claims,omitempty"`
 	ExportedAtCommit         string                        `json:"exported_at_commit,omitempty"`
 	Transitions              []SeedTransition              `json:"transitions,omitempty"`
 	// Events is the flight-recorder history. Opt-in only
@@ -85,6 +86,21 @@ type SeedSession struct {
 	StartedAt       string `json:"started_at,omitempty"`
 	EndedAt         string `json:"ended_at,omitempty"`
 	Summary         string `json:"summary,omitempty"`
+}
+
+// SeedActorClaim is one active advisory presence claim (#139/#140).
+// Export carries only unexpired, unreleased claims so git sync of
+// trace/graph.json propagates who is working where; import drops
+// claims that expired in transit.
+type SeedActorClaim struct {
+	ID        string `json:"id"`
+	SessionID string `json:"session_id,omitempty"`
+	Actor     string `json:"actor,omitempty"`
+	TaskID    string `json:"task_id,omitempty"`
+	Path      string `json:"path,omitempty"`
+	Note      string `json:"note,omitempty"`
+	ClaimedAt string `json:"claimed_at,omitempty"`
+	ExpiresAt string `json:"expires_at,omitempty"`
 }
 
 // SeedDecisionRelation is one typed decision->decision edge.
@@ -305,6 +321,20 @@ func BuildSeedDocument(ctx context.Context, st *store.Store, opts ExportOpts) (S
 			ID: sess.ID, Actor: sess.Actor, Model: sess.Model,
 			ParentSessionID: sess.ParentSessionID, SpawnedBy: sess.SpawnedBy,
 			StartedAt: sess.StartedAt, EndedAt: sess.EndedAt, Summary: sess.Summary,
+		})
+	}
+
+	// Presence: active claims only — expired/released claims are
+	// history, not coordination signal, and stay out of graph.json.
+	activeClaims, err := New(st).ActiveClaims()
+	if err != nil {
+		return SeedDocument{}, err
+	}
+	for _, c := range activeClaims {
+		doc.ActorClaims = append(doc.ActorClaims, SeedActorClaim{
+			ID: c.ID, SessionID: c.SessionID, Actor: c.Actor,
+			TaskID: c.TaskID, Path: c.Path, Note: c.Note,
+			ClaimedAt: c.ClaimedAt, ExpiresAt: c.ExpiresAt,
 		})
 	}
 

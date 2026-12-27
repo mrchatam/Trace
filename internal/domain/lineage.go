@@ -92,6 +92,11 @@ func (s *Service) EndSession(id, actor, summary string) (store.Session, error) {
 	}); err != nil {
 		return store.Session{}, err
 	}
+	// Presence ends with the session: release its actor claims
+	// (#139/#140) so others stop seeing it as working here.
+	if _, err := s.ReleaseSessionClaims(id); err != nil {
+		return store.Session{}, err
+	}
 	return out, nil
 }
 

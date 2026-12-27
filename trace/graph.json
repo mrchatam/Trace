@@ -863,6 +863,25 @@
       "updated_at": "2026-12-27T03:00:55Z"
     },
     {
+      "id": "da2f45c7-0355-4993-b553-be313e0a39d1",
+      "short_id": "D30",
+      "title": "Concurrent actor claims are advisory presence",
+      "body": "#139 relevance-scoped other-actor view without context bloat; #140 live coordination answered with eventually-consistent presence instead of Tier-2 infrastructure until evidence demands more",
+      "layer": 2,
+      "rule": "Actor claims (task/path, session/actor, expiry; default 2h, max 168h, renew by re-claiming, session end releases) are advisory presence, never locks: gate warns on other sessions' overlapping claims and never blocks; trace actors / trace_decide action=actors is relevance-scoped (task/path/subsystem claims + recent governing decisions, unscoped = presence only); active claims ride seed/graph.json so git sync propagates presence, expired/released claims excluded and dropped on import; no daemon or forge dependency",
+      "decided_by": "agent:muse",
+      "session_id": "sess-loop10",
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "cmd/**",
+        "internal/domain/**",
+        "internal/gate/**"
+      ],
+      "created_at": "2026-12-27T03:22:09Z",
+      "updated_at": "2026-12-27T03:22:09Z"
+    },
+    {
       "id": "7a90df07-4763-467d-a235-c4bf146a9367",
       "short_id": "D20",
       "title": "Capture extraction proposes, never writes",
@@ -1965,6 +1984,12 @@
       "to_id": "b607e34c-2619-4c53-ab91-bd1e2d72451a",
       "kind": "depends_on",
       "created_at": "2026-12-27T01:53:22Z"
+    },
+    {
+      "from_id": "da2f45c7-0355-4993-b553-be313e0a39d1",
+      "to_id": "3cda47d7-0123-4fc1-bac0-20084ca3577b",
+      "kind": "depends_on",
+      "created_at": "2026-12-27T03:22:13Z"
     }
   ],
   "sessions": [
@@ -1974,9 +1999,16 @@
       "model": "claude",
       "started_at": "2026-12-27T01:53:19Z",
       "summary": "Loop 7 identity/lineage"
+    },
+    {
+      "id": "sess-loop10",
+      "actor": "agent:muse",
+      "started_at": "2026-12-27T03:22:09Z",
+      "ended_at": "2026-12-27T03:22:14.036124376Z",
+      "summary": "Loop10 done: claims/actors/gate/seed, D30"
     }
   ],
-  "exported_at_commit": "0766a9af748986671f731c24f61638772fea655a",
+  "exported_at_commit": "154429335c490f28331e0cd4c6da962fd5d7c561",
   "events": [
     {
       "id": "df9f8743-b6e7-45a9-8712-6dde6ff331af",
@@ -6067,6 +6099,109 @@
         "session_id": "",
         "spawned_by": "",
         "title": "Injection screening quarantine"
+      }
+    },
+    {
+      "id": "d8fac505-a63a-4658-9b66-e0ef5730e670",
+      "ts": "2026-12-27T03:22:09.467798811Z",
+      "type": "session.started",
+      "entity_type": "session",
+      "entity_id": "sess-loop10",
+      "payload": {
+        "actor": "agent:muse",
+        "model": "",
+        "parent_session_id": "",
+        "session_id": "sess-loop10",
+        "spawned_by": "",
+        "summary": "Loop10 actor coordination #139/#140"
+      }
+    },
+    {
+      "id": "190bf732-8aec-45be-88e3-433ccdb06ab4",
+      "ts": "2026-12-27T03:22:09.633961772Z",
+      "type": "actor.claimed",
+      "entity_type": "actor_claim",
+      "entity_id": "claim-dd58d475",
+      "payload": {
+        "actor": "agent:muse",
+        "claim_id": "claim-dd58d475",
+        "expires_at": "2026-12-27T05:22:09.538237865Z",
+        "note": "Loop10 coordination",
+        "path": "internal/domain/**",
+        "session_id": "sess-loop10",
+        "summary": "actor.claimed internal/domain/**",
+        "task_id": ""
+      }
+    },
+    {
+      "id": "70878d26-ff5d-4b45-a93c-319bfd67b069",
+      "ts": "2026-12-27T03:22:09.72568262Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "da2f45c7-0355-4993-b553-be313e0a39d1",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "rule": "Actor claims (task/path, session/actor, expiry; default 2h, max 168h, renew by re-claiming, session end releases) are advisory presence, never locks: gate warns on other sessions' overlapping claims and never blocks; trace actors / trace_decide action=actors is relevance-scoped (task/path/subsystem claims + recent governing decisions, unscoped = presence only); active claims ride seed/graph.json so git sync propagates presence, expired/released claims excluded and dropped on import; no daemon or forge dependency",
+        "session_id": "sess-loop10",
+        "spawned_by": "",
+        "title": "Concurrent actor claims are advisory presence"
+      }
+    },
+    {
+      "id": "76348571-fc40-4909-8196-f69f7665a65e",
+      "ts": "2026-12-27T03:22:13.906999573Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "da2f45c7-0355-4993-b553-be313e0a39d1",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "decided_by_model": "",
+        "kind": "depends_on",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "sess-loop10",
+        "spawned_by": "",
+        "title": "Concurrent actor claims are advisory presence",
+        "to": "3cda47d7-0123-4fc1-bac0-20084ca3577b",
+        "why": "claims/actors build on session lineage identity"
+      }
+    },
+    {
+      "id": "b125f807-03ec-4939-9b59-e6a065161c7d",
+      "ts": "2026-12-27T03:22:14.081876573Z",
+      "type": "session.ended",
+      "entity_type": "session",
+      "entity_id": "sess-loop10",
+      "payload": {
+        "actor": "agent:muse",
+        "parent_session_id": "",
+        "session_id": "sess-loop10",
+        "spawned_by": "",
+        "summary": "Loop10 done: claims/actors/gate/seed, D30"
+      }
+    },
+    {
+      "id": "9fdd7fa9-4037-4837-8664-cfa56e449324",
+      "ts": "2026-12-27T03:22:14.172470141Z",
+      "type": "actor.released",
+      "entity_type": "actor_claim",
+      "entity_id": "claim-dd58d475",
+      "payload": {
+        "actor": "agent:muse",
+        "claim_id": "claim-dd58d475",
+        "expires_at": "2026-12-27T05:22:09.538237865Z",
+        "note": "Loop10 coordination",
+        "path": "internal/domain/**",
+        "session_id": "sess-loop10",
+        "summary": "actor.released internal/domain/**",
+        "task_id": ""
       }
     }
   ]
