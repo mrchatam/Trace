@@ -63,6 +63,7 @@ var seedCollections = map[string][]string{
 	"scopes":                    {"id"},
 	"decision_reconsiderations": {"id"},
 	"sessions":                  {"id"},
+	"actor_claims":              {"id"},
 	"events":                    {"id"},
 	"links":                     {"rel", "from", "to", "from_id", "to_id"},
 	"decision_relations":        {"from_id", "to_id", "kind"},
@@ -74,7 +75,7 @@ var seedTopOrder = []string{
 	"version", "goals", "tasks", "decisions", "assumptions", "discoveries",
 	"plan_changes", "claims", "evidence", "links", "findings",
 	"alternatives", "scopes", "decision_reconsiderations",
-	"decision_relations", "decision_observed_files", "sessions",
+	"decision_relations", "decision_observed_files", "sessions", "actor_claims",
 	"exported_at_commit", "transitions", "events", "_merge_conflicts",
 }
 
@@ -89,7 +90,8 @@ var seedFieldOrder = []string{
 	"first_seen_at", "last_seen_at", "touch_count", "last_commit",
 	"last_source", "ts", "type", "entity_type", "entity_id", "payload",
 	"trigger", "status", "reason", "related_type", "related_id",
-	"reconsider_at", "task_id", "allow_done", "as_operator",
+	"reconsider_at", "task_id", "note", "claimed_at", "expires_at",
+	"allow_done", "as_operator",
 	"created_at", "updated_at",
 }
 

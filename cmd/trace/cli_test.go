@@ -987,7 +987,7 @@ func TestMigrateBackupAuthCLI(t *testing.T) {
 	out := captureStdout(t, func() int {
 		return run([]string{"-C", dir, "migrate", "status"})
 	})
-	if !strings.Contains(out, "embed_expected=35") || !strings.Contains(out, "max_applied=35") {
+	if !strings.Contains(out, "embed_expected=36") || !strings.Contains(out, "max_applied=36") {
 		t.Fatalf("migrate status: %q", out)
 	}
 

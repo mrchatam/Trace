@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/mrchatam/Trace/internal/store"
@@ -209,6 +210,23 @@ func (s *Service) importSeedDocumentBody(ctx context.Context, doc SeedDocument, 
 			ID: sess.ID, Actor: sess.Actor, Model: sess.Model,
 			ParentSessionID: sess.ParentSessionID, SpawnedBy: sess.SpawnedBy,
 			StartedAt: sess.StartedAt, EndedAt: sess.EndedAt, Summary: sess.Summary,
+		}); err != nil {
+			return err
+		}
+	}
+
+	for _, c := range doc.ActorClaims {
+		if c.ID == "" {
+			return &ErrValidation{Msg: "seed actor_claim requires id"}
+		}
+		// Presence that expired in transit is dropped, not revived.
+		if !claimActiveAt(store.ActorClaim{ExpiresAt: c.ExpiresAt}, time.Now().UTC()) {
+			continue
+		}
+		if _, err := s.store.UpsertActorClaim(store.ActorClaim{
+			ID: c.ID, SessionID: c.SessionID, Actor: c.Actor,
+			TaskID: c.TaskID, Path: c.Path, Note: c.Note,
+			ClaimedAt: c.ClaimedAt, ExpiresAt: c.ExpiresAt,
 		}); err != nil {
 			return err
 		}

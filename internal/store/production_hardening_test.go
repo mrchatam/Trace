@@ -13,17 +13,17 @@ func TestMigrationStatusReportsEmbedMax(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MigrationStatus: %v", err)
 	}
-	if st.EmbedExpected != 35 {
-		t.Fatalf("EmbedExpected: got %d want 35", st.EmbedExpected)
+	if st.EmbedExpected != 36 {
+		t.Fatalf("EmbedExpected: got %d want 36", st.EmbedExpected)
 	}
-	if st.MaxApplied != 35 {
-		t.Fatalf("MaxApplied: got %d want 35", st.MaxApplied)
+	if st.MaxApplied != 36 {
+		t.Fatalf("MaxApplied: got %d want 36", st.MaxApplied)
 	}
 	if st.PendingCount != 0 {
 		t.Fatalf("PendingCount: got %d want 0", st.PendingCount)
 	}
-	if len(st.AppliedVersions) != 35 {
-		t.Fatalf("AppliedVersions len: got %d want 35", len(st.AppliedVersions))
+	if len(st.AppliedVersions) != 36 {
+		t.Fatalf("AppliedVersions len: got %d want 36", len(st.AppliedVersions))
 	}
 	for i, v := range st.AppliedVersions {
 		if v != i+1 {

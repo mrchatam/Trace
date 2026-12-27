@@ -327,6 +327,21 @@ Child agents: parent exports TRACE_PARENT_SESSION_ID=<its session> and
 TRACE_SPAWNED_BY=agent:<parent> before spawning.`,
 	"whoami": `usage: trace whoami [--json]
 Show effective actor/model/session lineage (env > config).`,
+	"actors": `usage: trace actors [--for <path>] [--task <ref>] [--since 168h] [--session <id>] [--json]
+Relevance-scoped other-actor view: active claims overlapping the
+path/task or its subsystem (top-two-segment directory), grouped by
+session with lineage, plus recent decisions governing the path.
+Unscoped: presence only (all active claims). Own session excluded
+(env/config identity, or --session).`,
+	"claim": `usage: trace claim --path <path-or-glob> [--task <ref>] [--ttl 2h] [--note <text>] [--json]
+       trace claim list [--all] [--json]
+       trace claim release <claim-id> [--json]
+Advisory presence claim with expiry (default 2h, max 168h): other
+sessions' gates warn on overlap, never block. Claiming the same
+task+path again renews. Identity defaults from TRACE_SESSION_ID /
+config. Session end releases the session's claims.`,
+	"claim list":    `usage: trace claim list [--all] [--json]`,
+	"claim release": `usage: trace claim release <claim-id> [--session <id>] [--json]`,
 	"version": `usage: trace version
 Print build identity (version[+commit]).`,
 }
@@ -338,7 +353,7 @@ Print build identity (version[+commit]).`,
 var helpDispatchers = map[string]bool{
 	"install": true, "auth": true, "seed": true, "graph": true,
 	"impact": true, "review": true, "migrate": true, "config": true,
-	"decisions": true, "session": true,
+	"decisions": true, "session": true, "claim": true,
 }
 
 // helpRequest reports whether cmd+args is a help request in command

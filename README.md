@@ -88,6 +88,21 @@ per-agent signing was evaluated and rejected for now — a key held by
 the agent process itself proves nothing the claim doesn't. Only
 user-authority actions are cryptographically enforced (above).
 
+**Concurrent actors** (#139/#140): presence is advisory, never a
+lock. `trace claim --path internal/gate/** [--task T<n>] [--ttl 2h]`
+(MCP `trace_decide action=claim`) announces what this session is
+working on until expiry (renew by claiming again; `trace session
+end` releases; `trace claim list|release` manages). Another
+session's gate over an overlapping task/path warns with the claim
+and never blocks on it. `trace actors --for <path>` (action=actors)
+is the relevance-scoped other-actor view: overlapping/subsystem
+claims grouped by session with lineage, plus recent decisions
+governing that path — never a dump of all activity; unscoped it is
+presence only. Active claims ride `trace/graph.json` seed export,
+so normal git sync propagates presence between checkouts; expired
+claims are excluded and dropped on import. No daemon, no forge
+dependency — live coordination stays opt-in presence (#140).
+
 ## Install
 
 CGO, honestly: the **`trace` binary requires CGO** (`CGO_ENABLED=1` plus a

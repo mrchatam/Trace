@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -16,7 +17,7 @@ import (
 // identity: "user"/"user:<name>" claims the user, anything else is an agent.
 type DecideInput struct {
 	Project         string          `json:"project,omitempty" jsonschema:"optional project root override"`
-	Action          string          `json:"action" jsonschema:"decide|propose|supersede|accept|reject|reconfirm|retire|relayer|relate|unrelate|retype|tree|sweep|lineage|session_start|session_end|session_show"`
+	Action          string          `json:"action" jsonschema:"decide|propose|supersede|accept|reject|reconfirm|retire|relayer|relate|unrelate|retype|tree|sweep|lineage|session_start|session_end|session_show|claim|claim_release|claims|actors"`
 	DecisionID      string          `json:"decision_id,omitempty" jsonschema:"target decision (propose/supersede) or proposal (accept/reject/reconfirm); ref: short id D<n>, UUID, UUID prefix >=6 chars, or exact title"`
 	Title           string          `json:"title,omitempty" jsonschema:"decision title (decide; successor title for propose/supersede)"`
 	Rule            string          `json:"rule,omitempty" jsonschema:"enforceable rule statement"`
@@ -34,6 +35,12 @@ type DecideInput struct {
 	SpawnedBy       string          `json:"spawned_by,omitempty" jsonschema:"actor that spawned this session"`
 	Actor           string          `json:"actor,omitempty" jsonschema:"claimed actor: user[:name] | agent[:name] (default: .trace/config.json actor)"`
 	Propose         bool            `json:"propose,omitempty" jsonschema:"record as proposal instead of accepted (action=decide)"`
+	TaskID          string          `json:"task_id,omitempty" jsonschema:"task ref (action=claim|actors)"`
+	Path            string          `json:"path,omitempty" jsonschema:"project-relative path or glob (action=claim: claimed path; action=actors: relevance scope)"`
+	ClaimID         string          `json:"claim_id,omitempty" jsonschema:"actor claim id (action=claim_release)"`
+	Note            string          `json:"note,omitempty" jsonschema:"claim note for other actors (action=claim)"`
+	TTLMinutes      *float64        `json:"ttl_minutes,omitempty" jsonschema:"claim lifetime minutes (action=claim; default 120, max 10080)"`
+	SinceHours      *float64        `json:"since_hours,omitempty" jsonschema:"recent-decisions window hours (action=actors; default 168)"`
 	Proof           string          `json:"proof,omitempty" jsonschema:"base64 ed25519 user signature for user-authority actions when identity is enforced (user_public_key configured); omit when the server holds the key via TRACE_USER_KEY"`
 }
 
@@ -257,6 +264,59 @@ func (s *Server) toolDecide(ctx context.Context, _ *sdkmcp.CallToolRequest, in D
 			return nil, nil, wrapToolErr("trace_decide", err)
 		}
 		out = map[string]any{"ok": true, "lineage": out2}
+	case "claim", "claim_release", "claims", "actors":
+		cfg, _, err := config.Load(abs)
+		if err != nil {
+			return nil, nil, fmt.Errorf("trace_decide: %w", err)
+		}
+		ident := cfg.ResolveSessionIdentity()
+		pick := func(a, b string) string {
+			if a != "" {
+				return a
+			}
+			return b
+		}
+		sessionID, actor := pick(in.SessionID, ident.SessionID), pick(in.Actor, ident.Actor)
+		switch in.Action {
+		case "claim":
+			var ttl time.Duration
+			if in.TTLMinutes != nil {
+				ttl = time.Duration(*in.TTLMinutes * float64(time.Minute))
+			}
+			res, err := svc.ClaimWork(domain.ClaimWorkInput{
+				SessionID: sessionID, Actor: actor, TaskID: in.TaskID,
+				Path: in.Path, Note: in.Note, TTL: ttl,
+			})
+			if err != nil {
+				return nil, nil, wrapToolErr("trace_decide", err)
+			}
+			out = map[string]any{"ok": true, "claim_result": res}
+		case "claim_release":
+			c, err := svc.ReleaseClaim(in.ClaimID, sessionID)
+			if err != nil {
+				return nil, nil, wrapToolErr("trace_decide", err)
+			}
+			out = map[string]any{"ok": true, "claim": c}
+		case "claims":
+			claims, err := svc.ActiveClaims()
+			if err != nil {
+				return nil, nil, wrapToolErr("trace_decide", err)
+			}
+			out = map[string]any{"ok": true, "claims": claims, "count": len(claims)}
+		case "actors":
+			var window time.Duration
+			if in.SinceHours != nil {
+				window = time.Duration(*in.SinceHours * float64(time.Hour))
+			}
+			res, err := svc.Actors(domain.ActorsInput{
+				Path: in.Path, TaskID: in.TaskID,
+				ExcludeSession: sessionID, ExcludeActor: actor, Window: window,
+			})
+			if err != nil {
+				return nil, nil, wrapToolErr("trace_decide", err)
+			}
+			out = map[string]any{"ok": true, "actors_result": res}
+		}
 	default:
 		return nil, nil, fmt.Errorf("trace_decide: action %q must be %s", in.Action, join(decideActions))
 	}
