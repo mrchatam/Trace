@@ -55,7 +55,7 @@ func cmdConfigSet(abs string, args []string) int {
 		rest = append(rest, a)
 	}
 	if len(rest) != 2 {
-		fmt.Fprintf(os.Stderr, "usage: trace config set <actor|default_model|default_applies_to|default_authority|enforce|session_id|parent_session_id|spawned_by> <value> (empty value '' clears; see trace config --help)\n")
+		fmt.Fprintf(os.Stderr, "usage: trace config set <actor|default_model|default_applies_to|default_authority|enforce|session_id|parent_session_id|spawned_by|timeline_retention_days|timeline_keep_events> <value> (empty value '' clears; see trace config --help)\n")
 		return exitUsage
 	}
 	cfg, err := config.SetField(abs, rest[0], rest[1])
@@ -63,7 +63,7 @@ func cmdConfigSet(abs string, args []string) int {
 		fmt.Fprintf(os.Stderr, "%v\n", err)
 		// Unknown field / bad list is usage; invalid existing file or
 		// invalid value names the file/field and is operational.
-		if strings.Contains(err.Error(), "unknown field") || strings.Contains(err.Error(), "empty entry") {
+		if strings.Contains(err.Error(), "unknown field") || strings.Contains(err.Error(), "empty entry") || strings.Contains(err.Error(), "non-negative integer") {
 			return exitUsage
 		}
 		return exitFail
@@ -115,6 +115,11 @@ func printConfig(abs string, cfg config.Config, exists, asJSON bool) int {
 		identity = "enforced (user_public_key set)"
 	}
 	fmt.Printf("user_identity: %s\n", identity)
+	retention := "(unset — timeline compact needs --before/--keep)"
+	if cfg.TimelineRetentionDays > 0 || cfg.TimelineKeepEvents > 0 {
+		retention = fmt.Sprintf("retention_days=%d keep_events=%d (0 = unset; both set = union)", cfg.TimelineRetentionDays, cfg.TimelineKeepEvents)
+	}
+	fmt.Printf("timeline_retention: %s\n", retention)
 	ident := cfg.ResolveSessionIdentity()
 	fmt.Printf("session_id: %s\nparent_session_id: %s\nspawned_by: %s\n", orUnset(ident.SessionID), orUnset(ident.ParentSessionID), orUnset(ident.SpawnedBy))
 	return exitOK

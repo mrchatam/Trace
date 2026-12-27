@@ -310,7 +310,13 @@ from .trace/config.json actor when set (see trace config). Explicit
 reporting only — Trace does not capture transcripts/tool calls itself.`,
 	"timeline": `usage: trace timeline [--task <ref>]
          [--entity-type <t> --entity-id <ref>] [--limit N] [--json]
-Flight-recorder history in insertion order.`,
+       trace timeline compact [--before YYYY-MM-DD|--keep N]
+         [--dry-run] [--json]
+Flight-recorder history in insertion order. compact folds old
+non-governance events into per-entity timeline.compacted summaries
+and collapses identical duplicates; decision/governance events are
+never deleted. No flag = config retention policy
+(timeline_retention_days/timeline_keep_events, both = union).`,
 	"config": `usage: trace config [--json]
        trace config set <field> <value>
 Show or set capture defaults in .trace/config.json:
@@ -321,10 +327,14 @@ Show or set capture defaults in .trace/config.json:
   default_model      model/agent provenance for new decisions (empty clears)
   default_authority  user|agent|provisional (empty clears)
   enforce            off|warn|strict (empty clears)
+  timeline_retention_days  compact policy: summarize non-governance
+                     events older than N days (0/empty clears)
+  timeline_keep_events     compact policy: keep newest N
+                     non-governance events (0/empty clears)
 Explicit flags win over config; config wins over built-in defaults.
 Example: trace config set actor agent:claude`,
 	"config set": `usage: trace config set <field> <value>
-field: actor|default_model|default_applies_to|default_authority|enforce
+field: actor|default_model|default_applies_to|default_authority|enforce|timeline_retention_days|timeline_keep_events
 default_applies_to takes a comma-separated glob list; an empty value
 ('') clears any field. Creates .trace/config.json if needed.`,
 	"session": `usage: trace session start [--id <id>] [--actor <a>] [--model <m>]

@@ -118,3 +118,35 @@ func TestApplyDefaultsPrecedence(t *testing.T) {
 		t.Fatalf("record actor explicit = %q", got)
 	}
 }
+
+func TestTimelineRetentionConfig(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := config.SetField(dir, "timeline_retention_days", "90"); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.SetField(dir, "timeline_keep_events", "500")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.TimelineRetentionDays != 90 || cfg.TimelineKeepEvents != 500 {
+		t.Fatalf("retention set: %+v", cfg)
+	}
+	loaded, _, err := config.Load(dir)
+	if err != nil || loaded.TimelineRetentionDays != 90 || loaded.TimelineKeepEvents != 500 {
+		t.Fatalf("retention load: %+v err=%v", loaded, err)
+	}
+	if _, err := config.SetField(dir, "timeline_keep_events", "-1"); err == nil {
+		t.Fatal("negative keep accepted")
+	}
+	if _, err := config.SetField(dir, "timeline_retention_days", "soon"); err == nil {
+		t.Fatal("non-integer retention accepted")
+	}
+	cfg, err = config.SetField(dir, "timeline_retention_days", "")
+	if err != nil || cfg.TimelineRetentionDays != 0 || cfg.TimelineKeepEvents != 500 {
+		t.Fatalf("retention clear preserves other: %+v err=%v", cfg, err)
+	}
+	writeTraceConfig(t, dir, `{"timeline_keep_events":-2}`)
+	if _, _, err := config.Load(dir); err == nil || !strings.Contains(err.Error(), "timeline_keep_events") {
+		t.Fatalf("negative in file: %v", err)
+	}
+}

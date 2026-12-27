@@ -59,7 +59,9 @@ type Task struct {
 	LastVerifiedAt *string
 }
 
-// Event is an append-only history row (DR-EVT). No update/delete API.
+// Event is an append-only history row (DR-EVT). No update API; the
+// sole delete path is timeline compaction (DeleteEvents), which the
+// domain layer restricts to non-governance recorder events.
 type Event struct {
 	ID          string
 	TS          string
@@ -248,7 +250,8 @@ func (s *Store) GetTask(id string) (Task, error) {
 }
 
 // AppendEvent inserts an event. Empty ID/TS/PayloadJSON get defaults.
-// There is no Update/Delete for events.
+// There is no Update for events; DeleteEvents exists only for
+// timeline compaction.
 func (s *Store) AppendEvent(e Event) (Event, error) {
 	if e.ID == "" {
 		e.ID = uuid.NewString()
@@ -333,6 +336,28 @@ func (s *Store) EventExists(id string) (bool, error) {
 		return false, fmt.Errorf("store: event exists: %w", err)
 	}
 	return n > 0, nil
+}
+
+// DeleteEvents removes events by id and returns how many rows went.
+// This is the ONLY event delete in the store, existing solely for
+// domain.CompactTimeline, which never passes decision/governance
+// event ids (that invariant is enforced and tested in the domain
+// layer, not here). Callers run it inside WithTx together with the
+// summary-event appends so compaction is atomic.
+func (s *Store) DeleteEvents(ids []string) (int, error) {
+	deleted := 0
+	for _, id := range ids {
+		res, err := s.db.Exec(`DELETE FROM events WHERE id = ?`, id)
+		if err != nil {
+			return deleted, fmt.Errorf("store: delete event %s: %w", id, err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return deleted, fmt.Errorf("store: delete event %s: %w", id, err)
+		}
+		deleted += int(n)
+	}
+	return deleted, nil
 }
 
 func scanEvents(rows *sql.Rows) ([]Event, error) {

@@ -286,6 +286,15 @@ Commands:
                         most recent across the project (default 50, cap 500).
                         Every command accepts --json; where JSON is already
                         the default output it is a no-op.
+  timeline compact [--before YYYY-MM-DD|--keep N] [--dry-run] [--json]
+                        Fold old non-governance recorder events into
+                        per-entity timeline.compacted summaries (counts by
+                        type + covered range) and collapse identical
+                        duplicates to the first occurrence. Decision/
+                        governance events are NEVER deleted. No flag =
+                        retention policy from config
+                        (timeline_retention_days/timeline_keep_events);
+                        neither flag nor policy is a usage error.
   search <query> [--limit N] [--kind decision|task|symbol|all]
                         Decisions-first full-text search (decisions rank
                         above code symbols; --kind symbol for code lookup);
