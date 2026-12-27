@@ -1,5 +1,6 @@
 # Trace local store (never commit)
-.trace/
+.trace/*
+!.trace/config.json
 /trace.db
 
 # Build artifacts
