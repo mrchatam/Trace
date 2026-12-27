@@ -829,6 +829,24 @@
       "updated_at": "2026-12-27T01:53:19Z"
     },
     {
+      "id": "1c911b65-ffc8-4140-9d74-8789264e5c35",
+      "short_id": "D28",
+      "title": "Semantic merge driver for graph.json",
+      "body": "Multi-agent branches conflict textually on canonical seed; #138. Dogfood: simulated branches on real graph.json merged clean, D99 collision renumbered D100, events unioned",
+      "layer": 2,
+      "rule": "trace/graph.json merges semantically by entity id/field via trace merge-driver; governance conflicts (same-field, supersede-vs-edit) are never auto-picked and surface as _merge_conflicts",
+      "decided_by": "agent:loop8",
+      "decided_by_model": "claude",
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "internal/domain/seed_merge_driver.go",
+        "trace/graph.json"
+      ],
+      "created_at": "2026-12-27T02:28:05Z",
+      "updated_at": "2026-12-27T02:28:08Z"
+    },
+    {
       "id": "7a90df07-4763-467d-a235-c4bf146a9367",
       "short_id": "D20",
       "title": "Capture extraction proposes, never writes",
@@ -1942,7 +1960,7 @@
       "summary": "Loop 7 identity/lineage"
     }
   ],
-  "exported_at_commit": "58f255583aad52c0300eca499593f714e8cbbd11",
+  "exported_at_commit": "de70b35a392e4bf9413a0debe7a5239b384aaf42",
   "events": [
     {
       "id": "df9f8743-b6e7-45a9-8712-6dde6ff331af",
@@ -5972,6 +5990,48 @@
         "title": "Spawn lineage is claimed provenance",
         "to": "a598a893-4b55-4996-810c-540aff8be760",
         "why": "lineage claim model extends identity decision"
+      }
+    },
+    {
+      "id": "d239f083-8b7d-4885-8a84-7a5107a53296",
+      "ts": "2026-12-27T02:28:05.637032455Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "1c911b65-ffc8-4140-9d74-8789264e5c35",
+      "payload": {
+        "actor": "agent:loop8",
+        "authority": "agent",
+        "decided_by_model": "claude",
+        "layer": 0,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "rule": "trace/graph.json merges semantically by entity id/field via trace merge-driver; governance conflicts (same-field, supersede-vs-edit) are never auto-picked and surface as _merge_conflicts",
+        "session_id": "",
+        "spawned_by": "",
+        "title": "Semantic merge driver for graph.json"
+      }
+    },
+    {
+      "id": "3644e412-e5f8-41fc-ae88-1a56be88de06",
+      "ts": "2026-12-27T02:28:08.447484223Z",
+      "type": "decision.relayered",
+      "entity_type": "decision",
+      "entity_id": "1c911b65-ffc8-4140-9d74-8789264e5c35",
+      "payload": {
+        "actor": "agent:loop8",
+        "authority": "agent",
+        "decided_by_model": "claude",
+        "from_layer": 0,
+        "from_parent": "",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "",
+        "spawned_by": "",
+        "title": "Semantic merge driver for graph.json",
+        "to_layer": 2,
+        "to_parent": "",
+        "why": "implementation decision, not layer-0 skeleton"
       }
     }
   ]
