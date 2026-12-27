@@ -60,6 +60,8 @@ type SeedEntity struct {
 	Layer           int      `json:"layer,omitempty"`
 	Rule            string   `json:"rule,omitempty"`
 	DecidedBy       string   `json:"decided_by,omitempty"`
+	DecidedByModel  string   `json:"decided_by_model,omitempty"`
+	Confidence      float64  `json:"confidence,omitempty"`
 	ChangeAuthority string   `json:"change_authority,omitempty"`
 	Lifecycle       string   `json:"lifecycle,omitempty"`
 	SupersededByID  string   `json:"superseded_by_id,omitempty"`
@@ -251,7 +253,7 @@ func BuildSeedDocument(ctx context.Context, st *store.Store, opts ExportOpts) (S
 		doc.Decisions = append(doc.Decisions, SeedEntity{
 			ID: d.ID, ShortID: d.ShortID, Title: d.Title, Body: d.Body,
 			ParentID: d.ParentID, Layer: d.Layer, Rule: d.Rule,
-			DecidedBy: d.DecidedBy, ChangeAuthority: d.ChangeAuthority,
+			DecidedBy: d.DecidedBy, DecidedByModel: d.DecidedByModel, Confidence: d.Confidence, ChangeAuthority: d.ChangeAuthority,
 			Lifecycle: d.Lifecycle, SupersededByID: d.SupersededByID,
 			NeedsReview: d.NeedsReview, AppliesTo: scopesByDecision[d.ID], CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt,
 		})

@@ -28,6 +28,7 @@ type Decision struct {
 	Layer           int
 	Rule            string
 	DecidedBy       string
+	DecidedByModel  string // model/agent that produced it (#49), optional
 	ChangeAuthority string
 	Lifecycle       string
 	SupersededByID  string
@@ -172,8 +173,8 @@ func (s *Store) upsertDecision(d Decision) (Decision, error) {
 
 	_, err = s.db.Exec(`
 		INSERT INTO decisions(id, short_id, title, body, source_type, confidence, status, created_at, updated_at, last_verified_at,
-			parent_id, layer, rule, decided_by, change_authority, lifecycle, superseded_by_id, needs_review)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			parent_id, layer, rule, decided_by, decided_by_model, change_authority, lifecycle, superseded_by_id, needs_review)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			short_id = CASE WHEN decisions.short_id IS NULL OR decisions.short_id = '' THEN excluded.short_id ELSE decisions.short_id END,
 			title = excluded.title,
@@ -187,12 +188,13 @@ func (s *Store) upsertDecision(d Decision) (Decision, error) {
 			layer = excluded.layer,
 			rule = excluded.rule,
 			decided_by = excluded.decided_by,
+			decided_by_model = excluded.decided_by_model,
 			change_authority = excluded.change_authority,
 			lifecycle = excluded.lifecycle,
 			superseded_by_id = excluded.superseded_by_id,
 			needs_review = excluded.needs_review
 	`, d.ID, d.ShortID, d.Title, d.Body, d.SourceType, d.Confidence, d.Status, d.CreatedAt, d.UpdatedAt, nullStr(d.LastVerifiedAt),
-		nullIfEmpty(d.ParentID), d.Layer, d.Rule, d.DecidedBy, d.ChangeAuthority, d.Lifecycle,
+		nullIfEmpty(d.ParentID), d.Layer, d.Rule, d.DecidedBy, d.DecidedByModel, d.ChangeAuthority, d.Lifecycle,
 		nullIfEmpty(d.SupersededByID), needsReview)
 	if err != nil {
 		return Decision{}, fmt.Errorf("store: upsert decision: %w", err)

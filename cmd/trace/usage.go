@@ -289,12 +289,13 @@ Show or set capture defaults in .trace/config.json:
                      (e.g. agent:claude, user:ali; empty clears)
   default_applies_to comma-separated path globs for new decisions
                      (e.g. 'cmd/**,internal/**'; empty clears)
+  default_model      model/agent provenance for new decisions (empty clears)
   default_authority  user|agent|provisional (empty clears)
   enforce            off|warn|strict (empty clears)
 Explicit flags win over config; config wins over built-in defaults.
 Example: trace config set actor agent:claude`,
 	"config set": `usage: trace config set <field> <value>
-field: actor|default_applies_to|default_authority|enforce
+field: actor|default_model|default_applies_to|default_authority|enforce
 default_applies_to takes a comma-separated glob list; an empty value
 ('') clears any field. Creates .trace/config.json if needed.`,
 	"version": `usage: trace version

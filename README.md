@@ -182,6 +182,7 @@ config is an error naming the file/field, never silently ignored.
 
 ```bash
 trace config set actor agent:claude
+trace config set default_model claude-sonnet-4.5  # decision provenance (#49); --model/--confidence override per decision
 trace config set default_applies_to 'cmd/**,internal/**'
 trace config set default_authority agent   # user|agent|provisional
 trace config                               # effective config + path

@@ -110,7 +110,7 @@ Commands:
                         Set a capture default (empty value clears):
                         actor (decide/add decision/record claimed actor),
                         default_applies_to (comma-separated globs),
-                        default_authority (user|agent|provisional),
+                        default_model, default_authority (user|agent|provisional),
                         enforce (off|warn|strict; default off).
                         Explicit flags win over config, config over
                         built-in defaults. Invalid config is an error
