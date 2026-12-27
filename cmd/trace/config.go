@@ -55,7 +55,7 @@ func cmdConfigSet(abs string, args []string) int {
 		rest = append(rest, a)
 	}
 	if len(rest) != 2 {
-		fmt.Fprintf(os.Stderr, "usage: trace config set <actor|default_model|default_applies_to|default_authority|enforce> <value> (empty value '' clears; see trace config --help)\n")
+		fmt.Fprintf(os.Stderr, "usage: trace config set <actor|default_model|default_applies_to|default_authority|enforce|session_id|parent_session_id|spawned_by> <value> (empty value '' clears; see trace config --help)\n")
 		return exitUsage
 	}
 	cfg, err := config.SetField(abs, rest[0], rest[1])
@@ -115,6 +115,8 @@ func printConfig(abs string, cfg config.Config, exists, asJSON bool) int {
 		identity = "enforced (user_public_key set)"
 	}
 	fmt.Printf("user_identity: %s\n", identity)
+	ident := cfg.ResolveSessionIdentity()
+	fmt.Printf("session_id: %s\nparent_session_id: %s\nspawned_by: %s\n", orUnset(ident.SessionID), orUnset(ident.ParentSessionID), orUnset(ident.SpawnedBy))
 	return exitOK
 }
 

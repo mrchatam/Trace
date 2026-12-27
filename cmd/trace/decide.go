@@ -113,8 +113,8 @@ func printDecision(v domain.DecisionView, asJSON bool) int {
 	if len(v.AppliesTo) > 0 {
 		fmt.Printf("  applies_to: %s\n", strings.Join(v.AppliesTo, ", "))
 	}
-	if v.DecidedByModel != "" || v.Confidence > 0 {
-		fmt.Printf("  provenance: model=%s confidence=%.2f\n", v.DecidedByModel, v.Confidence)
+	if v.DecidedByModel != "" || v.Confidence > 0 || v.SessionID != "" {
+		fmt.Printf("  provenance: model=%s confidence=%.2f session=%s spawned_by=%s\n", v.DecidedByModel, v.Confidence, v.SessionID, v.SpawnedBy)
 	}
 	if v.NeedsReview {
 		fmt.Printf("  ⚠ needs_review\n")
@@ -136,6 +136,9 @@ func cmdDecide(root string, args []string) int {
 	by := fs.String("by", "", "claimed actor: user[:name] | agent[:name]")
 	model := fs.String("model", "", "model/agent provenance (default: config default_model)")
 	confidence := fs.Float64("confidence", -1, "provenance confidence 0..1")
+	session := fs.String("session", "", "session id lineage (default: TRACE_SESSION_ID/config)")
+	parentSession := fs.String("parent-session", "", "parent session id")
+	spawnedBy := fs.String("spawned-by", "", "actor that spawned this session")
 	propose := fs.Bool("propose", false, "record as proposal, not accepted")
 	fromFile := fs.String("from-file", "", "batch-capture decisions from a markdown file (## Title + - rule:/- why:/… fields; '-' = stdin; see trace decide --help)")
 	dryRun := fs.Bool("dry-run", false, "with --from-file: validate and show what would be created, write nothing")
@@ -145,7 +148,7 @@ func cmdDecide(root string, args []string) int {
 	fs.Var(&relations, "rel", "typed relation kind:decision-ref (short id D<n>, UUID/prefix, or exact title; repeatable)")
 	args = flagsFirst(args, map[string]bool{
 		"rule": true, "why": true, "parent": true, "layer": true,
-		"authority": true, "by": true, "model": true, "confidence": true, "applies-to": true, "rel": true,
+		"authority": true, "by": true, "model": true, "confidence": true, "applies-to": true, "rel": true, "session": true, "parent-session": true, "spawned-by": true,
 		"from-file": true,
 	})
 	if err := fs.Parse(args); err != nil {
@@ -168,7 +171,7 @@ func cmdDecide(root string, args []string) int {
 	}
 	in := domain.DecideInput{
 		Title: fs.Arg(0), Rule: *rule, Why: *why, ParentID: *parent,
-		Authority: *authority, AppliesTo: appliesTo, Actor: *by, Model: *model, Propose: *propose,
+		Authority: *authority, AppliesTo: appliesTo, Actor: *by, Model: *model, Propose: *propose, SessionID: *session, ParentSessionID: *parentSession, SpawnedBy: *spawnedBy,
 	}
 	if *layer >= 0 {
 		in.Layer = layer
@@ -191,6 +194,16 @@ func cmdDecide(root string, args []string) int {
 	in.Actor, in.Authority, in.AppliesTo = cfg.ApplyDecisionDefaults(in.Actor, in.Authority, in.AppliesTo)
 	if in.Model == "" {
 		in.Model = cfg.DefaultModel
+	}
+	ident := cfg.ResolveSessionIdentity()
+	if in.SessionID == "" {
+		in.SessionID = ident.SessionID
+	}
+	if in.ParentSessionID == "" {
+		in.ParentSessionID = ident.ParentSessionID
+	}
+	if in.SpawnedBy == "" {
+		in.SpawnedBy = ident.SpawnedBy
 	}
 	in.Proof = signUserAction(root, domain.UserAction{
 		Action: "decide", Actor: in.Actor, Title: in.Title, Rule: in.Rule, Why: in.Why,
@@ -298,6 +311,8 @@ func cmdDecisions(root string, args []string) int {
 			return cmdDecisionConflicts(root, args[1:])
 		case "sweep":
 			return cmdDecisionSweep(root, args[1:])
+		case "lineage":
+			return cmdSessionLineage(root, args[1:])
 		case "export-files":
 			return cmdDecisionsExportFiles(root, args[1:])
 		case "import-files":
@@ -583,12 +598,15 @@ func cmdChange(root string, args []string, propose bool) int {
 	by := fs.String("by", "", "claimed actor: user[:name] | agent[:name]")
 	model := fs.String("model", "", "model/agent provenance (default: config default_model)")
 	confidence := fs.Float64("confidence", -1, "provenance confidence 0..1")
+	session := fs.String("session", "", "session id lineage")
+	parentSession := fs.String("parent-session", "", "parent session id")
+	spawnedBy := fs.String("spawned-by", "", "actor that spawned this session")
 	asJSON := fs.Bool("json", false, "JSON output")
 	var appliesTo stringListFlag
 	fs.Var(&appliesTo, "applies-to", "successor path glob (repeatable; default: inherit)")
 	args = flagsFirst(args, map[string]bool{
 		"title": true, "rule": true, "why": true, "trigger": true,
-		"authority": true, "by": true, "model": true, "confidence": true, "applies-to": true,
+		"authority": true, "by": true, "model": true, "confidence": true, "applies-to": true, "session": true, "parent-session": true, "spawned-by": true,
 	})
 	if err := fs.Parse(args); err != nil || fs.NArg() != 1 {
 		fmt.Fprintf(os.Stderr, "usage: trace %s <decision-id> --why \"…\" [--title …] [--rule …] [--by <actor>] [--json]\n", name)
@@ -596,7 +614,7 @@ func cmdChange(root string, args []string, propose bool) int {
 	}
 	in := domain.ChangeInput{
 		DecisionID: fs.Arg(0), Title: *title, Rule: *rule, Why: *why,
-		Trigger: *trigger, Authority: *authority, Actor: *by, Model: *model,
+		Trigger: *trigger, Authority: *authority, Actor: *by, Model: *model, SessionID: *session, ParentSessionID: *parentSession, SpawnedBy: *spawnedBy,
 	}
 	if len(appliesTo) > 0 {
 		in.AppliesTo = appliesTo
@@ -604,8 +622,20 @@ func cmdChange(root string, args []string, propose bool) int {
 	if *confidence >= 0 {
 		in.Confidence = confidence
 	}
-	if cfg, code := loadCaptureConfig(root, name); code == exitOK && in.Model == "" {
-		in.Model = cfg.DefaultModel
+	if cfg, code := loadCaptureConfig(root, name); code == exitOK {
+		if in.Model == "" {
+			in.Model = cfg.DefaultModel
+		}
+		ident := cfg.ResolveSessionIdentity()
+		if in.SessionID == "" {
+			in.SessionID = ident.SessionID
+		}
+		if in.ParentSessionID == "" {
+			in.ParentSessionID = ident.ParentSessionID
+		}
+		if in.SpawnedBy == "" {
+			in.SpawnedBy = ident.SpawnedBy
+		}
 	}
 	if !propose {
 		in.Proof = signUserAction(root, domain.UserAction{

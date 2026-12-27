@@ -46,6 +46,11 @@ type Config struct {
 	// transparent CLI signing (default ~/.config/trace/user.key,
 	// TRACE_USER_KEY env wins). Never commit the private key.
 	UserKeyPath string `json:"user_key_path,omitempty"`
+	// Session lineage (#137): this checkout/agent session identity.
+	// Env TRACE_SESSION_ID / TRACE_PARENT_SESSION_ID / TRACE_SPAWNED_BY win.
+	SessionID       string `json:"session_id,omitempty"`
+	ParentSessionID string `json:"parent_session_id,omitempty"`
+	SpawnedBy       string `json:"spawned_by,omitempty"`
 }
 
 // Path returns the config file path for a project root.
@@ -73,7 +78,7 @@ func Load(projectRoot string) (cfg Config, exists bool, err error) {
 		if errors.As(err, &syn) {
 			return Config{}, true, fmt.Errorf("config: %s: malformed JSON: %v", path, err)
 		}
-		return Config{}, true, fmt.Errorf("config: %s: %v (fields: actor, default_model, default_applies_to, default_authority, enforce, user_public_key, user_key_path)", path, err)
+		return Config{}, true, fmt.Errorf("config: %s: %v (fields: actor, default_model, default_applies_to, default_authority, enforce, user_public_key, user_key_path, session_id, parent_session_id, spawned_by)", path, err)
 	}
 	if dec.More() {
 		return Config{}, true, fmt.Errorf("config: %s: trailing data after JSON object", path)
@@ -83,6 +88,9 @@ func Load(projectRoot string) (cfg Config, exists bool, err error) {
 	}
 	cfg.Actor = strings.TrimSpace(cfg.Actor)
 	cfg.DefaultModel = strings.TrimSpace(cfg.DefaultModel)
+	cfg.SessionID = strings.TrimSpace(cfg.SessionID)
+	cfg.ParentSessionID = strings.TrimSpace(cfg.ParentSessionID)
+	cfg.SpawnedBy = strings.TrimSpace(cfg.SpawnedBy)
 	cfg.Enforce = strings.ToLower(strings.TrimSpace(cfg.Enforce))
 	cfg.DefaultAuthority = strings.ToLower(strings.TrimSpace(cfg.DefaultAuthority))
 	for i := range cfg.DefaultAppliesTo {
@@ -160,6 +168,12 @@ func SetField(projectRoot, field, value string) (Config, error) {
 		cfg.UserPublicKey = value
 	case "user_key_path":
 		cfg.UserKeyPath = value
+	case "session_id":
+		cfg.SessionID = value
+	case "parent_session_id":
+		cfg.ParentSessionID = value
+	case "spawned_by":
+		cfg.SpawnedBy = value
 	case "default_applies_to":
 		cfg.DefaultAppliesTo = nil
 		if value != "" {
@@ -172,7 +186,7 @@ func SetField(projectRoot, field, value string) (Config, error) {
 			}
 		}
 	default:
-		return Config{}, fmt.Errorf("config: unknown field %q (want actor|default_model|default_applies_to|default_authority|enforce|user_public_key|user_key_path)", field)
+		return Config{}, fmt.Errorf("config: unknown field %q (want actor|default_model|default_applies_to|default_authority|enforce|user_public_key|user_key_path|session_id|parent_session_id|spawned_by)", field)
 	}
 	if err := Save(projectRoot, cfg); err != nil {
 		return Config{}, err
@@ -203,4 +217,31 @@ func (c Config) ApplyActorDefault(actor string) string {
 		return c.Actor
 	}
 	return actor
+}
+
+// SessionIdentity is the effective spawn lineage for this process.
+type SessionIdentity struct {
+	SessionID       string `json:"session_id,omitempty"`
+	ParentSessionID string `json:"parent_session_id,omitempty"`
+	SpawnedBy       string `json:"spawned_by,omitempty"`
+	Actor           string `json:"actor,omitempty"`
+	Model           string `json:"model,omitempty"`
+}
+
+// ResolveSessionIdentity: env wins over config (a parent harness
+// spawns a child with TRACE_SESSION_ID/TRACE_PARENT_SESSION_ID set;
+// config is the per-checkout fallback).
+func (c Config) ResolveSessionIdentity() SessionIdentity {
+	pick := func(env, cfg string) string {
+		if v := strings.TrimSpace(os.Getenv(env)); v != "" {
+			return v
+		}
+		return cfg
+	}
+	return SessionIdentity{
+		SessionID:       pick("TRACE_SESSION_ID", c.SessionID),
+		ParentSessionID: pick("TRACE_PARENT_SESSION_ID", c.ParentSessionID),
+		SpawnedBy:       pick("TRACE_SPAWNED_BY", c.SpawnedBy),
+		Actor:           c.Actor, Model: c.DefaultModel,
+	}
 }

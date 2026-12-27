@@ -23,7 +23,9 @@ func cmdRecord(root string, args []string) int {
 	entityType := fs.String("entity-type", "", "entity type (with --entity-id)")
 	entityID := fs.String("entity-id", "", "entity id (with --entity-type)")
 	actor := fs.String("actor", "", "who acted (agent/operator name)")
-	session := fs.String("session", "", "agent session id")
+	session := fs.String("session", "", "agent session id (default: TRACE_SESSION_ID/config)")
+	parentSession := fs.String("parent-session", "", "parent session id")
+	spawnedBy := fs.String("spawned-by", "", "actor that spawned this session")
 	summary := fs.String("summary", "", "one-line description")
 	payload := fs.String("payload", "", "JSON object with structured detail")
 	if err := fs.Parse(args); err != nil {
@@ -39,6 +41,16 @@ func cmdRecord(root string, args []string) int {
 		return code
 	}
 	*actor = cfg.ApplyActorDefault(*actor)
+	ident := cfg.ResolveSessionIdentity()
+	if *session == "" {
+		*session = ident.SessionID
+	}
+	if *parentSession == "" {
+		*parentSession = ident.ParentSessionID
+	}
+	if *spawnedBy == "" {
+		*spawnedBy = ident.SpawnedBy
+	}
 	abs, err := resolveRoot(root)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "record: %v\n", err)
@@ -53,13 +65,16 @@ func cmdRecord(root string, args []string) int {
 	svc := domain.New(st)
 
 	in := domain.RecordInput{
-		Type:       *typ,
-		TaskID:     *taskID,
-		EntityType: *entityType,
-		EntityID:   *entityID,
-		Actor:      *actor,
-		SessionID:  *session,
-		Summary:    *summary,
+		Type:            *typ,
+		TaskID:          *taskID,
+		EntityType:      *entityType,
+		EntityID:        *entityID,
+		Actor:           *actor,
+		SessionID:       *session,
+		ParentSessionID: *parentSession,
+		SpawnedBy:       *spawnedBy,
+		Model:           ident.Model,
+		Summary:         *summary,
 	}
 	if *payload != "" {
 		in.Payload = json.RawMessage(*payload)

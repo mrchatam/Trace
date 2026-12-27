@@ -303,6 +303,19 @@ Example: trace config set actor agent:claude`,
 field: actor|default_model|default_applies_to|default_authority|enforce
 default_applies_to takes a comma-separated glob list; an empty value
 ('') clears any field. Creates .trace/config.json if needed.`,
+	"session": `usage: trace session start [--id <id>] [--actor <a>] [--model <m>]
+         [--parent-session <id>] [--spawned-by <actor>] [--summary <text>] [--json]
+       trace session end [<session-id>] [--summary <text>] [--json]
+       trace session show <session-id> [--json]
+       trace session lineage <decision-ref> [--json]
+Spawn lineage: register this agent session and its parent/spawner so
+decisions/events answer which session/agent decided, in what chain.
+Defaults from TRACE_SESSION_ID/TRACE_PARENT_SESSION_ID/TRACE_SPAWNED_BY
+env, then .trace/config.json session_id/parent_session_id/spawned_by.
+Child agents: parent exports TRACE_PARENT_SESSION_ID=<its session> and
+TRACE_SPAWNED_BY=agent:<parent> before spawning.`,
+	"whoami": `usage: trace whoami [--json]
+Show effective actor/model/session lineage (env > config).`,
 	"version": `usage: trace version
 Print build identity (version[+commit]).`,
 }
@@ -314,7 +327,7 @@ Print build identity (version[+commit]).`,
 var helpDispatchers = map[string]bool{
 	"install": true, "auth": true, "seed": true, "graph": true,
 	"impact": true, "review": true, "migrate": true, "config": true,
-	"decisions": true,
+	"decisions": true, "session": true,
 }
 
 // helpRequest reports whether cmd+args is a help request in command
