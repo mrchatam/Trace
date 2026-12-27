@@ -920,6 +920,26 @@
       "updated_at": "2026-12-27T03:39:22Z"
     },
     {
+      "id": "c1490086-9fc1-415e-ab04-9dc533503f90",
+      "short_id": "D33",
+      "title": "Timeline compaction never touches governance",
+      "body": "#34-36 append-only recorder accretes noise burying history, but the decision record is the product and must be exempt forever",
+      "layer": 2,
+      "rule": "trace timeline compact [--before YYYY-MM-DD|--keep N] [--dry-run] folds old non-governance recorder events into per-entity timeline.compacted summaries (counts by type + covered range, ts=last covered) and collapses identical duplicates (type+entity+canonical payload) to first occurrence; decision/governance events (decision entity, decision.* type, review.result, assumption.invalidated, residual.status, links to/from a decision, prior summaries) are NEVER deleted; lone candidates stay; delete+summary is one transaction; no flag = config retention policy (timeline_retention_days/timeline_keep_events, union), neither = usage error; summaries are ordinary events so seed --include-events round-trips",
+      "decided_by": "agent:muse",
+      "session_id": "sess-loop13",
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "cmd/**",
+        "internal/config/**",
+        "internal/domain/**",
+        "internal/store/**"
+      ],
+      "created_at": "2026-12-27T03:43:52Z",
+      "updated_at": "2026-12-27T03:43:52Z"
+    },
+    {
       "id": "7a90df07-4763-467d-a235-c4bf146a9367",
       "short_id": "D20",
       "title": "Capture extraction proposes, never writes",
@@ -2054,9 +2074,14 @@
       "id": "sess-loop12",
       "actor": "agent:muse",
       "started_at": "2026-12-27T03:39:22Z"
+    },
+    {
+      "id": "sess-loop13",
+      "actor": "agent:muse",
+      "started_at": "2026-12-27T03:43:52Z"
     }
   ],
-  "exported_at_commit": "f6d351bf9c12aefe9937e4825ea2fc07b47be26e",
+  "exported_at_commit": "f7c84f0aa5b6eff71b92f9afb31920a538fa97c3",
   "events": [
     {
       "id": "df9f8743-b6e7-45a9-8712-6dde6ff331af",
@@ -6288,6 +6313,25 @@
         "session_id": "sess-loop12",
         "spawned_by": "",
         "title": "Staleness is advisory git/manifest evidence"
+      }
+    },
+    {
+      "id": "1feefa18-6409-440a-bdec-c27c11baa555",
+      "ts": "2026-12-27T03:43:52.323403266Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "c1490086-9fc1-415e-ab04-9dc533503f90",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "rule": "trace timeline compact [--before YYYY-MM-DD|--keep N] [--dry-run] folds old non-governance recorder events into per-entity timeline.compacted summaries (counts by type + covered range, ts=last covered) and collapses identical duplicates (type+entity+canonical payload) to first occurrence; decision/governance events (decision entity, decision.* type, review.result, assumption.invalidated, residual.status, links to/from a decision, prior summaries) are NEVER deleted; lone candidates stay; delete+summary is one transaction; no flag = config retention policy (timeline_retention_days/timeline_keep_events, union), neither = usage error; summaries are ordinary events so seed --include-events round-trips",
+        "session_id": "sess-loop13",
+        "spawned_by": "",
+        "title": "Timeline compaction never touches governance"
       }
     }
   ]

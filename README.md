@@ -200,6 +200,7 @@ trace rules --for app/admin/signup/page.tsx
 trace record --type tool.call --task <task-id> --actor my-agent --session s1 \
   --summary "read auth/session.go" --payload '{"tool":"read","path":"auth/session.go"}'
 trace timeline --task <task-id>
+trace timeline compact --dry-run --keep 500   # fold old recorder noise into summaries
 trace impact report --decision <decision-id>  # declared applies_to vs observed files
 
 trace gate --task <task-id> --for edit --path auth/session.go
@@ -208,6 +209,15 @@ trace search cookie
 trace context <task-id>
 trace why task <task-id>
 ```
+
+**Timeline compaction:** the recorder is append-only, so
+`trace timeline compact [--before YYYY-MM-DD|--keep N] [--dry-run]`
+folds old non-governance events into one `timeline.compacted`
+summary per entity (counts by type + covered range) and collapses
+identical duplicates to the first occurrence. Decision/governance
+events are never deleted. With no flag it applies the retention
+policy from `.trace/config.json` (`timeline_retention_days` /
+`timeline_keep_events`; both set = union) and refuses to guess one.
 
 **Observed affects:** when a `file.edited` record carries
 `path`/`paths` (plus optional `commit`), or an edit gate passes for

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -51,6 +52,14 @@ type Config struct {
 	SessionID       string `json:"session_id,omitempty"`
 	ParentSessionID string `json:"parent_session_id,omitempty"`
 	SpawnedBy       string `json:"spawned_by,omitempty"`
+	// TimelineRetentionDays / TimelineKeepEvents are the retention
+	// policy `trace timeline compact` applies when neither --before
+	// nor --keep is passed (#36): summarize non-governance events
+	// older than N days and/or beyond the newest N kept. 0 = unset.
+	// Both set = union. Decision/governance events are exempt
+	// regardless (domain.CompactTimeline).
+	TimelineRetentionDays int `json:"timeline_retention_days,omitempty"`
+	TimelineKeepEvents    int `json:"timeline_keep_events,omitempty"`
 }
 
 // Path returns the config file path for a project root.
@@ -78,7 +87,7 @@ func Load(projectRoot string) (cfg Config, exists bool, err error) {
 		if errors.As(err, &syn) {
 			return Config{}, true, fmt.Errorf("config: %s: malformed JSON: %v", path, err)
 		}
-		return Config{}, true, fmt.Errorf("config: %s: %v (fields: actor, default_model, default_applies_to, default_authority, enforce, user_public_key, user_key_path, session_id, parent_session_id, spawned_by)", path, err)
+		return Config{}, true, fmt.Errorf("config: %s: %v (fields: actor, default_model, default_applies_to, default_authority, enforce, user_public_key, user_key_path, session_id, parent_session_id, spawned_by, timeline_retention_days, timeline_keep_events)", path, err)
 	}
 	if dec.More() {
 		return Config{}, true, fmt.Errorf("config: %s: trailing data after JSON object", path)
@@ -115,6 +124,12 @@ func (c Config) validate(path string) error {
 		if err != nil || len(raw) != 32 {
 			return fmt.Errorf("config: %s: field \"user_public_key\": must be base64 ed25519 public key (32 bytes); see trace auth keygen", path)
 		}
+	}
+	if c.TimelineRetentionDays < 0 {
+		return fmt.Errorf("config: %s: field \"timeline_retention_days\": %d must be >= 0 (0 = unset)", path, c.TimelineRetentionDays)
+	}
+	if c.TimelineKeepEvents < 0 {
+		return fmt.Errorf("config: %s: field \"timeline_keep_events\": %d must be >= 0 (0 = unset)", path, c.TimelineKeepEvents)
 	}
 	for i, p := range c.DefaultAppliesTo {
 		if strings.TrimSpace(p) == "" {
@@ -174,6 +189,20 @@ func SetField(projectRoot, field, value string) (Config, error) {
 		cfg.ParentSessionID = value
 	case "spawned_by":
 		cfg.SpawnedBy = value
+	case "timeline_retention_days", "timeline_keep_events":
+		n := 0
+		if value != "" {
+			parsed, err := strconv.Atoi(value)
+			if err != nil || parsed < 0 {
+				return Config{}, fmt.Errorf("config: field %q: %q must be a non-negative integer (empty or 0 clears)", field, value)
+			}
+			n = parsed
+		}
+		if field == "timeline_retention_days" {
+			cfg.TimelineRetentionDays = n
+		} else {
+			cfg.TimelineKeepEvents = n
+		}
 	case "default_applies_to":
 		cfg.DefaultAppliesTo = nil
 		if value != "" {
@@ -186,7 +215,7 @@ func SetField(projectRoot, field, value string) (Config, error) {
 			}
 		}
 	default:
-		return Config{}, fmt.Errorf("config: unknown field %q (want actor|default_model|default_applies_to|default_authority|enforce|user_public_key|user_key_path|session_id|parent_session_id|spawned_by)", field)
+		return Config{}, fmt.Errorf("config: unknown field %q (want actor|default_model|default_applies_to|default_authority|enforce|user_public_key|user_key_path|session_id|parent_session_id|spawned_by|timeline_retention_days|timeline_keep_events)", field)
 	}
 	if err := Save(projectRoot, cfg); err != nil {
 		return Config{}, err
