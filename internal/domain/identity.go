@@ -51,7 +51,7 @@ import (
 // it represents an agent caller and only accepts an explicit
 // caller-supplied proof.
 type UserAction struct {
-	Action    string // decide|supersede|accept|reject|withdraw|retire|relayer|reconfirm|relate|unrelate|retype|seed-import
+	Action    string // decide|supersede|accept|reject|withdraw|retire|relayer|reconfirm|relate|unrelate|retype|rescope|seed-import
 	Actor     string
 	Target    string // resolved decision UUID (new decision's id for decide)
 	Title     string

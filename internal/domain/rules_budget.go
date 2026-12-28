@@ -89,10 +89,16 @@ func scopeSpecificityScore(patterns []string, path string) float64 {
 		if !store.MatchPathGlob(p, path) {
 			continue
 		}
+		// Scope specificity is weighted to rival layer: within the
+		// hook budget, a path-specific rule for the file being
+		// edited must beat a broad same-authority rule (benchmark
+		// v2 packet omitted idempotency/pagination rules for api
+		// paths while broad rules filled the budget). Always-keep
+		// core (layer 0/user/needs_review) is unaffected.
 		var score float64
 		switch {
 		case p == path:
-			score = 20
+			score = 30
 		case p == "**" || p == "*":
 			score = 2
 		default:
@@ -104,15 +110,15 @@ func scopeSpecificityScore(patterns []string, path string) float64 {
 				}
 				literal++
 			}
-			score = 6 + 3*float64(literal)
+			score = 10 + 4*float64(literal)
 			// A partly-literal filename glob (signup*) is more
 			// specific than a bare ** tail.
 			if last := segs[len(segs)-1]; strings.ContainsAny(last, "*?") &&
 				len(strings.Trim(last, "*?")) > 0 {
-				score += 3
+				score += 4
 			}
-			if score > 18 {
-				score = 18
+			if score > 27 {
+				score = 27
 			}
 		}
 		if score > best {

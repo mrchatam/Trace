@@ -363,10 +363,10 @@ func setupP26ThinGraphFixture(t *testing.T, dir string) {
 	}
 }
 
-// TestSeedExportStrictBlockingOrphanDiscoverySingleHonestyViolation locks R4:
-// a BLOCKING orphan discovery must produce exactly one honesty line for that ID
-// (document CollectSeedDocumentHonestyViolations only — no store-backed duplicate).
-func TestSeedExportStrictBlockingOrphanDiscoverySingleHonestyViolation(t *testing.T) {
+// Benchmark point 6: task links are not honesty requirements — an
+// orphan discovery (no discovery_mentions_task link) produces no
+// honesty violation; the task-optional flow never creates tasks.
+func TestSeedExportStrictOrphanDiscoveryNoHonestyViolation(t *testing.T) {
 	dir := t.TempDir()
 	if code := run([]string{"-C", dir, "init"}); code != exitOK {
 		t.Fatalf("init: %d", code)
@@ -396,17 +396,8 @@ func TestSeedExportStrictBlockingOrphanDiscoverySingleHonestyViolation(t *testin
 	if code != exitOK {
 		t.Fatalf("strict without enforce want exitOK got %d stderr=%q", code, stderr)
 	}
-	n := 0
-	for _, line := range strings.Split(stderr, "\n") {
-		if strings.Contains(line, discID) && strings.Contains(line, "discovery_mentions_task") {
-			n++
-		}
-	}
-	if n != 1 {
-		t.Fatalf("want exactly 1 honesty violation mentioning %s, got %d; stderr=%q", discID, n, stderr)
-	}
-	if strings.Contains(stderr, "BLOCKING discovery") {
-		t.Fatalf("store-backed BLOCKING orphan message must be gone: %q", stderr)
+	if strings.Contains(stderr, "discovery_mentions_task") || strings.Contains(stderr, discID) {
+		t.Fatalf("task-link honesty violation must be gone: %q", stderr)
 	}
 }
 
@@ -604,4 +595,26 @@ func TestTransitionDoneConfigMalformedTreatAsWarn(t *testing.T) {
 		t.Fatalf("want malformed config warning got %q", stderr)
 	}
 	assertTaskWorkState(t, dir, taskID, store.WorkStateDone)
+}
+
+// Benchmark point 6: a store built purely via decide (no tasks, no
+// decision_affects_task links) strict-exports clean under enforce.
+func TestSeedExportStrictEnforceTaskFreeStore(t *testing.T) {
+	dir := t.TempDir()
+	if code := run([]string{"-C", dir, "init"}); code != exitOK {
+		t.Fatalf("init: %d", code)
+	}
+	if code := run([]string{"-C", dir, "decide", "Use SQLite", "--rule", "local-first store", "--why", "no server", "--by", "agent:x", "--applies-to", "internal/store/**"}); code != exitOK {
+		t.Fatalf("decide: %d", code)
+	}
+	outPath := filepath.Join(dir, "graph.json")
+	code, _, stderr := runCapture(t, []string{
+		"-C", dir, "seed", "export", "-o", outPath, "--strict", "--enforce",
+	})
+	if code != exitOK {
+		t.Fatalf("task-free strict enforce want exitOK got %d stderr=%q", code, stderr)
+	}
+	if _, err := os.Stat(outPath); err != nil {
+		t.Fatal("strict enforce must write file for task-free store")
+	}
 }

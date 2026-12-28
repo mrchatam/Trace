@@ -2,6 +2,7 @@ package gate_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/mrchatam/Trace/internal/domain"
@@ -262,5 +263,49 @@ func TestGateTaskOptionalPathScoped(t *testing.T) {
 	res, err = gate.Evaluate(ctx, st, gate.Input{For: gate.ForDone, Paths: []string{"auth/admin/page.go"}})
 	if err != nil || !res.Allowed {
 		t.Fatalf("after reconfirm path-only done: %+v err=%v", res, err)
+	}
+}
+
+// Benchmark point 5: multi-path gate warnings are deduped and the
+// conflict summaries collapse to one union-scoped count.
+func TestGateWarningsDedupedAcrossPaths(t *testing.T) {
+	st := openStore(t)
+	svc := domain.New(st)
+	ctx := context.Background()
+	for _, title := range []string{"Rule A", "Rule B", "Rule C"} {
+		if _, err := svc.Decide(ctx, domain.DecideInput{
+			Title: title, Rule: "r", Actor: "agent:x", Authority: "agent",
+			AppliesTo: []string{"api/**"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := svc.Decide(ctx, domain.DecideInput{
+		Title: "Placeholder", Rule: "r", Actor: "agent:x", Authority: "provisional",
+		AppliesTo: []string{"api/**"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := gate.Evaluate(ctx, st, gate.Input{
+		For:   gate.ForDone,
+		Paths: []string{"api/a.go", "api/b.go", "api/c.go"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]int{}
+	conflictLines := 0
+	for _, w := range res.Warnings {
+		seen[w]++
+		if seen[w] > 1 {
+			t.Fatalf("duplicate warning %q in %v", w, res.Warnings)
+		}
+		if len(w) > 0 && (strings.Contains(w, "possible-conflict") || strings.Contains(w, "possible conflict")) {
+			conflictLines++
+		}
+	}
+	// One example pair + one union count line, not one per path.
+	if conflictLines != 2 {
+		t.Fatalf("conflict warning lines=%d want 2 (example+count): %v", conflictLines, res.Warnings)
 	}
 }

@@ -15,7 +15,8 @@ against either rule. One pending proposal per decision.
 needs_review rules must be re-confirmed before reliance
 (user-authority only by the user with proof; MCP never auto-signs,
 unsigned user actions fail closed or become proposals). Decisions
-are never overwritten: supersede/propose/retire/relayer instead.
+are never overwritten: supersede/propose/retire/relayer instead;
+rename scope moves use action=rescope (preserves rule/why).
 
 Loop:
 1. trace_rules path=<path you will touch> before edits; follow rules.

@@ -137,7 +137,23 @@ func (s *Service) conflictWarningsFor(decisions []store.Decision) ([]string, err
 }
 
 // conflictWarningsInvolving returns warnings for one decision against
-// all other accepted decisions (decide/accept/supersede surface).
+// all other accepted decisions (decide/accept/supersede surface),
+// capped: top pairs in full plus one summary line (benchmark point
+// 5 — an uncapped list on every decide is wallpaper, not signal).
+// The full list stays one `trace decisions conflicts` away.
+const maxConflictWarningsShown = 3
+
+func summarizeConflictWarnings(warnings []string) []string {
+	if len(warnings) <= maxConflictWarningsShown {
+		return warnings
+	}
+	out := append([]string(nil), warnings[:maxConflictWarningsShown]...)
+	out = append(out, fmt.Sprintf(
+		"…and %d more possible-conflict pairs (same layer, overlapping scopes, no relation); list them with `trace decisions conflicts`, record refines/depends_on relations for pairs that compose",
+		len(warnings)-maxConflictWarningsShown))
+	return out
+}
+
 func (s *Service) conflictWarningsInvolving(d store.Decision) ([]string, error) {
 	if d.Lifecycle != store.LifecycleAccepted {
 		return nil, nil
@@ -157,15 +173,92 @@ func (s *Service) conflictWarningsInvolving(d store.Decision) ([]string, error) 
 			out = append(out, w)
 		}
 	}
-	return out, nil
+	return summarizeConflictWarnings(out), nil
+}
+
+// ConflictPairCount counts possible-conflict pairs among the given
+// decision ids (gate/check union governing set), so multi-path
+// surfaces report one scoped count instead of one summary per path.
+func (s *Service) ConflictPairCount(ids []string) (int, error) {
+	want := map[string]bool{}
+	for _, id := range ids {
+		want[id] = true
+	}
+	all, err := s.store.ListDecisions()
+	if err != nil {
+		return 0, err
+	}
+	var subset []store.Decision
+	for _, d := range all {
+		if want[d.ID] {
+			subset = append(subset, d)
+		}
+	}
+	warnings, err := s.conflictWarningsFor(subset)
+	if err != nil {
+		return 0, err
+	}
+	return len(warnings), nil
+}
+
+// nonGoverningRelation kinds compose without expanding the
+// governing set or altering the target decision (Loop 5 semantics):
+// refines/depends_on silence a possible-conflict warning and record
+// how two rules fit together. constrains expands governance,
+// conflicts_with asserts a contradiction, supersedes replaces —
+// those stay governance acts.
+func nonGoverningRelation(kind string) bool {
+	return kind == store.RelKindRefines || kind == store.RelKindDependsOn
+}
+
+// guardRelationAuthority enforces who may record/change a relation
+// (benchmark point 4). An agent may record a non-governing
+// refines/depends_on edge FROM its own (non-user) decision TO a
+// user-authority decision: the edge changes nothing about the user
+// rule, it only records composition — refusing it forced agents to
+// leave conflict warnings permanently unsilenceable. Everything
+// else touching a user-authority decision stays user-only: a
+// user-authority source, constrains/conflicts_with/supersedes in
+// either direction. kinds is every kind the operation would create
+// or remove (retype passes old+new; both must be non-governing for
+// the agent path, so retyping into or out of constrains is gated).
+func (s *Service) guardRelationAuthority(ctx context.Context, action string, from, to store.Decision, kinds []string, actor, why string) error {
+	touchesUser := from.ChangeAuthority == store.AuthorityUser || to.ChangeAuthority == store.AuthorityUser
+	if !touchesUser || IsUserActor(actor) {
+		if touchesUser {
+			ua, err := s.userActionFor(action, actor, from, why)
+			if err != nil {
+				return err
+			}
+			ua.Authority = store.AuthorityUser
+			ua.Extra = strings.Join(kinds, "->") + " " + to.ID
+			return s.requireUserProof(ctx, ua, proofFrom(ctx, ""))
+		}
+		return nil
+	}
+	// Agent actor touching a user-authority decision: only the
+	// non-governing upward compose edge is allowed.
+	if from.ChangeAuthority != store.AuthorityUser {
+		allowed := len(kinds) > 0
+		for _, k := range kinds {
+			if !nonGoverningRelation(k) {
+				allowed = false
+			}
+		}
+		if allowed {
+			return nil
+		}
+	}
+	return &ErrAuthority{DecisionID: from.ID, Authority: store.AuthorityUser, Actor: actor,
+		Msg: fmt.Sprintf("%s: %s/%s touches a user-authority decision; actor %q may not record the relation (agents may only record refines/depends_on from their own decision to a user decision)", action, shortLabel(from), shortLabel(to), actor)}
 }
 
 // AddDecisionRelation records a typed relation between two existing
 // decisions — the remedy a possible-conflict warning points at when
-// the pair does compose. Audited (decision.related). Touching a
-// user-authority decision requires the user (signed when identity
-// is enforced): silencing a warning about a user rule is itself a
-// governance act.
+// the pair does compose. Audited (decision.related). Authority:
+// guardRelationAuthority (benchmark point 4) — agents may record
+// non-governing refines/depends_on from their own decision to a
+// user decision; governing kinds and user sources stay user-only.
 func (s *Service) AddDecisionRelation(ctx context.Context, fromRef, kind, toRef, actor, why string) error {
 	if !validRelationKind(kind) {
 		return &ErrValidation{Msg: fmt.Sprintf("relate: kind %q must be refines|constrains|depends_on|conflicts_with|supersedes", kind)}
@@ -194,20 +287,8 @@ func (s *Service) AddDecisionRelation(ctx context.Context, fromRef, kind, toRef,
 			return err
 		}
 	}
-	if from.ChangeAuthority == store.AuthorityUser || to.ChangeAuthority == store.AuthorityUser {
-		if !IsUserActor(actor) {
-			return &ErrAuthority{DecisionID: from.ID, Authority: store.AuthorityUser, Actor: actor,
-				Msg: fmt.Sprintf("relate: %s/%s touches a user-authority decision; actor %q may not record the relation", shortLabel(from), shortLabel(to), actor)}
-		}
-		action, err := s.userActionFor("relate", actor, from, why)
-		if err != nil {
-			return err
-		}
-		action.Authority = store.AuthorityUser
-		action.Extra = kind + " " + to.ID
-		if err := s.requireUserProof(ctx, action, proofFrom(ctx, "")); err != nil {
-			return err
-		}
+	if err := s.guardRelationAuthority(ctx, "relate", from, to, []string{kind}, actor, why); err != nil {
+		return err
 	}
 	return s.store.WithTx(func(stx *store.Store) error {
 		if err := stx.InsertDecisionRelation(store.DecisionRelation{
@@ -236,7 +317,7 @@ func (s *Service) ConflictWarnings() ([]string, error) {
 
 // relationEndpoints resolves both refs and enforces the authority
 // rule shared by relate/unrelate/retype.
-func (s *Service) relationEndpoints(ctx context.Context, action, fromRef, extra, toRef, actor, why string) (store.Decision, store.Decision, error) {
+func (s *Service) relationEndpoints(ctx context.Context, action, fromRef string, kinds []string, toRef, actor, why string) (store.Decision, store.Decision, error) {
 	fromID, err := s.resolve(EntityDecision, fromRef)
 	if err != nil {
 		return store.Decision{}, store.Decision{}, err
@@ -256,20 +337,8 @@ func (s *Service) relationEndpoints(ctx context.Context, action, fromRef, extra,
 	if err != nil {
 		return store.Decision{}, store.Decision{}, err
 	}
-	if from.ChangeAuthority == store.AuthorityUser || to.ChangeAuthority == store.AuthorityUser {
-		if !IsUserActor(actor) {
-			return store.Decision{}, store.Decision{}, &ErrAuthority{DecisionID: from.ID, Authority: store.AuthorityUser, Actor: actor,
-				Msg: fmt.Sprintf("%s: %s/%s touches a user-authority decision; actor %q may not change the relation", action, shortLabel(from), shortLabel(to), actor)}
-		}
-		ua, err := s.userActionFor(action, actor, from, why)
-		if err != nil {
-			return store.Decision{}, store.Decision{}, err
-		}
-		ua.Authority = store.AuthorityUser
-		ua.Extra = extra + " " + to.ID
-		if err := s.requireUserProof(ctx, ua, proofFrom(ctx, "")); err != nil {
-			return store.Decision{}, store.Decision{}, err
-		}
+	if err := s.guardRelationAuthority(ctx, action, from, to, kinds, actor, why); err != nil {
+		return store.Decision{}, store.Decision{}, err
 	}
 	return from, to, nil
 }
@@ -280,7 +349,7 @@ func (s *Service) RemoveDecisionRelation(ctx context.Context, fromRef, kind, toR
 	if !validRelationKind(kind) {
 		return &ErrValidation{Msg: fmt.Sprintf("unrelate: kind %q must be refines|constrains|depends_on|conflicts_with|supersedes", kind)}
 	}
-	from, to, err := s.relationEndpoints(ctx, "unrelate", fromRef, kind, toRef, actor, why)
+	from, to, err := s.relationEndpoints(ctx, "unrelate", fromRef, []string{kind}, toRef, actor, why)
 	if err != nil {
 		return err
 	}
@@ -311,7 +380,7 @@ func (s *Service) RetypeDecisionRelation(ctx context.Context, fromRef, oldKind, 
 	if strings.TrimSpace(why) == "" {
 		return &ErrValidation{Msg: "retype: --why is required (audited)"}
 	}
-	from, to, err := s.relationEndpoints(ctx, "retype", fromRef, oldKind+"->"+newKind, toRef, actor, why)
+	from, to, err := s.relationEndpoints(ctx, "retype", fromRef, []string{oldKind, newKind}, toRef, actor, why)
 	if err != nil {
 		return err
 	}

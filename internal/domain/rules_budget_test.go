@@ -149,7 +149,7 @@ func TestRulesBudgetTrimsLowRelevanceKeepsCore(t *testing.T) {
 
 // Scoring components: scope specificity, observed, recency, authority.
 func TestRulesBudgetScoringComponents(t *testing.T) {
-	if got := scopeSpecificityScore([]string{"auth/session.go"}, "auth/session.go"); got != 20 {
+	if got := scopeSpecificityScore([]string{"auth/session.go"}, "auth/session.go"); got != 30 {
 		t.Fatalf("exact scope=%v want 20", got)
 	}
 	deep := scopeSpecificityScore([]string{"auth/admin/**"}, "auth/admin/users.go")

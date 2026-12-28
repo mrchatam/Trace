@@ -66,7 +66,16 @@ its descendants are flagged `needs_review` and the gate blocks edits
 under them until re-confirmed. A decision that no longer applies is
 retired (`trace decisions retire --why …`: leaves rules/core/gate,
 history kept); a mis-filed layer moves with the audited
-`trace decisions relayer`.
+`trace decisions relayer`; a package rename moves scopes in place
+with `trace decisions rescope <id> --applies-to <glob>… --why …`
+(bulk: `--from-prefix internal/notify/ --to-prefix
+internal/messaging/`), preserving rule, why and authority instead
+of superseding every scoped decision. Agents may record
+non-governing `refines`/`depends_on` relations from their own
+decision to a user-authority decision (composition, silences
+possible-conflict warnings); `constrains`/`conflicts_with`/
+`supersedes` touching a user decision, and any relation from one,
+stay user-only.
 
 Actor (`--by`) is a claimed string by default (`user`/`user:<name>`
 claims the user) — claim mode, fine for a solo checkout. Run
@@ -336,6 +345,11 @@ After `seed import`, tasks are **PENDING** (default export omits
 reviews, transitions, and task `work_state`). Recorder history (events) is exported by default — a clone without
 it loses why decisions changed; opt out with
 `seed export --no-events` when payloads carry sensitive summaries.
+Canonical export is `trace seed export --strict --enforce -o
+trace/graph.json`; strict honesty is the thin-graph check plus the
+export gate — task links are not required, so a store built purely
+via decide/hooks/gate exports clean. `trace check` warns when the
+committed graph is stale vs the local store.
 
 Plain `seed import` upserts: a record whose UUID already exists
 replaces the stored row. To union a seed into a store that has its own
@@ -464,7 +478,7 @@ governing decision is flagged `needs_review` (stale governance) or
 has a pending superseding proposal (edit/done; export warns only).
 It cannot judge semantic conflict from a
 path list — it surfaces the rules; following them is the agent's job,
-proposing changes is the escape hatch. `trace decisions conflicts` lists possible-conflict pairs (same layer, overlapping applies_to, no relation) as an advisory. `trace stale [--json]`
+proposing changes is the escape hatch. `trace decisions conflicts` lists possible-conflict pairs (same layer, overlapping applies_to, no relation) as an advisory; packets/gate cap and dedupe those warnings (example + count, scoped to governing decisions). `trace stale [--json]`
 (MCP `trace_why action=stale`) is the deterministic staleness
 scan: accepted decisions whose observed files changed in git since
 they were made or reconfirmed, dependency versions in

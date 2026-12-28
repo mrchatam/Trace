@@ -147,19 +147,27 @@ func TestRetypeUnrelateAndComposeSemantics(t *testing.T) {
 	if err := svc.RemoveDecisionRelation(ctx, b.ShortID, "depends_on", a.ShortID, "agent:x", "cleanup"); err == nil {
 		t.Fatal("second unrelate should fail")
 	}
-	// User-authority endpoint: agent may not retype/unrelate.
+	// User-authority target (benchmark point 4): agent may record
+	// and maintain non-governing compose edges upward, but may not
+	// retype into a governing kind or relate from the user decision.
 	u, err := svc.Decide(ctx, DecideInput{Title: "User rule", Rule: "r", Actor: "user", Authority: "user", Layer: intPtr(1), AppliesTo: []string{"api/**"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.AddDecisionRelation(ctx, b.ShortID, "depends_on", u.ShortID, "user", ""); err != nil {
-		t.Fatal(err)
+	if err := svc.AddDecisionRelation(ctx, b.ShortID, "depends_on", u.ShortID, "agent:x", "composes upward"); err != nil {
+		t.Fatalf("agent depends_on to user decision should be allowed: %v", err)
 	}
-	if err := svc.RetypeDecisionRelation(ctx, b.ShortID, "depends_on", "refines", u.ShortID, "agent:x", "sneaky"); err == nil {
-		t.Fatal("agent retype touching user decision should fail")
+	if err := svc.RetypeDecisionRelation(ctx, b.ShortID, "depends_on", "refines", u.ShortID, "agent:x", "still compose"); err != nil {
+		t.Fatalf("agent retype between compose kinds upward should be allowed: %v", err)
 	}
-	if err := svc.RemoveDecisionRelation(ctx, b.ShortID, "depends_on", u.ShortID, "agent:x", "sneaky"); err == nil {
-		t.Fatal("agent unrelate touching user decision should fail")
+	if err := svc.RetypeDecisionRelation(ctx, b.ShortID, "refines", "constrains", u.ShortID, "agent:x", "sneaky"); err == nil {
+		t.Fatal("agent retype into constrains touching user decision should fail")
+	}
+	if err := svc.AddDecisionRelation(ctx, u.ShortID, "depends_on", b.ShortID, "agent:x", "sneaky"); err == nil {
+		t.Fatal("agent relate from user decision should fail")
+	}
+	if err := svc.RemoveDecisionRelation(ctx, b.ShortID, "refines", u.ShortID, "agent:x", "cleanup"); err != nil {
+		t.Fatalf("agent unrelate of own compose edge upward should be allowed: %v", err)
 	}
 }
 

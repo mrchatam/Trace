@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/mrchatam/Trace/internal/domain"
 	"github.com/mrchatam/Trace/internal/gitcli"
@@ -65,7 +66,7 @@ func runCheck(root string, args []string, stdout io.Writer) int {
 		return exitFail
 	}
 
-	st, cleanup, err := openCheckStore(abs)
+	st, cleanup, localStore, err := openCheckStore(abs)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "check: %v\n", err)
 		return exitFail
@@ -130,12 +131,24 @@ func runCheck(root string, args []string, stdout io.Writer) int {
 			"%s missing but %d core rules exist — run: trace rules --core --write", *agents, len(coreRules)))
 	}
 
+	// Stale committed graph warning (benchmark point 6): with a
+	// local store, trace/graph.json should mirror its decisions +
+	// scopes; CI evaluates the seed, so a stale seed silently
+	// governs by old rules. Warning, not failure: the store is
+	// gitignored and the seed is refreshed at export time.
+	var warnings []string
+	if localStore {
+		if w := staleGraphWarning(abs, st); w != "" {
+			warnings = append(warnings, w)
+		}
+	}
+
 	ok := len(failures) == 0
 	if *asJSON {
 		_ = json.NewEncoder(stdout).Encode(map[string]any{
 			"ok": ok, "base": *base, "changed_paths": changed,
 			"governing_rules": rules, "pending_proposals": proposals,
-			"core_rules_stale": coreStale, "failures": failures,
+			"core_rules_stale": coreStale, "failures": failures, "warnings": warnings,
 		})
 	} else {
 		fmt.Fprintf(stdout, "trace check --base %s: %d changed path(s), %d governing decision(s), %d pending proposal(s)\n",
@@ -151,6 +164,9 @@ func runCheck(root string, args []string, stdout io.Writer) int {
 		for _, p := range proposals {
 			fmt.Fprintf(stdout, "  pending proposal %s (%s): blocks merge until accepted/rejected/withdrawn\n",
 				decisionLabelCLI(p), p.Title)
+		}
+		for _, w := range warnings {
+			fmt.Fprintf(stdout, "  WARN: %s\n", w)
 		}
 		for _, f := range failures {
 			fmt.Fprintf(stdout, "  FAIL: %s\n", f)
@@ -191,38 +207,93 @@ func sortedViews(m map[string]domain.DecisionView) []domain.DecisionView {
 // openCheckStore reads the project store read-only when present;
 // otherwise (CI) imports the committed trace/graph.json seed into a
 // throwaway store. Cleanup removes the throwaway directory.
-func openCheckStore(abs string) (*store.Store, func(), error) {
+func openCheckStore(abs string) (*store.Store, func(), bool, error) {
 	noop := func() {}
 	st, err := store.OpenReadOnly(abs)
 	if err == nil {
-		return st, noop, nil
+		return st, noop, true, nil
 	}
 	if !errors.Is(err, store.ErrNotInitialized) {
-		return nil, noop, err
+		return nil, noop, false, err
 	}
 	seedPath := filepath.Join(abs, "trace", "graph.json")
 	raw, err := os.ReadFile(seedPath)
 	if err != nil {
-		return nil, noop, fmt.Errorf("no store and no seed at trace/graph.json: %w", err)
+		return nil, noop, false, fmt.Errorf("no store and no seed at trace/graph.json: %w", err)
 	}
 	var doc domain.SeedDocument
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		return nil, noop, fmt.Errorf("parse trace/graph.json: %w", err)
+		return nil, noop, false, fmt.Errorf("parse trace/graph.json: %w", err)
 	}
 	tmp, err := os.MkdirTemp("", "trace-check-*")
 	if err != nil {
-		return nil, noop, err
+		return nil, noop, false, err
 	}
 	cleanup := func() { _ = os.RemoveAll(tmp) }
 	st, err = store.Open(tmp)
 	if err != nil {
 		cleanup()
-		return nil, noop, err
+		return nil, noop, false, err
 	}
 	if _, err := domain.New(st).ImportSeedDocument(context.Background(), doc); err != nil {
 		st.Close()
 		cleanup()
-		return nil, noop, fmt.Errorf("import trace/graph.json: %w", err)
+		return nil, noop, false, fmt.Errorf("import trace/graph.json: %w", err)
 	}
-	return st, cleanup, nil
+	return st, cleanup, false, nil
+}
+
+// staleGraphWarning compares the local store's decisions (lifecycle
+// + applies_to scopes) against committed trace/graph.json. Empty
+// when they mirror or no seed is committed.
+func staleGraphWarning(abs string, st *store.Store) string {
+	raw, err := os.ReadFile(filepath.Join(abs, "trace", "graph.json"))
+	if err != nil {
+		return ""
+	}
+	var doc domain.SeedDocument
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return "trace/graph.json does not parse; re-export with `trace seed export --strict --enforce -o trace/graph.json`"
+	}
+	seedScopes := map[string][]string{}
+	for _, d := range doc.Decisions {
+		seedScopes[d.ID] = append(seedScopes[d.ID], d.AppliesTo...)
+	}
+	seedState := map[string]string{}
+	for _, d := range doc.Decisions {
+		scopes := append([]string(nil), seedScopes[d.ID]...)
+		sort.Strings(scopes)
+		seedState[d.ID] = d.Lifecycle + "|" + strings.Join(scopes, ",")
+	}
+	decisions, err := st.ListDecisions()
+	if err != nil {
+		return ""
+	}
+	storeScopes, err := st.ListDecisionScopes()
+	if err != nil {
+		return ""
+	}
+	scopesBy := map[string][]string{}
+	for _, sc := range storeScopes {
+		scopesBy[sc.DecisionID] = append(scopesBy[sc.DecisionID], sc.Pattern)
+	}
+	diff := 0
+	seen := map[string]bool{}
+	for _, d := range decisions {
+		seen[d.ID] = true
+		scopes := append([]string(nil), scopesBy[d.ID]...)
+		sort.Strings(scopes)
+		if seedState[d.ID] != d.Lifecycle+"|"+strings.Join(scopes, ",") {
+			diff++
+		}
+	}
+	for id := range seedState {
+		if !seen[id] {
+			diff++
+		}
+	}
+	if diff == 0 {
+		return ""
+	}
+	return fmt.Sprintf("trace/graph.json is stale vs the local store (%d decision(s) differ in lifecycle/scopes); CI governs from the seed — re-export with `trace seed export --strict --enforce -o trace/graph.json`", diff)
 }
