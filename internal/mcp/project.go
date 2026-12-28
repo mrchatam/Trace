@@ -68,3 +68,20 @@ func isNotRepo(err error) bool {
 	}
 	return errors.Is(err, vcs.ErrNotRepo)
 }
+
+// openStoreReadOnly is openStore on a read-only WAL handle: read
+// tools never fail ErrLocked behind a writer (Phase 3).
+func (s *Server) openStoreReadOnly(projectOverride string) (abs string, st *store.Store, err error) {
+	abs, err = s.resolveProject(projectOverride)
+	if err != nil {
+		return "", nil, err
+	}
+	st, err = store.OpenReadOnly(abs)
+	if err != nil {
+		if errors.Is(err, store.ErrUnauthorized) || errors.Is(err, store.ErrNotInitialized) {
+			return "", nil, fmt.Errorf("mcp: %w", err)
+		}
+		return "", nil, fmt.Errorf("mcp: open store read-only: %w", err)
+	}
+	return abs, st, nil
+}

@@ -9,14 +9,13 @@ graph, planner, or deliberation loop (removed; do not reintroduce).
 
 - **Go** module `github.com/mrchatam/Trace`; CLI `trace`, MCP `trace-mcp` (stdio, 15 tools)
 - SQLite under `.trace/trace.db` only (gitignored); never open or create project-root `trace.db`
-- tree-sitter analyzers (TS/JS, Python); Git via CLI behind a VCS interface
+- Pure Go (`CGO_ENABLED=0` both binaries, no tree-sitter/indexing); Git via CLI behind a VCS interface; SQLite WAL, read-only handles for read paths
 - Gate seam: `internal/gate` (`trace gate` / MCP `trace_gate`) — returns governing rules, blocks on needs_review governance
 
 ## Working rules
 
-- Build/test with `CGO_ENABLED=1`. Full suite must pass; in sandboxes
-  whose git wrapper forces `core.hooksPath=/dev/null`, the 5 git-hook
-  install tests fail environmentally — everything else must be green.
+- Build/test with `CGO_ENABLED=0`. Full suite must pass
+  (`CGO_ENABLED=1` only for the race detector in CI).
 - Schema migrations are append-only. Removed subsystems' tables stay
   harmless in existing DBs; do not rewrite migration history.
 - Seed format: export must be importable (round-trip), unknown

@@ -137,12 +137,9 @@ the full packet (gate/compiler never trim).
 
 ## Install
 
-CGO, honestly: the **`trace` binary requires CGO** (`CGO_ENABLED=1` plus a
-C compiler) because it links the tree-sitter analyzers — it does not build
-with `CGO_ENABLED=0`. **`trace-mcp` and the SQLite store are pure Go**
-(modernc.org/sqlite) and build with `CGO_ENABLED=0`. Release archives and
-`go install` below handle this for you; building from source needs the C
-compiler only for `trace`.
+Both binaries are **pure Go** (`CGO_ENABLED=0`, no C compiler):
+the SQLite store is modernc.org/sqlite and code indexing/tree-sitter
+was removed in the decision-governance refocus (Phase 3).
 
 ### Binary download
 
@@ -166,11 +163,10 @@ Platforms: linux and darwin on amd64/arm64, windows on amd64 only
 
 ### go install
 
-Requires Go matching [`go.mod`](go.mod) (currently **1.26+**) and, for
-`trace`, a C compiler:
+Requires Go matching [`go.mod`](go.mod) (currently **1.26+**):
 
 ```bash
-CGO_ENABLED=1 go install github.com/mrchatam/Trace/cmd/trace@latest
+CGO_ENABLED=0 go install github.com/mrchatam/Trace/cmd/trace@latest
 CGO_ENABLED=0 go install github.com/mrchatam/Trace/cmd/trace-mcp@latest
 trace version   # → the installed module version, e.g. v0.1.0
 ```
@@ -185,7 +181,7 @@ pushed, e.g. `…/cmd/trace@strip/decision-core` (branch installs report
 ```bash
 git clone https://github.com/mrchatam/Trace.git
 cd Trace
-CGO_ENABLED=1 go build -o bin/trace ./cmd/trace        # needs a C compiler
+CGO_ENABLED=0 go build -o bin/trace ./cmd/trace
 CGO_ENABLED=0 go build -o bin/trace-mcp ./cmd/trace-mcp # pure Go
 cp -f bin/trace bin/trace-mcp ~/.local/bin/   # or any dir on PATH
 ./bin/trace version   # → 0.0.0-dev+<short-commit> for a checkout build
@@ -197,8 +193,7 @@ binaries on PATH.
 ### Cutting a release (maintainers)
 
 Create a semver tag/release; [`.github/workflows/release.yml`](.github/workflows/release.yml)
-builds each archive on a native runner for its OS (the CGO `trace` binary
-cannot cross-compile to darwin from Linux — no macOS SDK headers) and
+builds each archive on a native runner for its OS and
 publishes archives + `checksums.txt` with the tag stamped into both
 binaries.
 
@@ -222,9 +217,7 @@ trace timeline --task <task-id>
 trace timeline compact --dry-run --keep 500   # fold old recorder noise into summaries
 trace impact report --decision <decision-id>  # declared applies_to vs observed files
 
-trace route --task <task-id> --for auth/session.go   # which tools/skills first, with reasons
 trace gate --task <task-id> --for edit --path auth/session.go
-trace index
 trace search cookie
 trace context <task-id>
 trace why task <task-id>
@@ -325,7 +318,6 @@ Clone of a repo that commits `trace/graph.json`:
 ```bash
 trace init
 trace seed import trace/graph.json
-trace index
 trace why goal <id>
 trace context <task-id>
 ```
@@ -405,7 +397,7 @@ reviewable per-decision diff is worth it.
 
 | Surface | Binary / command | Role |
 |---------|------------------|------|
-| **CLI** | `trace` | Canonical operator interface (`init`, `add`, `link`, `transition`, `review`, `gate`, `record`, `timeline`, `index`, `search`, `context`, `why`, `seed`, …) |
+| **CLI** | `trace` | Canonical operator interface (`init`, `add`, `link`, `transition`, `review`, `gate`, `record`, `timeline`, `search`, `context`, `why`, `seed`, …) |
 | **MCP** | `trace-mcp` (stdio) | Same store for any MCP-capable coding agent — 15 tools (`trace_rules`, `trace_decide`, `trace_tasks`, `trace_context`, `trace_gate`, `trace_record`, `trace_timeline`, …; confirm with `trace_version`) |
 
 ### Wire Trace into your coding agent (MCP)
@@ -433,29 +425,20 @@ trace install detect
 trace install cursor [--write]
 trace install claude [--write]
 trace install cursor-hook   # preToolUse hook → trace gate --for edit
-trace install git-hook      # post-commit index/export fragments
 ```
 
 ## The gate
 
 `trace gate --task <id> --for edit|done|export [--path <p>]` (MCP
 `trace_gate`) is the single enforcement entry point. It checks task
-existence, terminal state on edit, and index drift on done; review
+existence and terminal state on edit; review
 PASS / operator claim / `--allow-done` are enforced by
 `trace transition`. It also resolves the governing accepted decisions
 for the touched paths and returns them as `rules[]`, blocks when a
 governing decision is flagged `needs_review` (stale governance), and
 warns on pending proposals. It cannot judge semantic conflict from a
 path list — it surfaces the rules; following them is the agent's job,
-proposing changes is the escape hatch. `trace decisions sweep`
-(MCP `trace_decide action=sweep`) is the deterministic
-contradiction sweep: lexical polarity/antonym opposition in rule
-text gated on shared subject terms and scope overlap, across all
-layers, plus active discoveries/assumptions against governing
-rules. Ranked advisory findings with evidence; it writes nothing
-and uses no LLM. Lexical limits apply: paraphrased contradictions
-with no shared terms will be missed, and absence of findings is
-not proof of consistency. `trace stale [--json]`
+proposing changes is the escape hatch. `trace decisions conflicts` lists possible-conflict pairs (same layer, overlapping applies_to, no relation) as an advisory. `trace stale [--json]`
 (MCP `trace_decide action=stale`) is the deterministic staleness
 scan: accepted decisions whose observed files changed in git since
 they were made or reconfirmed, dependency versions in
@@ -466,21 +449,6 @@ findings with evidence; remedy is reconfirm if still true, else
 supersede/propose/invalidate. Git log + manifests only — no network,
 no LLM, uncommitted changes not counted, and absence of findings is
 not proof of freshness.
-`trace route --task <ref>|--text <description>|--for <path>…`
-(MCP `trace_decide action=route`) is deterministic skill/tool
-routing (#50): ranked recommendations — Trace tools (`trace_rules`,
-`trace_context`, `trace_gate`, search/why/impact, review, record),
-test/build with the command inferred from touched paths, and domain
-skills (security-review, debugging, frontend, database-migration,
-…) — each with its reasons, scored from task text, touched paths,
-governing decisions (including `needs_review`/pending proposals),
-and task work state. Custom routes live in `.trace/config.json`
-(`"routes": [{name, kind: tool|skill|command, when: [keywords],
-paths: [globs], command, reason, priority}]`); a custom route named
-like a built-in merges with it. Advisory only and writes nothing by
-default; `--record` stores the routing as a `route.recommended`
-flight-recorder event and `--record-decision` also records it as an
-agent-authority decision later agents inherit.
 
 ## What it is / isn't
 
@@ -509,13 +477,12 @@ agent-authority decision later agents inherit.
 |------|---------|
 | Decisions | `decide`, `rules`, `decisions` (incl. `export-files`/`import-files`), `propose`, `supersede`, `accept`, `reject` / MCP `trace_decide`, `trace_rules` |
 | Recorder | `record`, `timeline` / MCP `trace_record`, `trace_timeline` |
-| Entities | `add`, `link`, `transition`, `review`, `tasks`, `graph infer` |
+| Entities | `add`, `link`, `transition`, `review`, `tasks` |
 | Gate | `gate` / MCP `trace_gate`; `--enforce` on transition + seed export |
 | Retrieval | `search` (decisions-first, `--kind`), `why`, `context` |
-| Index | `index` / `index status` / `index watch` |
 | Portable seed | `seed import\|export` → `trace/graph.json` |
 | Decision impact | `impact` (findings, alternatives, report, walk) |
-| Install | `install detect\|cursor\|claude\|cursor-hook\|git-hook` |
+| Install | `install detect\|cursor\|claude\|cursor-hook\|merge-driver` |
 
 For command truth, prefer `trace --help` and MCP instructions /
 `trace_version` over older docs. Historical phase docs under `docs/`

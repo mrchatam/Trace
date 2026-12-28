@@ -40,7 +40,11 @@ type Store struct {
 	projectRoot string
 	projectID   string
 	lock        *flockHandle
+	readOnly    bool
 }
+
+// ReadOnly reports whether this handle was opened via OpenReadOnly.
+func (s *Store) ReadOnly() bool { return s != nil && s.readOnly }
 
 // Open creates <projectRoot>/.trace/ if needed, acquires exclusive trace.lock,
 // checks optional .trace/access.token against TRACE_ACCESS_TOKEN, opens
@@ -74,6 +78,66 @@ func OpenExisting(projectRoot string) (*Store, error) {
 		return nil, fmt.Errorf("%w: missing %s", ErrNotInitialized, dbPath)
 	}
 	return openStore(absRoot, false)
+}
+
+// OpenReadOnly opens an already-initialized store for reads only:
+// no exclusive flock, no migrations, no project/FTS backfill writes.
+// The database is opened mode=ro with query_only, under WAL, so any
+// number of readers run concurrently with each other and with the
+// single writer holding trace.lock — readers never fail ErrLocked.
+// Missing database returns ErrNotInitialized (never creates .trace/).
+// The access-token gate still applies. Writes through this handle
+// fail at the SQLite layer; WithTx refuses up front.
+func OpenReadOnly(projectRoot string) (*Store, error) {
+	absRoot, err := filepath.Abs(projectRoot)
+	if err != nil {
+		return nil, fmt.Errorf("store: resolve project root: %w", err)
+	}
+	warnIfStrayRootTraceDB(absRoot)
+	traceDir := filepath.Join(absRoot, traceDirName)
+	dbPath := filepath.Join(traceDir, dbFileName)
+	fi, err := os.Stat(dbPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, fmt.Errorf("%w: missing %s", ErrNotInitialized, dbPath)
+		}
+		return nil, fmt.Errorf("store: stat db: %w", err)
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%w: missing %s", ErrNotInitialized, dbPath)
+	}
+	if err := checkAccessToken(traceDir); err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", "file:"+dbPath+"?mode=ro")
+	if err != nil {
+		return nil, fmt.Errorf("store: open db read-only: %w", err)
+	}
+	db.SetMaxOpenConns(1)
+	fail := func(err error) (*Store, error) {
+		_ = db.Close()
+		return nil, err
+	}
+	for _, pragma := range []string{
+		`PRAGMA foreign_keys = ON`,
+		`PRAGMA busy_timeout = 5000`,
+		`PRAGMA query_only = ON`,
+	} {
+		if _, err := db.Exec(pragma); err != nil {
+			return fail(fmt.Errorf("store: %s: %w", pragma, err))
+		}
+	}
+	s := &Store{conn: db, db: db, projectRoot: absRoot, readOnly: true}
+	var id string
+	err = s.db.QueryRow(`SELECT id FROM projects WHERE root_path = ?`, absRoot).Scan(&id)
+	if err == nil {
+		s.projectID = id
+	} else if err != sql.ErrNoRows {
+		// Pre-migration or foreign DB: reads of governance tables
+		// will surface their own errors; project id stays empty.
+		_ = err
+	}
+	return s, nil
 }
 
 func openStore(projectRoot string, rebindRoot bool) (*Store, error) {
@@ -116,6 +180,15 @@ func openStore(projectRoot string, rebindRoot bool) (*Store, error) {
 
 	if _, err := db.Exec(`PRAGMA foreign_keys = ON`); err != nil {
 		return fail(fmt.Errorf("store: enable foreign_keys: %w", err))
+	}
+	// WAL lets read-only handles (OpenReadOnly) read concurrently
+	// with the single writer instead of failing ErrLocked;
+	// busy_timeout absorbs brief writer contention (Phase 3).
+	if _, err := db.Exec(`PRAGMA journal_mode = WAL`); err != nil {
+		return fail(fmt.Errorf("store: enable WAL: %w", err))
+	}
+	if _, err := db.Exec(`PRAGMA busy_timeout = 5000`); err != nil {
+		return fail(fmt.Errorf("store: busy_timeout: %w", err))
 	}
 
 	if err := migrate(db); err != nil {

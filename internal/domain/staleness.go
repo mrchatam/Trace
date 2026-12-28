@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -13,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mrchatam/Trace/internal/gitcli"
 	"github.com/mrchatam/Trace/internal/store"
 )
 
@@ -104,9 +104,7 @@ type staleCommit struct {
 // touched paths (renames count both sides). Bounded and local-only.
 func staleGitHistory(ctx context.Context, root string) (head string, commits []staleCommit, ok bool) {
 	run := func(args ...string) (string, error) {
-		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", root}, args...)...)
-		out, err := cmd.Output()
-		return string(out), err
+		return gitcli.RunGit(ctx, root, args...)
 	}
 	h, err := run("rev-parse", "HEAD")
 	if err != nil {
@@ -183,7 +181,6 @@ func manifestChangedSince(commits []staleCommit, baseline time.Time, manifest st
 
 type staleDep struct {
 	name     string // as written in the manifest
-	alias    string // short mention form (go module base), "" if none/ambiguous
 	manifest string // project-relative path
 	version  string
 }
@@ -277,23 +274,6 @@ func staleManifestDeps(root string) []staleDep {
 		}
 		return nil
 	})
-	// Short alias for go modules (uuid for github.com/google/uuid),
-	// only when unambiguous and not a generic word.
-	aliasCount := map[string]int{}
-	for _, d := range deps {
-		if strings.Contains(d.name, "/") {
-			base := d.name[strings.LastIndex(d.name, "/")+1:]
-			aliasCount[base]++
-		}
-	}
-	for i, d := range deps {
-		if strings.Contains(d.name, "/") {
-			base := d.name[strings.LastIndex(d.name, "/")+1:]
-			if len(base) >= 3 && aliasCount[base] == 1 {
-				deps[i].alias = base
-			}
-		}
-	}
 	return deps
 }
 
@@ -328,14 +308,11 @@ func versionMatches(mentioned, current string) bool {
 	return true
 }
 
-// depMentions finds name/alias occurrences in text (word-boundary-ish)
+// depMentions finds exact-name occurrences (anchored; no short-alias guessing) in text (word-boundary-ish)
 // and the versions mentioned near them (48 chars after, 24 before).
 func depMentions(text string, d staleDep) (mentioned bool, versions []string) {
 	lower := strings.ToLower(text)
 	names := []string{strings.ToLower(d.name)}
-	if d.alias != "" {
-		names = append(names, strings.ToLower(d.alias))
-	}
 	boundary := func(i int) bool {
 		if i < 0 || i >= len(lower) {
 			return true
@@ -617,4 +594,13 @@ func (s *Service) Staleness(ctx context.Context, opts StaleOptions) (StaleReport
 		},
 		GitAvailable: gitOK, Head: head, Note: note,
 	}, nil
+}
+
+// shortIDOr truncates a UUID for display when no short id exists.
+// Relocated from sweep.go in Phase 3.
+func shortIDOr(id string) string {
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
 }

@@ -10,7 +10,6 @@ var registry = []Target{
 	cursorTarget{},
 	claudeTarget{},
 	cursorHookTarget{},
-	gitHookTarget{},
 }
 
 // Registry returns registered install targets in stable id order.

@@ -9,7 +9,7 @@ import (
 
 	"github.com/mrchatam/Trace/internal/config"
 	"github.com/mrchatam/Trace/internal/domain"
-	"github.com/mrchatam/Trace/internal/indexwalk"
+	"github.com/mrchatam/Trace/internal/gitcli"
 	"github.com/mrchatam/Trace/internal/store"
 )
 
@@ -145,7 +145,7 @@ func cmdAuthKeygen(abs string, args []string) int {
 	fmt.Printf("  private key: %s (0600, keep out of the repo; TRACE_USER_KEY overrides)\n", path)
 	fmt.Printf("  public key:  %s (in .trace/config.json user_public_key)\n", pub)
 	fmt.Println("  commit .trace/config.json so clones enforce it; keep the rest of .trace/ local")
-	if indexwalk.GitIgnored(abs, ".trace/config.json") && !configTrackedByGit(abs) {
+	if gitcli.GitIgnored(abs, ".trace/config.json") && !configTrackedByGit(abs) {
 		fmt.Println("  warning: git currently ignores .trace/config.json, so it will not show up to commit.")
 		fmt.Println("  If .gitignore has a `.trace/` line, replace it with:")
 		fmt.Println("    .trace/*")

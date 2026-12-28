@@ -304,10 +304,7 @@ func (c *Compiler) compileAtDepth(ctx context.Context, taskID string, depth int,
 			CandidatesCapped: candidatesCapped,
 			Truncated:        truncated,
 		},
-		// DF-62: honesty over pre-trim file items (not kept alone).
-		IndexHonesty:     buildIndexHonesty(c.store, items),
-		GraphSyncHonesty: buildGraphSyncHonesty(c.store),
-		Items:            kept,
+		Items: kept,
 	}
 	if kw := taskIntent.SummaryKeywords(); kw != "" {
 		pkt.IntentSummary = &IntentSummary{

@@ -89,7 +89,7 @@ type TimelineInput struct {
 }
 
 func (s *Server) toolTimeline(ctx context.Context, _ *sdkmcp.CallToolRequest, in TimelineInput) (*sdkmcp.CallToolResult, any, error) {
-	_, st, err := s.openStore(in.Project)
+	_, st, err := s.openStoreReadOnly(in.Project)
 	if err != nil {
 		return nil, nil, err
 	}

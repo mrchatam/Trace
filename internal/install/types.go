@@ -15,7 +15,6 @@ const (
 const (
 	TargetCursor     = "cursor"
 	TargetClaude     = "claude"
-	TargetGitHook    = "git-hook"
 	TargetCursorHook = "cursor-hook"
 )
 

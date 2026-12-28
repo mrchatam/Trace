@@ -16,6 +16,9 @@ func (s *Store) WithTx(fn func(*Store) error) error {
 	if _, ok := s.db.(*sql.Tx); ok {
 		return fn(s)
 	}
+	if s.readOnly {
+		return fmt.Errorf("store: WithTx on a read-only store (OpenReadOnly); use Open for writes")
+	}
 	if s.conn == nil {
 		return fmt.Errorf("store: WithTx requires an open root store")
 	}

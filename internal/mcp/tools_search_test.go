@@ -117,19 +117,6 @@ func TestSearchResponseEchoesEffectiveLimit(t *testing.T) {
 
 // TestSearchResponseCarriesGraphSyncHonesty is the #153 proof: a read surface
 // that does not compile a packet still reports index staleness.
-func TestSearchResponseCarriesGraphSyncHonesty(t *testing.T) {
-	dir, ctx := searchFixture(t)
-	// A non-git project has no HEAD, so the block is legitimately absent.
-	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
-	res, _, err := tracemcp.CallSearch(srv, ctx, tracemcp.SearchInput{Query: "cache"})
-	if err != nil {
-		t.Fatalf("trace_search: %v", err)
-	}
-	got := decodeSearch(t, tracemcp.ResultText(t, res))
-	if _, present := got["graph_sync_honesty"]; present {
-		t.Fatalf("non-git project must not claim staleness: %v", got)
-	}
-}
 
 func mustOpenStore(t *testing.T, dir string) *store.Store {
 	t.Helper()

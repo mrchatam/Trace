@@ -48,7 +48,7 @@ var (
 		join(workStates)) + refNote
 
 	descImpact = fmt.Sprintf(
-		"Decision impact: action=%s; finding/alternative op=%s. walk reports graph_sync_honesty. Mirrors `trace impact`.",
+		"Decision impact: action=%s; finding/alternative op=%s. Mirrors `trace impact`.",
 		join(impactActions), join(impactOps)) + refNote
 
 	descVersion = "Return live MCP process identity {ok,name,version,project_initialized,project_root} so agents can detect a stale " +
@@ -61,7 +61,7 @@ var (
 			"limit (optional, default 32, cap 64), matcher=%s, kind=%s (default all; kind=symbol for "+
 			"code-symbol lookup). matcher=and (default) AND-joins the query terms; matcher=ops honors "+
 			"AND|OR|NOT|NEAR, \"phrase\" and a trailing *. When a query contains operators that the "+
-			"active mode did not use, the response carries query_note. Reports graph_sync_honesty. "+
+			"active mode did not use, the response carries query_note. "+
 			"Mirrors `trace search`.",
 		join(matchers), join(searchKinds))
 
@@ -80,7 +80,7 @@ var (
 			"(title, rule, why, parent_id, applies_to path globs). Follow accepted rules; never silently drift — "+
 			"propose changes with why instead. user-authority decisions: agents may only propose, the user accepts/rejects; "+
 			"agent/provisional decisions may be superseded directly with recorded why; retire ends governance without a successor, relayer moves a mis-filed layer (both why-required, audited). actor is a claimed string "+
-			"(user[:name] claims the user, else agent); when a user_public_key is configured (trace auth keygen), user-authority actions require an explicit caller-supplied ed25519 signature (proof param; MCP never auto-signs from a host key) and unsigned user claims are rejected or become proposals; action=decide defaults actor/authority/applies_to from .trace/config.json when omitted. Coordination: action=claim (path and/or task_id, ttl_minutes) announces advisory presence with expiry, claim_release/claims manage it, action=actors (path/task_id) is the relevance-scoped other-actor view (overlapping claims + recent decisions, never a full dump). Routing: action=route (task_id and/or text and/or paths) returns deterministic ranked tool/skill recommendations with reasons from task text, paths, governing decisions and config routes; record=true stores a route.recommended event, record_decision=true an agent decision. Mirrors `trace decide|propose|supersede|accept|reject|decisions|claim|actors|route`.",
+			"(user[:name] claims the user, else agent); when a user_public_key is configured (trace auth keygen), user-authority actions require an explicit caller-supplied ed25519 signature (proof param; MCP never auto-signs from a host key) and unsigned user claims are rejected or become proposals; action=decide defaults actor/authority/applies_to from .trace/config.json when omitted. Coordination: action=claim (path and/or task_id, ttl_minutes) announces advisory presence with expiry, claim_release/claims manage it, action=actors (path/task_id) is the relevance-scoped other-actor view (overlapping claims + recent decisions, never a full dump). Mirrors `trace decide|propose|supersede|accept|reject|decisions|claim|actors`.",
 		join(decideActions), join(authorities)) + refNote
 
 	descRules = "Governing accepted decisions for a path and/or task_id, ancestors first, with pending proposals and " +

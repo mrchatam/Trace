@@ -122,12 +122,14 @@ func TestINFERREDScopeMemberSeedRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rep, err := svc.InferScopes(ctx, domain.InferOptions{})
-	if err != nil {
+	// Phase 3 removed scope inference; plant the INFERRED link the
+	// way legacy stores carry it and verify seed round-trip honesty.
+	if _, err := st.InsertLink(store.EntityLink{
+		FromType: domain.EntityTask, FromID: task.ID,
+		Rel: domain.RelScopeMember, ToType: domain.EntityScope, ToID: auth.ID,
+		SourceType: "INFERRED", Confidence: 0.4,
+	}); err != nil {
 		t.Fatal(err)
-	}
-	if rep.Inserted != 1 {
-		t.Fatalf("inserted=%d want 1; report=%+v", rep.Inserted, rep)
 	}
 
 	doc, err := domain.BuildSeedDocument(ctx, st, domain.ExportOpts{})
@@ -145,11 +147,11 @@ func TestINFERREDScopeMemberSeedRoundTrip(t *testing.T) {
 	if exported == nil {
 		t.Fatal("export missing scope_member for inferred task")
 	}
-	if exported.SourceType != domain.SourceTypeInferred {
+	if exported.SourceType != "INFERRED" {
 		t.Fatalf("export source_type=%q want INFERRED", exported.SourceType)
 	}
-	if exported.Confidence != domain.InferredLinkConfidence {
-		t.Fatalf("export confidence=%v want %v", exported.Confidence, domain.InferredLinkConfidence)
+	if exported.Confidence != 0.4 {
+		t.Fatalf("export confidence=%v want %v", exported.Confidence, 0.4)
 	}
 
 	dir2 := t.TempDir()
@@ -173,11 +175,11 @@ func TestINFERREDScopeMemberSeedRoundTrip(t *testing.T) {
 			continue
 		}
 		found = true
-		if l.SourceType != domain.SourceTypeInferred {
+		if l.SourceType != "INFERRED" {
 			t.Fatalf("import source_type=%q want INFERRED (H1 honesty)", l.SourceType)
 		}
-		if l.Confidence != domain.InferredLinkConfidence {
-			t.Fatalf("import confidence=%v want %v", l.Confidence, domain.InferredLinkConfidence)
+		if l.Confidence != 0.4 {
+			t.Fatalf("import confidence=%v want %v", l.Confidence, 0.4)
 		}
 	}
 	if !found {

@@ -24,7 +24,7 @@ func TestStaleCLI(t *testing.T) {
 		t.Fatalf("clean stale: %s", out)
 	}
 	captureStdout(t, func() int {
-		return run([]string{"-C", dir, "decide", "uuid v1.5.0 ids", "--rule", "use uuid v1.5.0",
+		return run([]string{"-C", dir, "decide", "github.com/google/uuid v1.5.0 ids", "--rule", "use github.com/google/uuid v1.5.0",
 			"--why", "pinned", "--by", "agent:a", "--authority", "agent", "--layer", "1"})
 	})
 	out = captureStdout(t, func() int { return run([]string{"-C", dir, "stale", "--json"}) })

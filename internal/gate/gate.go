@@ -5,8 +5,7 @@
 // can be decided from the store alone:
 //
 //   - edit:   the task exists and is not in a terminal work state.
-//   - done:   the task exists and the code index is not smaller than
-//     the tree (index drift). Review PASS / operator claim /
+//   - done:   the task exists. Review PASS / operator claim /
 //     allow-done hatch are enforced by domain.TransitionTask, not here,
 //     because only the transition call knows which claim is being made.
 //   - export: the task exists.
@@ -27,11 +26,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/mrchatam/Trace/internal/domain"
-	"github.com/mrchatam/Trace/internal/indexwalk"
 	"github.com/mrchatam/Trace/internal/store"
 )
 
@@ -93,7 +90,7 @@ type Result struct {
 }
 
 // Evaluate runs the gate. A missing task is a violation, not an error;
-// errors are reserved for store/index failures.
+// errors are reserved for store failures.
 func Evaluate(ctx context.Context, st *store.Store, in Input) (Result, error) {
 
 	if st == nil {
@@ -140,16 +137,8 @@ func Evaluate(ctx context.Context, st *store.Store, in Input) (Result, error) {
 			return res, nil
 		}
 	case ForDone:
-		// Work recorded into a truncated index is evidence about files
-		// the graph does not contain; DONE must not sign off on it.
-		drift, derr := indexwalk.ComputeDrift(st.ProjectRoot(), st)
-		if derr != nil {
-			return Result{}, fmt.Errorf("gate: index drift walk: %w", derr)
-		}
-		if drift.NotIndexed > 0 {
-			res.Violations = append(res.Violations, indexDriftViolation(forWhat, drift))
-			return res, nil
-		}
+		// Existence + governance checks below; no code index exists
+		// to drift (Phase 3 removed tree-sitter indexing).
 	case ForExport:
 		// Existence is the whole export gate today.
 	}
@@ -230,26 +219,4 @@ func decisionLabel(v domain.DecisionView) string {
 
 func isTerminal(ws string) bool {
 	return ws == store.WorkStateDone || ws == store.WorkStateSkipped || ws == store.WorkStateStale
-}
-
-func indexDriftViolation(forWhat For, d *indexwalk.Drift) Violation {
-	sample := d.NotIndexedPaths
-	if len(sample) > 3 {
-		sample = sample[:3]
-	}
-	quoted := make([]string, 0, len(sample)+1)
-	for _, p := range sample {
-		quoted = append(quoted, strconv.Quote(p))
-	}
-	if more := d.NotIndexed - len(sample); more > 0 {
-		quoted = append(quoted, fmt.Sprintf("…and %d more", more))
-	}
-	return Violation{
-		Code:       "index_drift",
-		For:        string(forWhat),
-		ReasonCode: "index_drift",
-		Message: fmt.Sprintf("done blocked: index drift — %d of %d walkable files are not in the store (%s); the graph is smaller than the tree",
-			d.NotIndexed, d.Walkable, strings.Join(quoted, ", ")),
-		Remedy: "run `trace index` to index the full tree, then re-check `trace index status` (drift.not_indexed must be 0)",
-	}
 }

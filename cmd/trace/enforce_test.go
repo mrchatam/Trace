@@ -41,10 +41,31 @@ func addTaskForTest(t *testing.T, dir, goalID, title string) string {
 	return res["id"].(string)
 }
 
-// writeUnindexedFile creates index drift so the done gate refuses.
-func writeUnindexedFile(t *testing.T, dir string) {
+// flagNeedsReviewDecision links a needs_review governing decision to
+// the task so the done gate refuses (Phase 3: index drift is gone;
+// stale governance is the done-gate blocker).
+func flagNeedsReviewDecision(t *testing.T, dir, taskID string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(dir, "late.go"), []byte("package main\n"), 0o644); err != nil {
+	st, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	svc := domain.New(st)
+	ctx := context.Background()
+	dec, err := svc.CreateDecision(ctx, domain.DecisionInput{Title: "Stale governance"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.LinkDecisionTask(ctx, dec.ID, taskID, domain.LinkMeta{}); err != nil {
+		t.Fatal(err)
+	}
+	row, err := st.GetDecision(dec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row.NeedsReview = true
+	if _, err := st.UpsertDecision(row); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -191,13 +212,11 @@ func TestTransitionDoneEnforcePreservesAllowDone(t *testing.T) {
 }
 
 func TestTransitionDoneEnforceBlocksDespiteAllowDone(t *testing.T) {
-	// The gate (not deliberation phases) blocks DONE under --enforce when
-	// the index is smaller than the tree; --allow-done does not bypass it.
+	// The gate blocks DONE under --enforce when governing governance
+	// is stale (needs_review); --allow-done does not bypass it.
 	dir := t.TempDir()
 	_, taskID := setupVerificationDebtFixture(t, dir)
-	if err := os.WriteFile(filepath.Join(dir, "late.go"), []byte("package main\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	flagNeedsReviewDecision(t, dir, taskID)
 	if code := run([]string{"-C", dir, "transition", "--task", taskID, "--to", "IN_PROGRESS", "--reason", "start"}); code != exitOK {
 		t.Fatalf("IN_PROGRESS: %d", code)
 	}
@@ -208,8 +227,8 @@ func TestTransitionDoneEnforceBlocksDespiteAllowDone(t *testing.T) {
 	if code != exitGateBlocked {
 		t.Fatalf("want blocked got %d stderr=%q", code, stderr)
 	}
-	if !strings.Contains(stderr, "index drift") {
-		t.Fatalf("stderr should name index drift: %q", stderr)
+	if !strings.Contains(stderr, "needs_review") {
+		t.Fatalf("stderr should name needs_review: %q", stderr)
 	}
 	assertTaskWorkState(t, dir, taskID, store.WorkStateInProgress)
 }
@@ -252,9 +271,7 @@ func TestTransitionDoneEnforceStderrHint(t *testing.T) {
 	dir := t.TempDir()
 	_, taskID := setupVerificationDebtFixture(t, dir)
 	createReviewPassForTask(t, dir, taskID)
-	if err := os.WriteFile(filepath.Join(dir, "late.go"), []byte("package main\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	flagNeedsReviewDecision(t, dir, taskID)
 
 	code, stdout, stderr := runCapture(t, []string{
 		"-C", dir, "transition", "--task", taskID, "--to", "DONE",
@@ -269,7 +286,7 @@ func TestTransitionDoneEnforceStderrHint(t *testing.T) {
 	if strings.TrimSpace(stdout) != "" {
 		t.Fatalf("blocked enforce must not emit success JSON on stdout: %q", stdout)
 	}
-	if !strings.Contains(stderr, "index drift") {
+	if !strings.Contains(stderr, "needs_review") {
 		t.Fatalf("stderr should contain violation hint: %q", stderr)
 	}
 }
@@ -537,7 +554,7 @@ func TestTransitionDoneConfigWarnWithoutFlag(t *testing.T) {
 	dir := t.TempDir()
 	_, taskID := setupVerificationDebtFixture(t, dir)
 	createReviewPassForTask(t, dir, taskID)
-	writeUnindexedFile(t, dir)
+	flagNeedsReviewDecision(t, dir, taskID)
 	writeTraceConfig(t, dir, `{"enforce":"warn"}`)
 
 	code, _, stderr := runCapture(t, []string{
@@ -557,7 +574,7 @@ func TestTransitionDoneConfigStrictWithoutFlag(t *testing.T) {
 	dir := t.TempDir()
 	_, taskID := setupVerificationDebtFixture(t, dir)
 	createReviewPassForTask(t, dir, taskID)
-	writeUnindexedFile(t, dir)
+	flagNeedsReviewDecision(t, dir, taskID)
 	writeTraceConfig(t, dir, `{"enforce":"strict"}`)
 
 	code, _, stderr := runCapture(t, []string{

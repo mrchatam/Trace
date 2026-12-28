@@ -1,14 +1,12 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
 	"strings"
 
-	"github.com/mrchatam/Trace/internal/domain"
 	"github.com/mrchatam/Trace/internal/store"
 )
 
@@ -21,16 +19,7 @@ type taskListRow struct {
 	GoalID    *string `json:"goal_id"`
 }
 
-type tasksConflictsResponse struct {
-	OK        bool                  `json:"ok"`
-	Conflicts []domain.WorkConflict `json:"conflicts"`
-	Truncated bool                  `json:"truncated,omitempty"`
-}
-
 func cmdTasks(root string, args []string) int {
-	if len(args) > 0 && args[0] == "conflicts" {
-		return cmdTasksConflicts(root, args[1:])
-	}
 	return cmdTasksList(root, args)
 }
 
@@ -58,7 +47,7 @@ func cmdTasksList(root string, args []string) int {
 		fmt.Fprintf(os.Stderr, "tasks: %v\n", err)
 		return exitFail
 	}
-	st, err := store.Open(abs)
+	st, err := openReadStore(abs)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "tasks: %v\n", err)
 		return exitFail
@@ -118,48 +107,4 @@ func (m *multiFlag) String() string { return strings.Join(*m, ",") }
 func (m *multiFlag) Set(v string) error {
 	*m = append(*m, v)
 	return nil
-}
-
-func cmdTasksConflicts(root string, args []string) int {
-	fs := flag.NewFlagSet("tasks conflicts", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	taskID := fs.String("task", "", "optional task UUID filter")
-	if err := fs.Parse(flagsFirst(args, map[string]bool{"task": true})); err != nil {
-		return exitUsage
-	}
-	if fs.NArg() != 0 {
-		fmt.Fprintf(os.Stderr, "usage: trace tasks conflicts [--task <id>]\n")
-		return exitUsage
-	}
-
-	abs, err := resolveRoot(root)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "tasks conflicts: %v\n", err)
-		return exitFail
-	}
-	st, err := store.Open(abs)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "tasks conflicts: %v\n", err)
-		return exitFail
-	}
-	defer st.Close()
-	svc := domain.New(st)
-
-	report, err := svc.DetectWorkConflicts(context.Background(), domain.DetectWorkConflictsOpts{
-		TaskID: *taskID,
-	})
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "tasks conflicts: %v\n", err)
-		return exitFail
-	}
-	conflicts := report.Conflicts
-	if conflicts == nil {
-		conflicts = []domain.WorkConflict{}
-	}
-	resp := tasksConflictsResponse{OK: true, Conflicts: conflicts, Truncated: report.Truncated}
-	if err := json.NewEncoder(os.Stdout).Encode(resp); err != nil {
-		fmt.Fprintf(os.Stderr, "tasks conflicts: %v\n", err)
-		return exitFail
-	}
-	return exitOK
 }

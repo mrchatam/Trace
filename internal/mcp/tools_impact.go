@@ -8,7 +8,6 @@ import (
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/mrchatam/Trace/internal/compiler"
 	"github.com/mrchatam/Trace/internal/domain"
 	"github.com/mrchatam/Trace/internal/retrieval"
 	"github.com/mrchatam/Trace/internal/store"
@@ -117,7 +116,7 @@ func (s *Server) impactFindingList(ctx context.Context, in ImpactInput) (*sdkmcp
 	if decisionID == "" {
 		return nil, nil, fmt.Errorf("trace_impact finding list: decision is required")
 	}
-	_, st, err := s.openStore(in.Project)
+	_, st, err := s.openStoreReadOnly(in.Project)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -188,7 +187,7 @@ func (s *Server) impactAlternativeList(ctx context.Context, in ImpactInput) (*sd
 	if decisionID == "" {
 		return nil, nil, fmt.Errorf("trace_impact alternative list: decision is required")
 	}
-	_, st, err := s.openStore(in.Project)
+	_, st, err := s.openStoreReadOnly(in.Project)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -244,7 +243,7 @@ func (s *Server) impactReport(ctx context.Context, in ImpactInput) (*sdkmcp.Call
 	if decisionID == "" {
 		return nil, nil, fmt.Errorf("trace_impact report: decision is required")
 	}
-	_, st, err := s.openStore(in.Project)
+	_, st, err := s.openStoreReadOnly(in.Project)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -297,7 +296,7 @@ func (s *Server) impactWalk(ctx context.Context, in ImpactInput) (*sdkmcp.CallTo
 	if depth == 0 {
 		depth = retrieval.DefaultImpactDepth()
 	}
-	_, st, err := s.openStore(in.Project)
+	_, st, err := s.openStoreReadOnly(in.Project)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -307,15 +306,14 @@ func (s *Server) impactWalk(ctx context.Context, in ImpactInput) (*sdkmcp.CallTo
 		return nil, nil, fmt.Errorf("trace_impact: %w", err)
 	}
 	b, err := json.Marshal(map[string]any{
-		"ok":                 true,
-		"seeds":              res.Seeds,
-		"blast":              res.Blast,
-		"affected_tests":     res.AffectedTests,
-		"blast_total":        res.BlastTotal,
-		"blast_kept":         res.BlastKept,
-		"truncated":          res.Truncated,
-		"depth":              res.Depth,
-		"graph_sync_honesty": compiler.GraphSyncHonestyFor(st),
+		"ok":             true,
+		"seeds":          res.Seeds,
+		"blast":          res.Blast,
+		"affected_tests": res.AffectedTests,
+		"blast_total":    res.BlastTotal,
+		"blast_kept":     res.BlastKept,
+		"truncated":      res.Truncated,
+		"depth":          res.Depth,
 	})
 	if err != nil {
 		return nil, nil, err

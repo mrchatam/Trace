@@ -41,7 +41,13 @@ func cmdGate(root string, args []string) int {
 		fmt.Fprintf(os.Stderr, "gate: %v\n", err)
 		return exitFail
 	}
-	st, err := store.Open(abs)
+	// Edit gate with paths logs observed affects (a write); every
+	// other gate moment is a pure read and must not block on a writer.
+	open := openReadStore
+	if gf == gate.ForEdit && len(paths) > 0 {
+		open = store.Open
+	}
+	st, err := open(abs)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "gate: %v\n", err)
 		return exitFail

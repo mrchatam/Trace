@@ -27,7 +27,7 @@ func TestMCPStaleAction(t *testing.T) {
 	ctx := context.Background()
 	layer1 := 1.0
 	if _, _, err := tracemcp.CallDecide(srv, ctx, tracemcp.DecideInput{
-		Action: "decide", Title: "uuid v1.5.0 ids", Rule: "use uuid v1.5.0", Why: "pinned",
+		Action: "decide", Title: "github.com/google/uuid v1.5.0 ids", Rule: "use github.com/google/uuid v1.5.0", Why: "pinned",
 		Actor: "agent:a", Authority: "agent", Layer: &layer1,
 	}); err != nil {
 		t.Fatal(err)

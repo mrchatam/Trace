@@ -17,7 +17,7 @@ import (
 // identity: "user"/"user:<name>" claims the user, anything else is an agent.
 type DecideInput struct {
 	Project         string          `json:"project,omitempty" jsonschema:"optional project root override"`
-	Action          string          `json:"action" jsonschema:"decide|propose|supersede|accept|reject|reconfirm|retire|relayer|relate|unrelate|retype|tree|sweep|stale|lineage|session_start|session_end|session_show|claim|claim_release|claims|actors|route"`
+	Action          string          `json:"action" jsonschema:"decide|propose|supersede|accept|reject|reconfirm|retire|relayer|relate|unrelate|retype|tree|stale|lineage|session_start|session_end|session_show|claim|claim_release|claims|actors"`
 	DecisionID      string          `json:"decision_id,omitempty" jsonschema:"target decision (propose/supersede) or proposal (accept/reject/reconfirm); ref: short id D<n>, UUID, UUID prefix >=6 chars, or exact title"`
 	Title           string          `json:"title,omitempty" jsonschema:"decision title (decide; successor title for propose/supersede)"`
 	Rule            string          `json:"rule,omitempty" jsonschema:"enforceable rule statement"`
@@ -41,11 +41,6 @@ type DecideInput struct {
 	Note            string          `json:"note,omitempty" jsonschema:"claim note for other actors (action=claim)"`
 	TTLMinutes      *float64        `json:"ttl_minutes,omitempty" jsonschema:"claim lifetime minutes (action=claim; default 120, max 10080)"`
 	SinceHours      *float64        `json:"since_hours,omitempty" jsonschema:"recent-decisions window hours (action=actors; default 168)"`
-	Text            string          `json:"text,omitempty" jsonschema:"task description text (action=route; alone or augmenting task_id)"`
-	Paths           []string        `json:"paths,omitempty" jsonschema:"paths the work will touch (action=route)"`
-	Limit           *int            `json:"limit,omitempty" jsonschema:"max recommendations 1..20 (action=route; default 8)"`
-	Record          bool            `json:"record,omitempty" jsonschema:"record routing as route.recommended event (action=route)"`
-	RecordDecision  bool            `json:"record_decision,omitempty" jsonschema:"record routing as agent-authority decision (action=route)"`
 	Proof           string          `json:"proof,omitempty" jsonschema:"base64 ed25519 user signature for user-authority actions when identity is enforced (user_public_key configured); MCP never auto-signs — without a valid caller proof, user-authority actions fail closed or become proposals"`
 }
 
@@ -190,50 +185,12 @@ func (s *Server) toolDecide(ctx context.Context, _ *sdkmcp.CallToolRequest, in D
 			return nil, nil, wrapToolErr("trace_decide", err)
 		}
 		out = map[string]any{"ok": true, "from": in.DecisionID, "from_kind": rel.FromKind, "to_kind": rel.Kind, "to": rel.ToID}
-	case "sweep":
-		rep, err := svc.ContradictionSweep()
-		if err != nil {
-			return nil, nil, wrapToolErr("trace_decide", err)
-		}
-		out = map[string]any{"ok": true, "sweep": rep}
 	case "stale":
 		rep, err := svc.Staleness(ctx, domain.StaleOptions{Root: abs})
 		if err != nil {
 			return nil, nil, wrapToolErr("trace_decide", err)
 		}
 		out = map[string]any{"ok": true, "stale": rep}
-	case "route":
-		cfg, _, err := config.Load(abs)
-		if err != nil {
-			return nil, nil, fmt.Errorf("trace_decide: %w", err)
-		}
-		ident := cfg.ResolveSessionIdentity()
-		pick := func(a, b string) string {
-			if a != "" {
-				return a
-			}
-			return b
-		}
-		limit := 0
-		if in.Limit != nil {
-			limit = *in.Limit
-		}
-		paths := in.Paths
-		if in.Path != "" {
-			paths = append([]string{in.Path}, paths...)
-		}
-		res, err := svc.Route(ctx, domain.RouteInput{
-			TaskRef: in.TaskID, Text: in.Text, Paths: paths, Limit: limit,
-			Custom: cfg.Routes, Record: in.Record, RecordDecision: in.RecordDecision,
-			Actor: pick(in.Actor, ident.Actor), Model: pick(in.Model, ident.Model),
-			SessionID:       pick(in.SessionID, ident.SessionID),
-			ParentSessionID: pick(in.ParentSessionID, ident.ParentSessionID),
-			SpawnedBy:       pick(in.SpawnedBy, ident.SpawnedBy),
-		})
-		if err != nil {
-			return nil, nil, wrapToolErr("trace_decide", err)
-		}
-		out = map[string]any{"ok": true, "route": res}
 	case "tree":
 		tree, err := svc.DecisionTree(ctx)
 		if err != nil {
@@ -353,7 +310,7 @@ type RulesInput struct {
 }
 
 func (s *Server) toolRules(ctx context.Context, _ *sdkmcp.CallToolRequest, in RulesInput) (*sdkmcp.CallToolResult, any, error) {
-	_, st, err := s.openStore(in.Project)
+	_, st, err := s.openStoreReadOnly(in.Project)
 	if err != nil {
 		return nil, nil, err
 	}

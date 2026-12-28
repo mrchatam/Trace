@@ -488,3 +488,22 @@ func (s *Service) GetPlanChange(ctx context.Context, id string) (store.PlanChang
 	}
 	return s.store.GetPlanChange(resolved)
 }
+
+// insertTypedLink records a typed entity link plus its linked event.
+// Relocated from cognitive.go in Phase 3 (cognitive surface removed;
+// assumption creation still links through here).
+func (s *Service) insertTypedLink(fromType, fromID, rel, toType, toID string) error {
+	meta := LinkMeta{}.withDefaults()
+	if _, err := s.store.InsertLink(store.EntityLink{
+		FromType:   fromType,
+		FromID:     fromID,
+		Rel:        rel,
+		ToType:     toType,
+		ToID:       toID,
+		SourceType: meta.SourceType,
+		Confidence: meta.Confidence,
+	}); err != nil {
+		return err
+	}
+	return s.appendLinked(fromType, fromID, rel, toType, toID, meta)
+}

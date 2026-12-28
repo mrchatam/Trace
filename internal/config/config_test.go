@@ -153,30 +153,3 @@ func TestTimelineRetentionConfig(t *testing.T) {
 
 // Custom routes (#50): valid routes load; malformed ones are errors
 // naming the routes field, never silently dropped.
-func TestRoutesConfig(t *testing.T) {
-	dir := t.TempDir()
-	writeTraceConfig(t, dir, `{"routes":[{"name":"payments-skill","kind":"skill","when":["checkout"],"paths":["billing/**"],"reason":"regulated","priority":10}]}`)
-	cfg, _, err := config.Load(dir)
-	if err != nil || len(cfg.Routes) != 1 || cfg.Routes[0].Name != "payments-skill" {
-		t.Fatalf("routes load: %+v err=%v", cfg.Routes, err)
-	}
-	for name, raw := range map[string]string{
-		"empty name":    `{"routes":[{"when":["x"]}]}`,
-		"duplicate":     `{"routes":[{"name":"a","when":["x"]},{"name":"a","when":["y"]}]}`,
-		"bad kind":      `{"routes":[{"name":"a","kind":"magic","when":["x"]}]}`,
-		"no trigger":    `{"routes":[{"name":"a"}]}`,
-		"empty keyword": `{"routes":[{"name":"a","when":[""]}]}`,
-		"priority":      `{"routes":[{"name":"a","when":["x"],"priority":101}]}`,
-	} {
-		writeTraceConfig(t, dir, raw)
-		if _, _, err := config.Load(dir); err == nil || !strings.Contains(err.Error(), `"routes"`) {
-			t.Fatalf("%s: err=%v", name, err)
-		}
-	}
-	// SetField preserves routes while changing another field.
-	writeTraceConfig(t, dir, `{"routes":[{"name":"a","when":["x"]}]}`)
-	cfg, err = config.SetField(dir, "actor", "agent:z")
-	if err != nil || len(cfg.Routes) != 1 {
-		t.Fatalf("set preserves routes: %+v err=%v", cfg, err)
-	}
-}

@@ -39,7 +39,7 @@ type taskListRow struct {
 // capabilityListRow matches CLI capability list/missing (DF-32).
 
 func (s *Server) toolTasks(ctx context.Context, _ *sdkmcp.CallToolRequest, in TasksInput) (*sdkmcp.CallToolResult, any, error) {
-	_, st, err := s.openStore(in.Project)
+	_, st, err := s.openStoreReadOnly(in.Project)
 	if err != nil {
 		return nil, nil, err
 	}

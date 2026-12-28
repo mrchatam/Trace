@@ -29,13 +29,6 @@ Commands:
   version | --version   Print build identity (version[+commit]; exit 0)
   init                  Create/open .trace/trace.db (not project-root trace.db);
                         print DB path
-  index [--force] [paths...]  Index supported files (file-local incremental; empty argv walks tree, skips unchanged content_hash unless --force; stderr: indexed / hash_skipped / skipped / removed)
-  index status          JSON: head, last_indexed_commit, stale, hook_installed,
-                        supported_languages (see docs/INDEX_LANG_POLICY.md)
-  index watch [--debounce 300ms] [paths...]
-                        Foreground fsnotify watcher; debounced IndexFile per change;
-                        SIGINT exits (not a daemon). Git-hook remains primary freshness.
-  reindex [paths...]    Alias of index (same file-local IndexFile path)
   add <kind> …          Create entity via domain (goal|task|decision|assumption|
                         discovery|plan-change|claim|evidence)
                         Promotion path: after a BLOCKING discovery, run
@@ -47,10 +40,6 @@ Commands:
                         discovery-plan-change|discovery-mentions-task|claim-evidence|
                         scope-member|scope_member|api-contract|api_contract|
                         implements|blocks)
-  graph infer [--dry-run]
-                        Opt-in scope-membership inference (R-PATH/R-TITLE).
-                        Writes scope_member with source_type=INFERRED (confidence 0.4).
-                        Does not run on trace index / watch; no daemon.
   transition …          Transition task work_state via domain.TransitionTask
                         (DONE needs Review PASS + --as-operator, or --allow-done hatch;
                         linked FAIL blocks DONE even with sibling PASS; --evidence alone
@@ -95,15 +84,13 @@ Commands:
   tasks [--goal <id>] [--limit N] [--cursor C] [--all] [--work-state S]
                         List tasks as JSON page {items,count,truncated,next_cursor?};
                         default limit 50 (max 500); --all unbounded; optional --goal / --work-state
-  tasks conflicts [--task <id>]
-                        Advisory overlaps between active tasks (JSON ok + conflicts[])
   why <type> <id>       Causal explanation (JSON WhyResult on stdout)
   context <task-id>     Rules-first context packet: governing rules,
                         linked provenance, decisions-first hits, impact
                         (json|markdown|both; no graph expansion)
   gate --task <id> [--for edit|done|export] [--path <p>] [--session <id>]
-                        Gate check: task exists, not terminal (edit), index
-                        not drifted (done); governing rules returned,
+                        Gate check: task exists, not terminal (edit);
+                        governing rules returned,
                         needs_review blocks, other sessions' overlapping
                         actor claims warn. JSON {allowed,violations} on
                         stdout. Exit 0 allowed, 1 blocked (default --for edit)
@@ -150,7 +137,7 @@ Commands:
                         actor is a claimed string (claim mode).
   auth set|clear|status Local .trace/access.token gate (TRACE_ACCESS_TOKEN);
                         status also reports user-identity mode
-  install detect|uninstall <target>|cursor|claude|cursor-hook|git-hook|merge-driver …
+  install detect|uninstall <target>|cursor|claude|cursor-hook|merge-driver …
                         Marker-gated install registry: detect (JSON, no writes);
                         install cursor [--write] [--bin] [--mcp-json]
                         (MCP + project enforcement rules .cursor/rules/trace-enforcement.mdc
@@ -159,9 +146,7 @@ Commands:
                         CLAUDE.md; MCP + claude rules + AGENTS.md block);
                         install cursor-hook [--write] (CONDITIONAL: needs .cursor/;
                         preToolUse hook → trace gate --for edit; TRACE_TASK_ID);
-                        install git-hook [--write] (CONDITIONAL: needs
-                        git work tree; post-commit + pre-push fragments, never wraps
-                        git commit); uninstall <target>. Environment: TRACE_TASK_ID,
+                        uninstall <target>. Environment: TRACE_TASK_ID,
                         TRACE_PROJECT_ROOT. Cursor print/--write keeps DF-22 reload tip;
                         confirm with trace_version.
   decide "<title>" [--rule …] [--why …] [--parent <id>] [--layer N]
@@ -231,13 +216,6 @@ Commands:
   decisions conflicts [--json]
                         List possible-conflict pairs: same layer,
                         overlapping applies_to, no relation (advisory)
-  decisions sweep [--json]
-                        Deterministic contradiction sweep: rule-text
-                        polarity/antonym opposition + shared subject +
-                        scope overlap across all layers, plus active
-                        discoveries/assumptions vs governing rules.
-                        Ranked advisory findings with evidence;
-                        writes nothing. No LLM.
   stale [--json] [--assumption-age-days N]
                         Deterministic staleness scan: accepted decisions
                         whose observed files changed in git since they
@@ -248,17 +226,6 @@ Commands:
                         (age threshold N days, default 90). Ranked
                         advisory findings, remedy reconfirm vs
                         supersede; writes nothing. No network/LLM.
-  route --task <ref> | --text <description> | --for <path>…
-                        [--limit N] [--record] [--record-decision] [--json]
-                        Deterministic skill/tool routing (#50): ranked
-                        recommendations (trace tools, test/build, search,
-                        review, domain skills) with reasons, from task
-                        text + touched paths + governing decisions +
-                        custom routes in .trace/config.json ("routes":
-                        [{name,kind,when,paths,command,reason,priority}]).
-                        Positional words count as --text. Advisory;
-                        writes nothing unless --record (route.recommended
-                        event) and/or --record-decision (agent decision).
   decisions export-files <dir> [--json]
                         One markdown file per decision
                         (<shortid>-<slug>.md, frontmatter + Rule/Why/
@@ -309,11 +276,10 @@ Commands:
                         retention policy from config
                         (timeline_retention_days/timeline_keep_events);
                         neither flag nor policy is a usage error.
-  search <query> [--limit N] [--kind decision|task|symbol|all] [--matcher and|ops]
-                        Decisions-first full-text search (decisions rank
-                        above code symbols; --kind symbol for code lookup);
-                        JSON {ok,hits,count,limit,matcher,kind,query_note?,
-                        graph_sync_honesty?} on stdout
+  search <query> [--limit N] [--kind decision|task|all] [--matcher and|ops]
+                        Decisions-first full-text search;
+                        JSON {ok,hits,count,limit,matcher,kind,query_note?}
+                        on stdout
 Handoff:
   Thin handoff SoT — predecessor task body (+ linked decisions via retrieval) is
   the source of truth (no first-class handoff entity). Successors must Trace-pull
@@ -323,15 +289,14 @@ Build note:
   Release archives (both binaries) and checksums:
     https://github.com/mrchatam/Trace/releases   (after the first v* tag)
   Or, once a version is tagged:
-    CGO_ENABLED=1 go install github.com/mrchatam/Trace/cmd/trace@latest
+    CGO_ENABLED=0 go install github.com/mrchatam/Trace/cmd/trace@latest
     CGO_ENABLED=0 go install github.com/mrchatam/Trace/cmd/trace-mcp@latest
   From a checkout:
-    CGO_ENABLED=1 go build -o bin/trace ./cmd/trace
+    CGO_ENABLED=0 go build -o bin/trace ./cmd/trace
     CGO_ENABLED=0 go build -o bin/trace-mcp ./cmd/trace-mcp
     cp -f bin/trace bin/trace-mcp ~/.local/bin/   # or any dir on PATH
   Then from a Trace project: trace init
-  (CGO_ENABLED=1 + a C compiler required for trace — tree-sitter analyzers;
-  trace-mcp and the store are pure Go.)
+  (Both binaries are pure Go: CGO_ENABLED=0, no C compiler needed.)
   Note: trace install … configures agents/MCP/hooks — it does not put the
   trace binary on PATH.
 

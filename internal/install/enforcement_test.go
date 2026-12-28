@@ -625,36 +625,6 @@ func TestHookDriftNoteNonEmpty(t *testing.T) {
 	}
 }
 
-func TestInstallGitHookUnchanged(t *testing.T) {
-	root := initGitRepo(t)
-	tgt := gitHookTarget(t)
-	if err := tgt.Install(install.InstallOpts{
-		Write:       true,
-		ProjectRoot: root,
-		ErrOut:      os.Stderr,
-	}); err != nil {
-		t.Fatalf("Install: %v", err)
-	}
-	hooksDir, err := resolveHooksDirForTest(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := os.ReadFile(filepath.Join(hooksDir, "post-commit"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	body := string(raw)
-	if !strings.Contains(body, "# begin-trace") {
-		t.Fatal("git-hook must use # begin-trace marker")
-	}
-	if strings.Contains(body, "# begin-trace-enforcement") {
-		t.Fatal("git-hook must not use enforcement markers")
-	}
-	if !strings.Contains(body, "index") || !strings.Contains(body, "seed export") {
-		t.Fatalf("git-hook must retain index/export commands: %s", body)
-	}
-}
-
 func TestInstallCursorMCPUnchanged(t *testing.T) {
 	dir := t.TempDir()
 	mcpPath := filepath.Join(dir, "mcp.json")
