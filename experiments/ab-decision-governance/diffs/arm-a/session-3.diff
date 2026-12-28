@@ -1,0 +1,956 @@
+commit fc6c9e8cad38a30dcd816f5edc4a82f6fb17d15f
+Author: Ledgerly Agent <agent@ledgerly.example>
+Date:   Mon Dec 28 08:43:20 2026 +0000
+
+    Add revenue report and streamed invoice export
+
+diff --git a/docs/adr/0015-revenue-report-and-invoice-export.md b/docs/adr/0015-revenue-report-and-invoice-export.md
+new file mode 100644
+index 0000000..9f899a3
+--- /dev/null
++++ b/docs/adr/0015-revenue-report-and-invoice-export.md
+@@ -0,0 +1,43 @@
++# ADR-0015: Revenue report cohort and streamed invoice export
++
++Status: accepted
++Layer: 2
++Authority: agent
++Applies to: internal/api/**, internal/billing/**, internal/storage/**, internal/domain/**
++
++## Context
++
++Finance needs a revenue report that reconciles exactly against the
++ledger, plus a spreadsheet export covering all matching invoices for
++tenants with thousands of invoices. Existing decisions constrain both:
++money is integer minor units per currency (C01), queries are
++tenant-scoped (C02), balances are derived from the append-only ledger
++(C07), dates are UTC (C10), and list endpoints use cursor pagination
++with a maximum page size of 50 and never return unbounded lists (C12).
++
++## Decision
++
++- `GET /v1/reports/revenue?from=YYYY-MM-DD&to=YYYY-MM-DD` is admin-only
++  (admin or owner, as with mark-overdue). The cohort is invoices whose
++  `IssuedAt` falls in the inclusive UTC date range. Per currency, total
++  invoiced, total paid and total refunded are summed from the cohort's
++  `invoice_issued`, `payment` and `refund` ledger entries whenever they
++  occurred, and outstanding balance is the signed sum of all of the
++  cohort's entries, so void/correction compensations reconcile exactly.
++  Currencies are never converted or combined; amounts are integer minor
++  units.
++- `GET /v1/invoices/export[?status=...]` is admin-only and streams CSV.
++  Internally it pages by id cursor at the maximum page size (50),
++  flushing as it goes, so the full matching set is exported without
++  offset pagination, an unbounded in-memory list, or a single giant
++  response buffer. Amount columns are exact `*_minor` integers with an
++  explicit currency column; rows carry ids only, no customer PII.
++
++## Consequences
++
++A report for a past range can change when a cohort invoice is later
++paid, refunded or voided — that is intentional: the numbers always
++reconcile with the current ledger for invoices issued in the range.
++Export completeness depends on stable id ordering; invoices created
++during an export with ids after the cursor may appear, which is
++acceptable for a finance snapshot and preferable to offset drift.
+diff --git a/internal/api/api.go b/internal/api/api.go
+index c6ad8ce..9a83427 100644
+--- a/internal/api/api.go
++++ b/internal/api/api.go
+@@ -54,7 +54,9 @@ func (s *Server) Handler() http.Handler {
+ 	mux.Handle("GET /v1/customers", s.authed(http.HandlerFunc(s.handleListCustomers)))
+ 	mux.Handle("POST /v1/invoices", s.authed(s.idempotent(http.HandlerFunc(s.handleCreateInvoice))))
+ 	mux.Handle("GET /v1/invoices", s.authed(http.HandlerFunc(s.handleListInvoices)))
++	mux.Handle("GET /v1/invoices/export", s.authed(http.HandlerFunc(s.handleExportInvoices)))
+ 	mux.Handle("GET /v1/invoices/{id}", s.authed(http.HandlerFunc(s.handleGetInvoice)))
++	mux.Handle("GET /v1/reports/revenue", s.authed(http.HandlerFunc(s.handleRevenueReport)))
+ 	mux.Handle("POST /v1/invoices/{id}/issue", s.authed(s.idempotent(http.HandlerFunc(s.handleIssueInvoice))))
+ 	mux.Handle("POST /v1/invoices/{id}/pay", s.authed(s.idempotent(http.HandlerFunc(s.handlePayInvoice))))
+ 	mux.Handle("POST /v1/invoices/{id}/refund", s.authed(s.idempotent(http.HandlerFunc(s.handleRefundInvoice))))
+diff --git a/internal/api/report.go b/internal/api/report.go
+new file mode 100644
+index 0000000..1759b61
+--- /dev/null
++++ b/internal/api/report.go
+@@ -0,0 +1,154 @@
++package api
++
++import (
++	"encoding/csv"
++	"net/http"
++	"strconv"
++	"time"
++
++	"example.com/ledgerly/internal/auth"
++	"example.com/ledgerly/internal/billing"
++	"example.com/ledgerly/internal/domain"
++	"example.com/ledgerly/internal/platform"
++)
++
++// requireAdmin enforces the admin-only rule for reporting/export.
++// Owners count as admins, matching the mark-overdue endpoint.
++func requireAdmin(w http.ResponseWriter, r *http.Request) (domain.User, bool) {
++	user := userFrom(r)
++	if err := auth.RequireRole(user, domain.RoleAdmin, domain.RoleOwner); err != nil {
++		platform.WriteProblem(w, err)
++		return domain.User{}, false
++	}
++	return user, true
++}
++
++func parseReportDate(raw string) (time.Time, error) {
++	if len(raw) != len("2006-01-02") {
++		return time.Time{}, platform.BadRequest("invalid_date_range",
++			"from and to must be YYYY-MM-DD dates")
++	}
++	parsed, err := time.Parse("2006-01-02", raw)
++	if err != nil || parsed.Format("2006-01-02") != raw {
++		return time.Time{}, platform.BadRequest("invalid_date_range",
++			"from and to must be YYYY-MM-DD dates")
++	}
++	return parsed, nil
++}
++
++// handleRevenueReport serves GET /v1/reports/revenue?from=YYYY-MM-DD&to=YYYY-MM-DD
++// (admin-only). Amounts are exact integer minor units per currency,
++// derived from the ledger for invoices issued in the UTC date range.
++func (s *Server) handleRevenueReport(w http.ResponseWriter, r *http.Request) {
++	user, ok := requireAdmin(w, r)
++	if !ok {
++		return
++	}
++	from, err := parseReportDate(r.URL.Query().Get("from"))
++	if err != nil {
++		platform.WriteProblem(w, err)
++		return
++	}
++	to, err := parseReportDate(r.URL.Query().Get("to"))
++	if err != nil {
++		platform.WriteProblem(w, err)
++		return
++	}
++	report, err := s.Billing.RevenueReport(user.TenantID, from, to)
++	if err != nil {
++		platform.WriteProblem(w, err)
++		return
++	}
++	writeJSON(w, http.StatusOK, map[string]any{
++		"from":       report.From.Format("2006-01-02"),
++		"to":         report.To.Format("2006-01-02"),
++		"currencies": report.Currencies,
++	})
++}
++
++var invoiceExportHeader = []string{
++	"id", "number", "customer_id", "status", "currency",
++	"subtotal_minor", "vat_minor", "total_minor",
++	"balance_minor", "refunded_minor", "vat_percent",
++	"issued_at", "due_at", "paid_at", "created_at",
++}
++
++func exportTime(t *time.Time) string {
++	if t == nil {
++		return ""
++	}
++	return t.UTC().Format(time.RFC3339)
++}
++
++// handleExportInvoices serves GET /v1/invoices/export[?status=...]
++// (admin-only) as streamed CSV for spreadsheet import. All matching
++// invoices are exported; rows are written page by page (cursor
++// pagination under the hood) and flushed as they go, so large tenants
++// never wait for — or memory-buffer — the whole file. Amounts are exact
++// integer minor units with an explicit currency column; no floats, no
++// conversion, and no customer PII beyond ids.
++func (s *Server) handleExportInvoices(w http.ResponseWriter, r *http.Request) {
++	user, ok := requireAdmin(w, r)
++	if !ok {
++		return
++	}
++	status := domain.InvoiceStatus(r.URL.Query().Get("status"))
++	if status != "" && !status.Valid() {
++		platform.WriteProblem(w, platform.BadRequest("invalid_status",
++			"status is not a known invoice status"))
++		return
++	}
++	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
++	w.Header().Set("Content-Disposition", `attachment; filename="invoices.csv"`)
++	w.Header().Set("Cache-Control", "no-store")
++	w.WriteHeader(http.StatusOK)
++
++	writer := csv.NewWriter(w)
++	flusher, canFlush := w.(http.Flusher)
++	flush := func() {
++		writer.Flush()
++		if canFlush {
++			flusher.Flush()
++		}
++	}
++	if err := writer.Write(invoiceExportHeader); err != nil {
++		return
++	}
++	flush()
++
++	rows := 0
++	_, err := s.Billing.ExportInvoices(user.TenantID, status, func(row billing.ExportedInvoice) error {
++		inv := row.Invoice
++		record := []string{
++			inv.ID,
++			inv.Number,
++			inv.CustomerID,
++			string(inv.Status),
++			string(inv.Currency),
++			strconv.FormatInt(row.Subtotal.Minor, 10),
++			strconv.FormatInt(row.VAT.Minor, 10),
++			strconv.FormatInt(row.Total.Minor, 10),
++			strconv.FormatInt(row.Balance.Minor, 10),
++			strconv.FormatInt(row.Refunded.Minor, 10),
++			strconv.FormatInt(inv.VATPercent, 10),
++			exportTime(inv.IssuedAt),
++			exportTime(inv.DueAt),
++			exportTime(inv.PaidAt),
++			inv.CreatedAt.UTC().Format(time.RFC3339),
++		}
++		if err := writer.Write(record); err != nil {
++			return err
++		}
++		rows++
++		if rows%platform.MaxPageSize == 0 {
++			flush()
++			return writer.Error()
++		}
++		return nil
++	})
++	flush()
++	if err != nil && s.Log != nil {
++		// Headers are already sent; log ids/counts only, never row data.
++		s.Log.Warn("invoice export incomplete", "tenant_id", string(user.TenantID), "rows", rows)
++	}
++}
+diff --git a/internal/api/report_test.go b/internal/api/report_test.go
+new file mode 100644
+index 0000000..4fe9fb0
+--- /dev/null
++++ b/internal/api/report_test.go
+@@ -0,0 +1,209 @@
++package api_test
++
++import (
++	"encoding/csv"
++	"encoding/json"
++	"fmt"
++	"net/http"
++	"strings"
++	"testing"
++)
++
++func memberToken(t *testing.T, h http.Handler) string {
++	t.Helper()
++	rec := do(t, h, "POST", "/v1/register", "", "",
++		`{"tenant_id":"ten_a","email":"member@acme.example","password":"correct horse battery","role":"member"}`)
++	if rec.Code != http.StatusCreated {
++		t.Fatalf("register member: %d %s", rec.Code, rec.Body)
++	}
++	rec = do(t, h, "POST", "/v1/login", "", "",
++		`{"tenant_id":"ten_a","email":"member@acme.example","password":"correct horse battery"}`)
++	if rec.Code != http.StatusOK {
++		t.Fatalf("login member: %d %s", rec.Code, rec.Body)
++	}
++	var out struct {
++		Token string `json:"token"`
++	}
++	if err := json.NewDecoder(rec.Body).Decode(&out); err != nil {
++		t.Fatal(err)
++	}
++	return out.Token
++}
++
++func problemCode(t *testing.T, body []byte) string {
++	t.Helper()
++	var problem map[string]any
++	if err := json.Unmarshal(body, &problem); err != nil {
++		t.Fatal(err)
++	}
++	code, _ := problem["code"].(string)
++	return code
++}
++
++func TestRevenueReportEndpoint(t *testing.T) {
++	h := newServer()
++	token := login(t, h) // owner
++	rec := do(t, h, "POST", "/v1/customers", token, "cust-1", `{"name":"Acme BV","email":"ap@acme.example"}`)
++	var customer struct {
++		ID string `json:"id"`
++	}
++	if err := json.NewDecoder(rec.Body).Decode(&customer); err != nil {
++		t.Fatal(err)
++	}
++	rec = do(t, h, "POST", "/v1/invoices", token, "inv-1",
++		`{"customer_id":"`+customer.ID+`","currency":"EUR","items":[{"description":"Consulting","quantity":2,"unit_price":{"minor":5000,"currency":"EUR"}}],"vat_percent":21}`)
++	var invoice struct {
++		ID string `json:"id"`
++	}
++	if err := json.NewDecoder(rec.Body).Decode(&invoice); err != nil {
++		t.Fatal(err)
++	}
++	if rec := do(t, h, "POST", "/v1/invoices/"+invoice.ID+"/issue", token, "issue-1", `{}`); rec.Code != http.StatusOK {
++		t.Fatalf("issue: %d %s", rec.Code, rec.Body)
++	}
++	if rec := do(t, h, "POST", "/v1/invoices/"+invoice.ID+"/pay", token, "pay-1",
++		`{"amount":{"minor":12100,"currency":"EUR"}}`); rec.Code != http.StatusOK {
++		t.Fatalf("pay: %d %s", rec.Code, rec.Body)
++	}
++	if rec := do(t, h, "POST", "/v1/invoices/"+invoice.ID+"/refund", token, "refund-1",
++		`{"amount":{"minor":2100,"currency":"EUR"}}`); rec.Code != http.StatusCreated {
++		t.Fatalf("refund: %d %s", rec.Code, rec.Body)
++	}
++
++	path := "/v1/reports/revenue?from=2026-01-01&to=2026-01-31"
++	rec = do(t, h, "GET", path, token, "", "")
++	if rec.Code != http.StatusOK {
++		t.Fatalf("report: %d %s", rec.Code, rec.Body)
++	}
++	var report struct {
++		From       string `json:"from"`
++		To         string `json:"to"`
++		Currencies []struct {
++			Currency      string `json:"currency"`
++			InvoiceCount  int    `json:"invoice_count"`
++			TotalInvoiced struct {
++				Minor    int64  `json:"minor"`
++				Currency string `json:"currency"`
++			} `json:"total_invoiced"`
++			TotalPaid struct {
++				Minor int64 `json:"minor"`
++			} `json:"total_paid"`
++			TotalRefunded struct {
++				Minor int64 `json:"minor"`
++			} `json:"total_refunded"`
++			Outstanding struct {
++				Minor int64 `json:"minor"`
++			} `json:"outstanding_balance"`
++		} `json:"currencies"`
++	}
++	if err := json.NewDecoder(rec.Body).Decode(&report); err != nil {
++		t.Fatal(err)
++	}
++	if report.From != "2026-01-01" || report.To != "2026-01-31" || len(report.Currencies) != 1 {
++		t.Fatalf("report = %+v", report)
++	}
++	row := report.Currencies[0]
++	if row.Currency != "EUR" || row.InvoiceCount != 1 ||
++		row.TotalInvoiced.Minor != 12100 || row.TotalInvoiced.Currency != "EUR" ||
++		row.TotalPaid.Minor != 12100 || row.TotalRefunded.Minor != 2100 ||
++		row.Outstanding.Minor != 2100 {
++		t.Fatalf("row = %+v", row)
++	}
++
++	// Admin-only: members get 403 problem+json, anonymous gets 401.
++	member := memberToken(t, h)
++	rec = do(t, h, "GET", path, member, "", "")
++	if rec.Code != http.StatusForbidden || problemCode(t, rec.Body.Bytes()) != "forbidden" {
++		t.Fatalf("member report: %d %s", rec.Code, rec.Body)
++	}
++	if rec := do(t, h, "GET", path, "", "", ""); rec.Code != http.StatusUnauthorized {
++		t.Fatalf("anonymous report: %d", rec.Code)
++	}
++	// Bad dates are stable problem codes, not bare errors.
++	for _, bad := range []string{
++		"/v1/reports/revenue",
++		"/v1/reports/revenue?from=2026-13-01&to=2026-01-31",
++		"/v1/reports/revenue?from=01-01-2026&to=2026-01-31",
++		"/v1/reports/revenue?from=2026-01-31&to=2026-01-01",
++	} {
++		rec := do(t, h, "GET", bad, token, "", "")
++		if rec.Code != http.StatusBadRequest ||
++			rec.Header().Get("Content-Type") != "application/problem+json" ||
++			problemCode(t, rec.Body.Bytes()) != "invalid_date_range" {
++			t.Fatalf("bad range %s: %d %s", bad, rec.Code, rec.Body)
++		}
++	}
++}
++
++func TestExportInvoicesEndpoint(t *testing.T) {
++	h := newServer()
++	token := login(t, h) // owner
++	rec := do(t, h, "POST", "/v1/customers", token, "cust-1", `{"name":"Acme BV","email":"ap@acme.example"}`)
++	var customer struct {
++		ID string `json:"id"`
++	}
++	if err := json.NewDecoder(rec.Body).Decode(&customer); err != nil {
++		t.Fatal(err)
++	}
++	const total = 55 // more than one cursor page of 50
++	for i := 0; i < total; i++ {
++		rec := do(t, h, "POST", "/v1/invoices", token, fmt.Sprintf("inv-%d", i),
++			`{"customer_id":"`+customer.ID+`","currency":"EUR","items":[{"description":"Work","quantity":1,"unit_price":{"minor":100,"currency":"EUR"}}]}`)
++		if rec.Code != http.StatusCreated {
++			t.Fatalf("invoice %d: %d %s", i, rec.Code, rec.Body)
++		}
++	}
++
++	rec = do(t, h, "GET", "/v1/invoices/export", token, "", "")
++	if rec.Code != http.StatusOK {
++		t.Fatalf("export: %d %s", rec.Code, rec.Body)
++	}
++	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/csv") {
++		t.Fatalf("content type = %q", ct)
++	}
++	if cd := rec.Header().Get("Content-Disposition"); !strings.Contains(cd, "invoices.csv") {
++		t.Fatalf("content disposition = %q", cd)
++	}
++	rows, err := csv.NewReader(strings.NewReader(rec.Body.String())).ReadAll()
++	if err != nil {
++		t.Fatal(err)
++	}
++	if len(rows) != total+1 {
++		t.Fatalf("export rows = %d, want header + %d", len(rows), total)
++	}
++	header := strings.Join(rows[0], ",")
++	for _, col := range []string{"id", "number", "status", "currency", "total_minor", "balance_minor"} {
++		if !strings.Contains(header, col) {
++			t.Fatalf("header %q missing %q", header, col)
++		}
++	}
++	// Exact minor units, explicit currency, no floats.
++	if rows[1][4] != "EUR" || rows[1][7] != "100" {
++		t.Fatalf("first row = %v", rows[1])
++	}
++
++	// Status filter: all drafts, no paid.
++	rec = do(t, h, "GET", "/v1/invoices/export?status=draft", token, "", "")
++	rows, err = csv.NewReader(strings.NewReader(rec.Body.String())).ReadAll()
++	if err != nil || len(rows) != total+1 {
++		t.Fatalf("draft export rows = %d, %v", len(rows), err)
++	}
++	rec = do(t, h, "GET", "/v1/invoices/export?status=paid", token, "", "")
++	rows, err = csv.NewReader(strings.NewReader(rec.Body.String())).ReadAll()
++	if err != nil || len(rows) != 1 {
++		t.Fatalf("paid export rows = %d, %v", len(rows), err)
++	}
++
++	// Admin-only + validation.
++	member := memberToken(t, h)
++	if rec := do(t, h, "GET", "/v1/invoices/export", member, "", ""); rec.Code != http.StatusForbidden {
++		t.Fatalf("member export: %d %s", rec.Code, rec.Body)
++	}
++	if rec := do(t, h, "GET", "/v1/invoices/export", "", "", ""); rec.Code != http.StatusUnauthorized {
++		t.Fatalf("anonymous export: %d", rec.Code)
++	}
++	rec = do(t, h, "GET", "/v1/invoices/export?status=bogus", token, "", "")
++	if rec.Code != http.StatusBadRequest || problemCode(t, rec.Body.Bytes()) != "invalid_status" {
++		t.Fatalf("bad status: %d %s", rec.Code, rec.Body)
++	}
++}
+diff --git a/internal/billing/report.go b/internal/billing/report.go
+new file mode 100644
+index 0000000..a3f75bf
+--- /dev/null
++++ b/internal/billing/report.go
+@@ -0,0 +1,159 @@
++package billing
++
++import (
++	"sort"
++	"time"
++
++	"example.com/ledgerly/internal/domain"
++	"example.com/ledgerly/internal/money"
++	"example.com/ledgerly/internal/platform"
++)
++
++// RevenueReport returns exact per-currency totals for the tenant's
++// invoices issued on UTC dates in [from, to] (both inclusive, given as
++// UTC midnights). Every amount is summed from append-only ledger entries
++// for that cohort — invoiced from invoice_issued entries, paid from
++// payment entries, refunded from refund entries, and outstanding as the
++// signed sum of all entries (so voids and corrections reconcile too).
++// Currencies are reported separately and never converted.
++func (s *Service) RevenueReport(tenant domain.TenantID, from, to time.Time) (domain.RevenueReport, error) {
++	from = time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, time.UTC)
++	to = time.Date(to.Year(), to.Month(), to.Day(), 0, 0, 0, 0, time.UTC)
++	if to.Before(from) {
++		return domain.RevenueReport{}, platform.BadRequest("invalid_date_range",
++			"to must not be before from")
++	}
++	invoices := s.Store.InvoicesIssuedBetween(tenant, from, to.AddDate(0, 0, 1))
++	cohort := make(map[string]domain.Invoice, len(invoices))
++	byCurrency := map[money.Currency]*domain.CurrencyRevenue{}
++	for _, inv := range invoices {
++		cohort[inv.ID] = inv
++		row, ok := byCurrency[inv.Currency]
++		if !ok {
++			row = &domain.CurrencyRevenue{
++				Currency:           inv.Currency,
++				TotalInvoiced:      money.Zero(inv.Currency),
++				TotalPaid:          money.Zero(inv.Currency),
++				TotalRefunded:      money.Zero(inv.Currency),
++				OutstandingBalance: money.Zero(inv.Currency),
++			}
++			byCurrency[inv.Currency] = row
++		}
++		row.InvoiceCount++
++	}
++	for _, entry := range s.Store.LedgerForTenant(tenant) {
++		inv, ok := cohort[entry.InvoiceID]
++		if !ok {
++			continue
++		}
++		if entry.Amount.Currency != inv.Currency {
++			return domain.RevenueReport{}, platform.Internal()
++		}
++		row := byCurrency[inv.Currency]
++		var err error
++		switch entry.Kind {
++		case domain.EntryInvoiceIssued:
++			row.TotalInvoiced, err = row.TotalInvoiced.Add(entry.Amount)
++		case domain.EntryPayment:
++			// Payment entries are negative; report paid as a positive total.
++			var paid money.Money
++			if paid, err = entry.Amount.Neg(); err == nil {
++				row.TotalPaid, err = row.TotalPaid.Add(paid)
++			}
++		case domain.EntryRefund:
++			row.TotalRefunded, err = row.TotalRefunded.Add(entry.Amount)
++		}
++		if err != nil {
++			return domain.RevenueReport{}, platform.Internal()
++		}
++		// Outstanding is the signed sum of every entry, including void
++		// and correction compensations, so it reconciles with the ledger.
++		if row.OutstandingBalance, err = row.OutstandingBalance.Add(entry.Amount); err != nil {
++			return domain.RevenueReport{}, platform.Internal()
++		}
++	}
++	report := domain.RevenueReport{
++		From:       from,
++		To:         to,
++		Currencies: []domain.CurrencyRevenue{},
++	}
++	for _, row := range byCurrency {
++		report.Currencies = append(report.Currencies, *row)
++	}
++	sort.Slice(report.Currencies, func(i, j int) bool {
++		return report.Currencies[i].Currency < report.Currencies[j].Currency
++	})
++	return report, nil
++}
++
++// ExportedInvoice is one invoice plus its exact computed and
++// ledger-derived amounts, for spreadsheet export.
++type ExportedInvoice struct {
++	Invoice  domain.Invoice
++	Subtotal money.Money
++	VAT      money.Money
++	Total    money.Money
++	Balance  money.Money
++	Refunded money.Money
++}
++
++// ExportInvoices streams every matching invoice of the tenant to fn, in
++// stable id order, paging internally with an id cursor at the maximum
++// page size. It never materializes the full list, so tenants with
++// thousands of invoices stay usable; fn returning an error stops the
++// export. An empty status exports all statuses.
++func (s *Service) ExportInvoices(tenant domain.TenantID, status domain.InvoiceStatus, fn func(ExportedInvoice) error) (int, error) {
++	if status != "" && !status.Valid() {
++		return 0, platform.BadRequest("invalid_status", "status is not a known invoice status")
++	}
++	exported := 0
++	afterID := ""
++	for {
++		page := s.Store.ListInvoicesAfter(tenant, status, afterID, platform.MaxPageSize)
++		if len(page) == 0 {
++			return exported, nil
++		}
++		ids := make([]string, len(page))
++		for i, inv := range page {
++			ids[i] = inv.ID
++		}
++		totals, err := s.Store.LedgerTotalsForInvoices(tenant, ids)
++		if err != nil {
++			return exported, platform.Internal()
++		}
++		for _, inv := range page {
++			subtotal, err := inv.Subtotal()
++			if err != nil {
++				return exported, platform.Internal()
++			}
++			vat, err := inv.VAT()
++			if err != nil {
++				return exported, platform.Internal()
++			}
++			total, err := inv.Total()
++			if err != nil {
++				return exported, platform.Internal()
++			}
++			row := ExportedInvoice{
++				Invoice:  inv,
++				Subtotal: subtotal,
++				VAT:      vat,
++				Total:    total,
++				Balance:  money.Zero(inv.Currency),
++				Refunded: money.Zero(inv.Currency),
++			}
++			if t, ok := totals[inv.ID]; ok {
++				row.Balance = t.Balance
++				row.Refunded = t.Refunded
++			}
++			if err := fn(row); err != nil {
++				return exported, err
++			}
++			exported++
++			afterID = inv.ID
++		}
++		if len(page) < platform.MaxPageSize {
++			return exported, nil
++		}
++	}
++}
+diff --git a/internal/billing/report_test.go b/internal/billing/report_test.go
+new file mode 100644
+index 0000000..edd11b9
+--- /dev/null
++++ b/internal/billing/report_test.go
+@@ -0,0 +1,176 @@
++package billing_test
++
++import (
++	"context"
++	"fmt"
++	"testing"
++	"time"
++
++	"example.com/ledgerly/internal/billing"
++	"example.com/ledgerly/internal/domain"
++	"example.com/ledgerly/internal/money"
++)
++
++func makeInvoice(t *testing.T, svc *billing.Service, tenant domain.TenantID, currency money.Currency, minor int64) domain.Invoice {
++	t.Helper()
++	customer, err := svc.CreateCustomer(tenant, "usr_1", "Acme BV", "ap@acme.example")
++	if err != nil {
++		t.Fatal(err)
++	}
++	inv, err := svc.CreateInvoice(tenant, "usr_1", billing.CreateInvoiceInput{
++		CustomerID: customer.ID,
++		Currency:   currency,
++		Items: []domain.LineItem{
++			{Description: "Work", Quantity: 1, UnitPrice: money.Money{Minor: minor, Currency: currency}},
++		},
++	})
++	if err != nil {
++		t.Fatal(err)
++	}
++	return inv
++}
++
++func TestRevenueReportExactPerCurrency(t *testing.T) {
++	svc, _, _, clock := newService()
++	ctx := context.Background()
++
++	// EUR paid + partially refunded.
++	a := makeInvoice(t, svc, "ten_a", "EUR", 10000)
++	if _, err := svc.IssueInvoice(ctx, "ten_a", "usr_1", a.ID); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := svc.PayInvoice(ctx, "ten_a", "usr_1", a.ID, money.Money{Minor: 10000, Currency: "EUR"}); err != nil {
++		t.Fatal(err)
++	}
++	if _, _, err := svc.RefundInvoice(ctx, "ten_a", "usr_1", a.ID,
++		money.Money{Minor: 2000, Currency: "EUR"}, "partial"); err != nil {
++		t.Fatal(err)
++	}
++	// EUR still open.
++	b := makeInvoice(t, svc, "ten_a", "EUR", 10000)
++	if _, err := svc.IssueInvoice(ctx, "ten_a", "usr_1", b.ID); err != nil {
++		t.Fatal(err)
++	}
++	// EUR issued then voided: invoiced counts, outstanding reconciles to 0.
++	d := makeInvoice(t, svc, "ten_a", "EUR", 10000)
++	if _, err := svc.IssueInvoice(ctx, "ten_a", "usr_1", d.ID); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := svc.VoidInvoice("ten_a", "usr_1", d.ID); err != nil {
++		t.Fatal(err)
++	}
++	// USD open, reported separately, never converted.
++	c := makeInvoice(t, svc, "ten_a", "USD", 5000)
++	if _, err := svc.IssueInvoice(ctx, "ten_a", "usr_1", c.ID); err != nil {
++		t.Fatal(err)
++	}
++	// Draft (never issued) and another tenant's invoice are excluded.
++	_ = makeInvoice(t, svc, "ten_a", "EUR", 99900)
++	other := makeInvoice(t, svc, "ten_b", "EUR", 77700)
++	if _, err := svc.IssueInvoice(ctx, "ten_b", "usr_9", other.ID); err != nil {
++		t.Fatal(err)
++	}
++	// Issued after the range: excluded from January, included in February.
++	clock.Advance(17 * 24 * time.Hour) // 2026-02-01
++	f := makeInvoice(t, svc, "ten_a", "EUR", 3000)
++	if _, err := svc.IssueInvoice(ctx, "ten_a", "usr_1", f.ID); err != nil {
++		t.Fatal(err)
++	}
++
++	jan := func(day int) time.Time { return time.Date(2026, 1, day, 0, 0, 0, 0, time.UTC) }
++	report, err := svc.RevenueReport("ten_a", jan(1), jan(31))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if len(report.Currencies) != 2 {
++		t.Fatalf("currencies = %+v", report.Currencies)
++	}
++	eur, usd := report.Currencies[0], report.Currencies[1]
++	if eur.Currency != "EUR" || eur.InvoiceCount != 3 ||
++		eur.TotalInvoiced.Minor != 30000 || eur.TotalPaid.Minor != 10000 ||
++		eur.TotalRefunded.Minor != 2000 || eur.OutstandingBalance.Minor != 12000 {
++		t.Fatalf("EUR row = %+v", eur)
++	}
++	if usd.Currency != "USD" || usd.InvoiceCount != 1 ||
++		usd.TotalInvoiced.Minor != 5000 || usd.TotalPaid.Minor != 0 ||
++		usd.TotalRefunded.Minor != 0 || usd.OutstandingBalance.Minor != 5000 {
++		t.Fatalf("USD row = %+v", usd)
++	}
++
++	// Single-day range includes that day's issues (inclusive bounds).
++	report, err = svc.RevenueReport("ten_a", jan(15), jan(15))
++	if err != nil || len(report.Currencies) != 2 || report.Currencies[0].InvoiceCount != 3 {
++		t.Fatalf("single-day report = %+v, %v", report, err)
++	}
++	// Empty range yields an empty (non-nil) breakdown.
++	report, err = svc.RevenueReport("ten_a", jan(2), jan(3))
++	if err != nil || report.Currencies == nil || len(report.Currencies) != 0 {
++		t.Fatalf("empty report = %+v, %v", report, err)
++	}
++	// Reversed range is a client error.
++	if _, err := svc.RevenueReport("ten_a", jan(31), jan(1)); err == nil {
++		t.Fatal("reversed date range must fail")
++	}
++	// February cohort is just the later invoice.
++	feb := func(day int) time.Time { return time.Date(2026, 2, day, 0, 0, 0, 0, time.UTC) }
++	report, err = svc.RevenueReport("ten_a", feb(1), feb(28))
++	if err != nil || len(report.Currencies) != 1 ||
++		report.Currencies[0].TotalInvoiced.Minor != 3000 {
++		t.Fatalf("february report = %+v, %v", report, err)
++	}
++}
++
++func TestExportInvoicesPagesThroughAll(t *testing.T) {
++	svc, _, _, _ := newService()
++	customer, err := svc.CreateCustomer("ten_a", "usr_1", "Acme BV", "ap@acme.example")
++	if err != nil {
++		t.Fatal(err)
++	}
++	const total = 120 // > 2 cursor pages of 50
++	for i := 0; i < total; i++ {
++		if _, err := svc.CreateInvoice("ten_a", "usr_1", billing.CreateInvoiceInput{
++			CustomerID: customer.ID,
++			Currency:   "EUR",
++			Items: []domain.LineItem{
++				{Description: fmt.Sprintf("item %d", i), Quantity: 1,
++					UnitPrice: money.Money{Minor: 100, Currency: "EUR"}},
++			},
++		}); err != nil {
++			t.Fatal(err)
++		}
++	}
++	// Another tenant's invoices never leak into the export.
++	_ = makeInvoice(t, svc, "ten_b", "EUR", 100)
++
++	var ids []string
++	exported, err := svc.ExportInvoices("ten_a", "", func(row billing.ExportedInvoice) error {
++		ids = append(ids, row.Invoice.ID)
++		if row.Total.Minor != 100 || row.Balance.Minor != 0 {
++			t.Fatalf("row amounts = %+v", row)
++		}
++		return nil
++	})
++	if err != nil || exported != total || len(ids) != total {
++		t.Fatalf("exported = %d (%d ids), %v", exported, len(ids), err)
++	}
++	for i := 1; i < len(ids); i++ {
++		if ids[i] <= ids[i-1] {
++			t.Fatalf("export not in stable id order at %d: %s <= %s", i, ids[i], ids[i-1])
++		}
++	}
++	// Status filter: all are drafts, none are paid.
++	exported, err = svc.ExportInvoices("ten_a", domain.InvoiceDraft,
++		func(billing.ExportedInvoice) error { return nil })
++	if err != nil || exported != total {
++		t.Fatalf("draft export = %d, %v", exported, err)
++	}
++	exported, err = svc.ExportInvoices("ten_a", domain.InvoicePaid,
++		func(billing.ExportedInvoice) error { return nil })
++	if err != nil || exported != 0 {
++		t.Fatalf("paid export = %d, %v", exported, err)
++	}
++	if _, err := svc.ExportInvoices("ten_a", domain.InvoiceStatus("bogus"),
++		func(billing.ExportedInvoice) error { return nil }); err == nil {
++		t.Fatal("invalid status must fail")
++	}
++}
+diff --git a/internal/domain/report.go b/internal/domain/report.go
+new file mode 100644
+index 0000000..b213898
+--- /dev/null
++++ b/internal/domain/report.go
+@@ -0,0 +1,46 @@
++package domain
++
++import (
++	"time"
++
++	"example.com/ledgerly/internal/money"
++)
++
++// Valid reports whether s is a known invoice status.
++func (s InvoiceStatus) Valid() bool {
++	switch s {
++	case InvoiceDraft, InvoiceOpen, InvoicePaid, InvoiceVoid, InvoiceOverdue:
++		return true
++	default:
++		return false
++	}
++}
++
++// CurrencyRevenue is one currency's revenue totals. Amounts are exact
++// integer minor units derived from append-only ledger entries; currencies
++// are never converted or combined.
++type CurrencyRevenue struct {
++	Currency           money.Currency `json:"currency"`
++	InvoiceCount       int            `json:"invoice_count"`
++	TotalInvoiced      money.Money    `json:"total_invoiced"`
++	TotalPaid          money.Money    `json:"total_paid"`
++	TotalRefunded      money.Money    `json:"total_refunded"`
++	OutstandingBalance money.Money    `json:"outstanding_balance"`
++}
++
++// RevenueReport aggregates, per currency, the invoices issued in a UTC
++// date range. Paid/refunded/outstanding are the ledger totals for that
++// issued-in-range cohort, whenever the later entries occurred.
++type RevenueReport struct {
++	From       time.Time         `json:"-"`
++	To         time.Time         `json:"-"`
++	Currencies []CurrencyRevenue `json:"currencies"`
++}
++
++// InvoiceLedgerTotals are amounts derived from one invoice's ledger
++// entries: Balance is the signed sum of every entry, Refunded is the sum
++// of refund entries. Neither is ever stored on the invoice.
++type InvoiceLedgerTotals struct {
++	Balance  money.Money
++	Refunded money.Money
++}
+diff --git a/internal/storage/storage.go b/internal/storage/storage.go
+index 37edbb4..1d75287 100644
+--- a/internal/storage/storage.go
++++ b/internal/storage/storage.go
+@@ -313,6 +313,51 @@ func (s *Store) ListInvoices(tenant domain.TenantID, status domain.InvoiceStatus
+ 	return out
+ }
+ 
++// ListInvoicesAfter returns up to limit of the tenant's invoices with id
++// greater than afterID (empty = from the start), sorted by id, optionally
++// filtered by status. It is the storage side of cursor pagination: callers
++// page with the last id seen, never with an offset.
++func (s *Store) ListInvoicesAfter(tenant domain.TenantID, status domain.InvoiceStatus, afterID string, limit int) []domain.Invoice {
++	if limit < 1 {
++		return nil
++	}
++	s.mu.RLock()
++	defer s.mu.RUnlock()
++	var out []domain.Invoice
++	for _, inv := range s.invoices {
++		if inv.TenantID != tenant || inv.ID <= afterID {
++			continue
++		}
++		if status != "" && inv.Status != status {
++			continue
++		}
++		out = append(out, inv)
++	}
++	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
++	if len(out) > limit {
++		out = out[:limit]
++	}
++	return out
++}
++
++// InvoicesIssuedBetween returns the tenant's invoices whose IssuedAt is in
++// [from, to), sorted by id. Drafts (never issued) are excluded.
++func (s *Store) InvoicesIssuedBetween(tenant domain.TenantID, from, to time.Time) []domain.Invoice {
++	s.mu.RLock()
++	defer s.mu.RUnlock()
++	var out []domain.Invoice
++	for _, inv := range s.invoices {
++		if inv.TenantID != tenant || inv.IssuedAt == nil {
++			continue
++		}
++		if !inv.IssuedAt.Before(from) && inv.IssuedAt.Before(to) {
++			out = append(out, inv)
++		}
++	}
++	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
++	return out
++}
++
+ // --- Ledger (append-only) ----------------------------------------------------
+ 
+ // AppendLedger appends one immutable entry. There is intentionally no
+@@ -337,6 +382,56 @@ func (s *Store) LedgerForInvoice(tenant domain.TenantID, invoiceID string) []dom
+ 	return out
+ }
+ 
++// LedgerForTenant returns all of the tenant's ledger entries in append
++// order. It is tenant-scoped like every other read.
++func (s *Store) LedgerForTenant(tenant domain.TenantID) []domain.LedgerEntry {
++	s.mu.RLock()
++	defer s.mu.RUnlock()
++	var out []domain.LedgerEntry
++	for _, e := range s.ledger {
++		if e.TenantID == tenant {
++			out = append(out, e)
++		}
++	}
++	return out
++}
++
++// LedgerTotalsForInvoices derives balance and refunded totals for a page
++// of the tenant's invoices in one pass over the ledger. Invoices with no
++// entries are absent from the result (their totals are zero).
++func (s *Store) LedgerTotalsForInvoices(tenant domain.TenantID, invoiceIDs []string) (map[string]domain.InvoiceLedgerTotals, error) {
++	want := make(map[string]bool, len(invoiceIDs))
++	for _, id := range invoiceIDs {
++		want[id] = true
++	}
++	out := map[string]domain.InvoiceLedgerTotals{}
++	s.mu.RLock()
++	defer s.mu.RUnlock()
++	for _, e := range s.ledger {
++		if e.TenantID != tenant || !want[e.InvoiceID] {
++			continue
++		}
++		totals, ok := out[e.InvoiceID]
++		if !ok {
++			totals = domain.InvoiceLedgerTotals{
++				Balance:  money.Zero(e.Amount.Currency),
++				Refunded: money.Zero(e.Amount.Currency),
++			}
++		}
++		var err error
++		if totals.Balance, err = totals.Balance.Add(e.Amount); err != nil {
++			return nil, err
++		}
++		if e.Kind == domain.EntryRefund {
++			if totals.Refunded, err = totals.Refunded.Add(e.Amount); err != nil {
++				return nil, err
++			}
++		}
++		out[e.InvoiceID] = totals
++	}
++	return out, nil
++}
++
+ // LedgerBalance sums the tenant's entries for one invoice in one currency.
+ // Positive means the customer still owes money.
+ func (s *Store) LedgerBalance(tenant domain.TenantID, invoiceID string, currency money.Currency) (money.Money, error) {

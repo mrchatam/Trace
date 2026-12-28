@@ -1,0 +1,2343 @@
+commit 42577de1fa24d45c0a3f29a3dda7a933c4bae24b
+Author: Ledgerly Agent <agent@ledgerly.example>
+Date:   Mon Dec 28 08:50:25 2026 +0000
+
+    feat: webhook delivery visibility, manual retry, invoice.overdue event
+
+diff --git a/internal/api/api.go b/internal/api/api.go
+index 17ffcf9..f7b730e 100644
+--- a/internal/api/api.go
++++ b/internal/api/api.go
+@@ -64,6 +64,8 @@ func (s *Server) Handler() http.Handler {
+ 	mux.Handle("GET /v1/reports/revenue", s.authed(http.HandlerFunc(s.handleRevenueReport)))
+ 	mux.Handle("GET /v1/invoices/export", s.authed(http.HandlerFunc(s.handleExportInvoices)))
+ 	mux.Handle("POST /v1/webhooks", s.authed(s.idempotent(http.HandlerFunc(s.handleSubscribeWebhook))))
++	mux.Handle("GET /v1/webhooks/deliveries", s.authed(http.HandlerFunc(s.handleListWebhookDeliveries)))
++	mux.Handle("POST /v1/webhooks/deliveries/{id}/retry", s.authed(s.idempotent(http.HandlerFunc(s.handleRetryWebhookDelivery))))
+ 	return s.logRequests(mux)
+ }
+ 
+@@ -554,3 +556,70 @@ func (s *Server) handleSubscribeWebhook(w http.ResponseWriter, r *http.Request)
+ 		"created_at": sub.CreatedAt,
+ 	})
+ }
++
++// handleListWebhookDeliveries lists recent webhook deliveries for the
++// tenant, newest first, cursor-paginated for the admin UI. Admin-only
++// (owner counts as admin). Views expose ids, event type, target
++// subscription, status, attempts and timestamps only — never payloads
++// or endpoint URLs.
++func (s *Server) handleListWebhookDeliveries(w http.ResponseWriter, r *http.Request) {
++	user := userFrom(r)
++	if err := auth.RequireRole(user, domain.RoleAdmin, domain.RoleOwner); err != nil {
++		platform.WriteProblem(w, err)
++		return
++	}
++	limit, err := platform.ParseLimit(r.URL.Query().Get("limit"))
++	if err != nil {
++		platform.WriteProblem(w, err)
++		return
++	}
++	page, err := s.Billing.ListWebhookDeliveries(user.TenantID, r.URL.Query().Get("cursor"), limit)
++	if err != nil {
++		platform.WriteProblem(w, err)
++		return
++	}
++	views := make([]map[string]any, 0, len(page.Items))
++	for _, d := range page.Items {
++		views = append(views, webhookDeliveryView(d))
++	}
++	writeJSON(w, http.StatusOK, map[string]any{"items": views, "next_cursor": page.NextCursor})
++}
++
++// handleRetryWebhookDelivery requeues a failed webhook delivery for the
++// outbox worker; it never sends inline. Admin-only (owner counts as
++// admin) and behind the Idempotency-Key middleware, so client retries
++// replay. Retrying an already-delivered delivery is a no-op 200 — it is
++// never redelivered. A requeued delivery answers 202 with its pending
++// state. Cross-tenant ids are 404.
++func (s *Server) handleRetryWebhookDelivery(w http.ResponseWriter, r *http.Request) {
++	user := userFrom(r)
++	if err := auth.RequireRole(user, domain.RoleAdmin, domain.RoleOwner); err != nil {
++		platform.WriteProblem(w, err)
++		return
++	}
++	delivery, err := s.Billing.RetryWebhookDelivery(user.TenantID, user.ID, r.PathValue("id"))
++	if err != nil {
++		platform.WriteProblem(w, err)
++		return
++	}
++	status := http.StatusAccepted
++	if delivery.Status == domain.OutboxDelivered {
++		status = http.StatusOK
++	}
++	writeJSON(w, status, webhookDeliveryView(delivery))
++}
++
++func webhookDeliveryView(d domain.WebhookDelivery) map[string]any {
++	return map[string]any{
++		"id":              d.ID,
++		"event_id":        d.EventID,
++		"event_type":      d.EventType,
++		"subscription_id": d.SubscriptionID,
++		"status":          d.Status,
++		"attempts":        d.Attempts,
++		"created_at":      d.CreatedAt,
++		"next_attempt_at": d.NextAttemptAt,
++		"delivered_at":    d.DeliveredAt,
++		"last_error_code": d.LastErrorCode,
++	}
++}
+diff --git a/internal/api/webhook_deliveries_test.go b/internal/api/webhook_deliveries_test.go
+new file mode 100644
+index 0000000..0d702e8
+--- /dev/null
++++ b/internal/api/webhook_deliveries_test.go
+@@ -0,0 +1,160 @@
++package api_test
++
++import (
++	"encoding/json"
++	"net/http"
++	"testing"
++)
++
++func deliveryItems(t *testing.T, body []byte) []map[string]any {
++	t.Helper()
++	var out struct {
++		Items      []map[string]any `json:"items"`
++		NextCursor string           `json:"next_cursor"`
++	}
++	if err := json.Unmarshal(body, &out); err != nil {
++		t.Fatalf("decode deliveries: %v (%s)", err, body)
++	}
++	return out.Items
++}
++
++// Webhook deliveries: admin-only list (newest first, cursor pages, no
++// payload/URL exposed) and admin-only idempotent retry that requeues
++// without sending inline; cross-tenant ids are 404.
++func TestWebhookDeliveriesEndpoints(t *testing.T) {
++	h := newServer()
++	ownerToken := login(t, h) // owner of ten_a
++
++	// A member of the same tenant must not list or retry deliveries.
++	rec := do(t, h, "POST", "/v1/register", "", "",
++		`{"tenant_id":"ten_a","email":"member@acme.example","password":"correct horse battery","role":"member"}`)
++	if rec.Code != http.StatusCreated {
++		t.Fatalf("register member: %d %s", rec.Code, rec.Body)
++	}
++	rec = do(t, h, "POST", "/v1/login", "", "",
++		`{"tenant_id":"ten_a","email":"member@acme.example","password":"correct horse battery"}`)
++	memberToken := decodeMap(t, rec.Body.Bytes())["token"].(string)
++
++	rec = do(t, h, "POST", "/v1/webhooks", ownerToken, "wh-1",
++		`{"url":"https://hooks.example/ledgerly","events":["*"]}`)
++	if rec.Code != http.StatusCreated {
++		t.Fatalf("subscribe: %d %s", rec.Code, rec.Body)
++	}
++	rec = do(t, h, "POST", "/v1/customers", ownerToken, "cust-1", `{"name":"Acme BV","email":"ap@acme.example"}`)
++	customerID := decodeMap(t, rec.Body.Bytes())["id"].(string)
++	rec = do(t, h, "POST", "/v1/invoices", ownerToken, "inv-1",
++		`{"customer_id":"`+customerID+`","currency":"EUR","items":[{"description":"Consulting","quantity":2,"unit_price":{"minor":5000,"currency":"EUR"}}],"vat_percent":21,"due_in_days":14}`)
++	invoiceID := decodeMap(t, rec.Body.Bytes())["id"].(string)
++	rec = do(t, h, "POST", "/v1/invoices/"+invoiceID+"/issue", ownerToken, "issue-1", `{}`)
++	if rec.Code != http.StatusOK {
++		t.Fatalf("issue: %d %s", rec.Code, rec.Body)
++	}
++	rec = do(t, h, "POST", "/v1/invoices/"+invoiceID+"/pay", ownerToken, "pay-1",
++		`{"amount":{"minor":12100,"currency":"EUR"}}`)
++	if rec.Code != http.StatusOK {
++		t.Fatalf("pay: %d %s", rec.Code, rec.Body)
++	}
++	rec = do(t, h, "POST", "/v1/invoices/"+invoiceID+"/refund", ownerToken, "refund-1",
++		`{"amount":{"minor":100,"currency":"EUR"},"reason":"damaged"}`)
++	if rec.Code != http.StatusCreated {
++		t.Fatalf("refund: %d %s", rec.Code, rec.Body)
++	}
++
++	// Member is forbidden from listing.
++	rec = do(t, h, "GET", "/v1/webhooks/deliveries", memberToken, "", "")
++	if rec.Code != http.StatusForbidden {
++		t.Fatalf("member list deliveries: %d %s", rec.Code, rec.Body)
++	}
++
++	// Owner lists newest first: refunded, paid, issued.
++	rec = do(t, h, "GET", "/v1/webhooks/deliveries?limit=2", ownerToken, "", "")
++	if rec.Code != http.StatusOK {
++		t.Fatalf("list deliveries: %d %s", rec.Code, rec.Body)
++	}
++	items := deliveryItems(t, rec.Body.Bytes())
++	if len(items) != 2 || items[0]["event_type"] != "invoice.refunded" || items[1]["event_type"] != "invoice.paid" {
++		t.Fatalf("deliveries page 1 = %v", items)
++	}
++	for _, item := range items {
++		if item["subscription_id"] == "" || item["status"] != "pending" || item["attempts"] != float64(0) {
++			t.Fatalf("delivery view incomplete: %v", item)
++		}
++		if _, leaked := item["url"]; leaked {
++			t.Fatalf("delivery view leaks endpoint url: %v", item)
++		}
++		if _, leaked := item["data"]; leaked {
++			t.Fatalf("delivery view leaks payload: %v", item)
++		}
++	}
++	cursor := decodeMap(t, rec.Body.Bytes())["next_cursor"].(string)
++	if cursor == "" {
++		t.Fatal("next_cursor empty on first page")
++	}
++	rec = do(t, h, "GET", "/v1/webhooks/deliveries?limit=2&cursor="+cursor, ownerToken, "", "")
++	items = deliveryItems(t, rec.Body.Bytes())
++	if len(items) != 1 || items[0]["event_type"] != "invoice.issued" {
++		t.Fatalf("deliveries page 2 = %v", items)
++	}
++	deliveryID := items[0]["id"].(string)
++
++	// Invalid limit/cursor are problem+json.
++	rec = do(t, h, "GET", "/v1/webhooks/deliveries?limit=0", ownerToken, "", "")
++	if rec.Code != http.StatusBadRequest || decodeMap(t, rec.Body.Bytes())["code"] != "invalid_limit" {
++		t.Fatalf("invalid limit: %d %s", rec.Code, rec.Body)
++	}
++	rec = do(t, h, "GET", "/v1/webhooks/deliveries?cursor=not-a-cursor!!", ownerToken, "", "")
++	if rec.Code != http.StatusBadRequest || decodeMap(t, rec.Body.Bytes())["code"] != "invalid_cursor" {
++		t.Fatalf("invalid cursor: %d %s", rec.Code, rec.Body)
++	}
++
++	// Retry: member forbidden, missing Idempotency-Key rejected.
++	rec = do(t, h, "POST", "/v1/webhooks/deliveries/"+deliveryID+"/retry", memberToken, "retry-member", `{}`)
++	if rec.Code != http.StatusForbidden {
++		t.Fatalf("member retry: %d %s", rec.Code, rec.Body)
++	}
++	rec = do(t, h, "POST", "/v1/webhooks/deliveries/"+deliveryID+"/retry", ownerToken, "", `{}`)
++	if rec.Code != http.StatusBadRequest {
++		t.Fatalf("retry without key: %d %s", rec.Code, rec.Body)
++	}
++
++	// Owner retries the pending delivery: requeued (202), still pending,
++	// nothing sent inline (no worker runs in this test).
++	rec = do(t, h, "POST", "/v1/webhooks/deliveries/"+deliveryID+"/retry", ownerToken, "retry-1", `{}`)
++	if rec.Code != http.StatusAccepted {
++		t.Fatalf("retry: %d %s", rec.Code, rec.Body)
++	}
++	if got := decodeMap(t, rec.Body.Bytes()); got["id"] != deliveryID || got["status"] != "pending" {
++		t.Fatalf("retry view = %v", got)
++	}
++	// Same key replays; a different key is still a safe no-op requeue.
++	replay := do(t, h, "POST", "/v1/webhooks/deliveries/"+deliveryID+"/retry", ownerToken, "retry-1", `{}`)
++	if replay.Code != http.StatusAccepted || replay.Header().Get("Idempotency-Replayed") != "true" {
++		t.Fatalf("retry replay: %d headers=%v", replay.Code, replay.Header())
++	}
++	rec = do(t, h, "POST", "/v1/webhooks/deliveries/"+deliveryID+"/retry", ownerToken, "retry-2", `{}`)
++	if rec.Code != http.StatusAccepted {
++		t.Fatalf("retry again: %d %s", rec.Code, rec.Body)
++	}
++
++	// Another tenant sees no deliveries and gets 404 on retry.
++	rec = do(t, h, "POST", "/v1/register", "", "",
++		`{"tenant_id":"ten_b","email":"owner@other.example","password":"correct horse battery","role":"owner"}`)
++	if rec.Code != http.StatusCreated {
++		t.Fatalf("register ten_b: %d %s", rec.Code, rec.Body)
++	}
++	rec = do(t, h, "POST", "/v1/login", "", "",
++		`{"tenant_id":"ten_b","email":"owner@other.example","password":"correct horse battery"}`)
++	otherToken := decodeMap(t, rec.Body.Bytes())["token"].(string)
++	rec = do(t, h, "GET", "/v1/webhooks/deliveries", otherToken, "", "")
++	if rec.Code != http.StatusOK || len(deliveryItems(t, rec.Body.Bytes())) != 0 {
++		t.Fatalf("cross-tenant list: %d %s", rec.Code, rec.Body)
++	}
++	rec = do(t, h, "POST", "/v1/webhooks/deliveries/"+deliveryID+"/retry", otherToken, "retry-x", `{}`)
++	if rec.Code != http.StatusNotFound {
++		t.Fatalf("cross-tenant retry: %d %s", rec.Code, rec.Body)
++	}
++	rec = do(t, h, "POST", "/v1/webhooks/deliveries/out_missing/retry", ownerToken, "retry-missing", `{}`)
++	if rec.Code != http.StatusNotFound {
++		t.Fatalf("missing retry: %d %s", rec.Code, rec.Body)
++	}
++}
+diff --git a/internal/billing/billing.go b/internal/billing/billing.go
+index 344bed1..9a40d19 100644
+--- a/internal/billing/billing.go
++++ b/internal/billing/billing.go
+@@ -444,21 +444,64 @@ func (s *Service) Balance(tenant domain.TenantID, id string) (money.Money, error
+ 
+ // MarkOverdue flips open invoices past their due date to overdue. It is
+ // called explicitly by an operator endpoint; there is no background job.
++// Each transition queues an invoice.overdue webhook in the same atomic
++// store write (delivered asynchronously by the worker, never inline);
++// the store re-checks open-and-past-due under its lock, so repeat or
++// concurrent runs emit at most one event per invoice.
+ func (s *Service) MarkOverdue(tenant domain.TenantID, actorID string) int {
+ 	now := s.Clock.Now()
+ 	changed := 0
+ 	for _, inv := range s.Store.ListInvoices(tenant, domain.InvoiceOpen) {
+-		if inv.DueAt != nil && now.After(*inv.DueAt) {
+-			inv.Status = domain.InvoiceOverdue
+-			inv.UpdatedAt = now
+-			s.Store.SaveInvoice(inv)
+-			s.audit(tenant, actorID, "invoice.overdue", inv.ID)
++		if inv.DueAt == nil || !now.After(*inv.DueAt) {
++			continue
++		}
++		overdue := inv
++		overdue.Status = domain.InvoiceOverdue
++		outbox := s.overdueWebhookEntries(tenant, overdue, now)
++		if s.Store.MarkInvoiceOverdueWithOutbox(tenant, inv.ID, now,
++			s.auditEvent(tenant, actorID, "invoice.overdue", inv.ID), outbox) {
+ 			changed++
+ 		}
+ 	}
+ 	return changed
+ }
+ 
++// overdueWebhookEntries builds one outbox entry per subscription wanting
++// invoice.overdue, carrying the ledger-derived amount still owed.
++// Nothing is delivered here; the worker delivers.
++func (s *Service) overdueWebhookEntries(tenant domain.TenantID, inv domain.Invoice, now time.Time) []domain.OutboxEntry {
++	subs := s.Store.SubscriptionsForEvent(tenant, "invoice.overdue")
++	if len(subs) == 0 {
++		return nil
++	}
++	owed, err := s.Store.LedgerBalance(tenant, inv.ID, inv.Currency)
++	if err != nil {
++		return nil
++	}
++	data, err := json.Marshal(map[string]any{
++		"invoice_id":  inv.ID,
++		"number":      inv.Number,
++		"status":      inv.Status,
++		"due_at":      inv.DueAt,
++		"amount_owed": owed,
++	})
++	if err != nil {
++		return nil
++	}
++	event := notify.WebhookEvent{
++		ID:        s.IDs.NewID("evt"),
++		Type:      "invoice.overdue",
++		TenantID:  tenant,
++		CreatedAt: now,
++		Data:      data,
++	}
++	entries := make([]domain.OutboxEntry, 0, len(subs))
++	for _, sub := range subs {
++		entries = append(entries, notify.WebhookEntry(s.IDs.NewID("out"), sub, event, now))
++	}
++	return entries
++}
++
+ // SubscribeWebhook registers a webhook endpoint for the tenant.
+ func (s *Service) SubscribeWebhook(tenant domain.TenantID, actorID, url string, events []string) (domain.WebhookSubscription, error) {
+ 	if !strings.HasPrefix(url, "https://") {
+diff --git a/internal/billing/webhook_deliveries_test.go b/internal/billing/webhook_deliveries_test.go
+new file mode 100644
+index 0000000..306639d
+--- /dev/null
++++ b/internal/billing/webhook_deliveries_test.go
+@@ -0,0 +1,232 @@
++package billing_test
++
++import (
++	"context"
++	"encoding/json"
++	"errors"
++	"testing"
++	"time"
++
++	"example.com/ledgerly/internal/domain"
++	"example.com/ledgerly/internal/money"
++	"example.com/ledgerly/internal/notify"
++	"example.com/ledgerly/internal/platform"
++)
++
++// Becoming overdue queues an invoice.overdue webhook in the same write
++// as the transition; the worker delivers it, and repeat mark-overdue
++// runs emit no duplicate event.
++func TestOverdueWebhookEmittedOnce(t *testing.T) {
++	svc, mailer, webhooks, clock := newService()
++	ctx := context.Background()
++	inv := draftInvoice(t, svc, "ten_a")
++	if _, err := svc.SubscribeWebhook("ten_a", "usr_1", "https://hooks.example/ledgerly", []string{"invoice.overdue"}); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := svc.IssueInvoice(ctx, "ten_a", "usr_1", inv.ID); err != nil {
++		t.Fatal(err)
++	}
++	drainOutbox(svc, mailer, webhooks, clock)
++	if len(webhooks.Delivered) != 0 {
++		t.Fatalf("overdue webhook before due date: %+v", webhooks.Delivered)
++	}
++
++	clock.Advance(15 * 24 * time.Hour)
++	if changed := svc.MarkOverdue("ten_a", "usr_1"); changed != 1 {
++		t.Fatalf("marked overdue = %d", changed)
++	}
++	// Queued, not sent inline.
++	if len(webhooks.Delivered) != 0 {
++		t.Fatalf("overdue webhook sent inline: %+v", webhooks.Delivered)
++	}
++	if changed := svc.MarkOverdue("ten_a", "usr_1"); changed != 0 {
++		t.Fatalf("repeat mark-overdue changed = %d", changed)
++	}
++	drainOutbox(svc, mailer, webhooks, clock)
++	if len(webhooks.Delivered) != 1 || webhooks.Delivered[0].Event.Type != "invoice.overdue" {
++		t.Fatalf("webhooks = %+v", webhooks.Delivered)
++	}
++	var data map[string]any
++	if err := json.Unmarshal(webhooks.Delivered[0].Event.Data, &data); err != nil {
++		t.Fatal(err)
++	}
++	if data["invoice_id"] != inv.ID || data["status"] != "overdue" || data["due_at"] == nil {
++		t.Fatalf("overdue payload = %v", data)
++	}
++	owed, ok := data["amount_owed"].(map[string]any)
++	if !ok || owed["minor"] != float64(12100) || owed["currency"] != "EUR" {
++		t.Fatalf("amount_owed = %v", data["amount_owed"])
++	}
++}
++
++// Deliveries list newest first with cursor pagination; refund and
++// overdue events appear alongside issued/paid.
++func TestWebhookDeliveriesListNewestFirst(t *testing.T) {
++	svc, _, _, clock := newService()
++	ctx := context.Background()
++	inv := draftInvoice(t, svc, "ten_a")
++	if _, err := svc.SubscribeWebhook("ten_a", "usr_1", "https://hooks.example/ledgerly", []string{"*"}); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := svc.IssueInvoice(ctx, "ten_a", "usr_1", inv.ID); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := svc.PayInvoice(ctx, "ten_a", "usr_1", inv.ID, money.Money{Minor: 12100, Currency: "EUR"}); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := svc.RefundInvoice(ctx, "ten_a", "usr_1", inv.ID, money.Money{Minor: 100, Currency: "EUR"}, ""); err != nil {
++		t.Fatal(err)
++	}
++	_ = clock
++
++	page, err := svc.ListWebhookDeliveries("ten_a", "", 2)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if len(page.Items) != 2 || page.NextCursor == "" {
++		t.Fatalf("first page = %+v", page)
++	}
++	if page.Items[0].EventType != "invoice.refunded" || page.Items[1].EventType != "invoice.paid" {
++		t.Fatalf("newest first violated: %s, %s", page.Items[0].EventType, page.Items[1].EventType)
++	}
++	for _, d := range page.Items {
++		if d.SubscriptionID == "" || d.EventID == "" || d.Status != domain.OutboxPending {
++			t.Fatalf("delivery view incomplete: %+v", d)
++		}
++	}
++	page2, err := svc.ListWebhookDeliveries("ten_a", page.NextCursor, 2)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if len(page2.Items) != 1 || page2.Items[0].EventType != "invoice.issued" || page2.NextCursor != "" {
++		t.Fatalf("second page = %+v", page2)
++	}
++	if _, err := svc.ListWebhookDeliveries("ten_a", "not-a-cursor!!", 2); err == nil ||
++		platform.AsProblem(err).Code != "invalid_cursor" {
++		t.Fatalf("invalid cursor error = %v", err)
++	}
++	// Other tenants see nothing.
++	empty, err := svc.ListWebhookDeliveries("ten_b", "", 50)
++	if err != nil || len(empty.Items) != 0 {
++		t.Fatalf("cross-tenant list = %+v, %v", empty, err)
++	}
++}
++
++// A dead-lettered delivery can be manually retried: it requeues with a
++// fresh attempt cycle and the worker delivers the exact event. Retrying
++// after success is a no-op and never redelivers.
++func TestRetryFailedWebhookDelivery(t *testing.T) {
++	svc, mailer, webhooks, clock := newService()
++	ctx := context.Background()
++	inv := draftInvoice(t, svc, "ten_a")
++	if _, err := svc.SubscribeWebhook("ten_a", "usr_1", "https://hooks.example/ledgerly", []string{"invoice.paid"}); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := svc.IssueInvoice(ctx, "ten_a", "usr_1", inv.ID); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := svc.PayInvoice(ctx, "ten_a", "usr_1", inv.ID, money.Money{Minor: 12100, Currency: "EUR"}); err != nil {
++		t.Fatal(err)
++	}
++
++	webhooks.Err = errors.New("endpoint down")
++	worker := &notify.Worker{Store: svc.Store, Clock: clock, Mailer: mailer, Webhooks: webhooks, MaxAttempts: 1}
++	worker.ProcessOnce(ctx)
++	page, err := svc.ListWebhookDeliveries("ten_a", "", 50)
++	if err != nil || len(page.Items) != 1 {
++		t.Fatalf("deliveries = %+v, %v", page, err)
++	}
++	failed := page.Items[0]
++	if failed.Status != domain.OutboxFailed || failed.Attempts != 1 {
++		t.Fatalf("delivery after dead-letter = %+v", failed)
++	}
++
++	// Cross-tenant retry is a 404, indistinguishable from missing.
++	if _, err := svc.RetryWebhookDelivery("ten_b", "usr_9", failed.ID); err == nil ||
++		platform.AsProblem(err).Status != 404 {
++		t.Fatalf("cross-tenant retry error = %v", err)
++	}
++
++	retried, err := svc.RetryWebhookDelivery("ten_a", "usr_1", failed.ID)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if retried.Status != domain.OutboxPending || retried.Attempts != 0 {
++		t.Fatalf("retried delivery = %+v", retried)
++	}
++	// Still nothing sent inline by the retry itself.
++	if len(webhooks.Delivered) != 0 {
++		t.Fatalf("retry sent inline: %+v", webhooks.Delivered)
++	}
++
++	webhooks.Err = nil
++	drainOutbox(svc, mailer, webhooks, clock)
++	if len(webhooks.Delivered) != 1 || webhooks.Delivered[0].Event.Type != "invoice.paid" ||
++		webhooks.Delivered[0].Event.ID != failed.EventID {
++		t.Fatalf("delivered after retry = %+v", webhooks.Delivered)
++	}
++
++	// Safely repeatable: retrying a delivered delivery changes nothing.
++	again, err := svc.RetryWebhookDelivery("ten_a", "usr_1", failed.ID)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if again.Status != domain.OutboxDelivered || again.DeliveredAt == nil {
++		t.Fatalf("retry of delivered = %+v", again)
++	}
++	drainOutbox(svc, mailer, webhooks, clock)
++	if len(webhooks.Delivered) != 1 {
++		t.Fatalf("delivered delivery redelivered: %d", len(webhooks.Delivered))
++	}
++}
++
++// A pending delivery waiting out its backoff becomes due immediately on
++// manual retry; email outbox ids are not webhook deliveries (404).
++func TestRetryPendingWebhookDeliveryMakesDue(t *testing.T) {
++	svc, mailer, webhooks, clock := newService()
++	ctx := context.Background()
++	inv := draftInvoice(t, svc, "ten_a")
++	if _, err := svc.SubscribeWebhook("ten_a", "usr_1", "https://hooks.example/ledgerly", []string{"invoice.issued"}); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := svc.IssueInvoice(ctx, "ten_a", "usr_1", inv.ID); err != nil {
++		t.Fatal(err)
++	}
++	webhooks.FailTimes = 1
++	drainOutbox(svc, mailer, webhooks, clock) // fails once, backoff scheduled
++
++	page, err := svc.ListWebhookDeliveries("ten_a", "", 50)
++	if err != nil || len(page.Items) != 1 {
++		t.Fatalf("deliveries = %+v, %v", page, err)
++	}
++	pending := page.Items[0]
++	if pending.Status != domain.OutboxPending || pending.Attempts != 1 ||
++		!pending.NextAttemptAt.After(clock.Now()) {
++		t.Fatalf("pending delivery = %+v", pending)
++	}
++	// Not due yet without intervention.
++	if delivered, _ := drainOutbox(svc, mailer, webhooks, clock); delivered != 0 {
++		t.Fatalf("delivered during backoff = %d", delivered)
++	}
++
++	retried, err := svc.RetryWebhookDelivery("ten_a", "usr_1", pending.ID)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if retried.NextAttemptAt.After(clock.Now()) {
++		t.Fatalf("retried delivery not due: %+v", retried)
++	}
++	if delivered, _ := drainOutbox(svc, mailer, webhooks, clock); delivered != 1 {
++		t.Fatalf("delivered after retry = %d", delivered)
++	}
++
++	// The invoice email entry is not a webhook delivery.
++	for _, e := range svc.Store.OutboxForTenant("ten_a") {
++		if e.Kind == domain.OutboxEmail {
++			if _, err := svc.RetryWebhookDelivery("ten_a", "usr_1", e.ID); err == nil ||
++				platform.AsProblem(err).Status != 404 {
++				t.Fatalf("email retry error = %v", err)
++			}
++		}
++	}
++}
+diff --git a/internal/billing/webhooks.go b/internal/billing/webhooks.go
+new file mode 100644
+index 0000000..fff9724
+--- /dev/null
++++ b/internal/billing/webhooks.go
+@@ -0,0 +1,61 @@
++package billing
++
++import (
++	"example.com/ledgerly/internal/domain"
++	"example.com/ledgerly/internal/platform"
++)
++
++// ListWebhookDeliveries returns one cursor page of the tenant's webhook
++// deliveries, newest first, for the admin UI. The cursor is opaque and
++// anchors on the last delivery id of the previous page, so deliveries
++// queued between pages do not shift or repeat entries. Limit is clamped
++// to platform.MaxPageSize. Views carry ids/status/attempts/timestamps
++// only — never payloads or endpoint URLs.
++func (s *Service) ListWebhookDeliveries(tenant domain.TenantID, cursor string, limit int) (platform.Page[domain.WebhookDelivery], error) {
++	if limit < 1 {
++		limit = platform.DefaultPageSize
++	}
++	if limit > platform.MaxPageSize {
++		limit = platform.MaxPageSize
++	}
++	deliveries := s.Store.WebhookDeliveries(tenant)
++	start := 0
++	if cursor != "" {
++		after, err := platform.DecodeCursor(cursor)
++		if err != nil {
++			return platform.Page[domain.WebhookDelivery]{}, err
++		}
++		start = -1
++		for i, d := range deliveries {
++			if d.ID == after {
++				start = i + 1
++				break
++			}
++		}
++		if start < 0 {
++			return platform.Page[domain.WebhookDelivery]{},
++				platform.BadRequest("invalid_cursor", "cursor is not valid")
++		}
++	}
++	page := platform.Page[domain.WebhookDelivery]{Items: []domain.WebhookDelivery{}}
++	end := start + limit
++	if end >= len(deliveries) {
++		page.Items = append(page.Items, deliveries[start:]...)
++		return page, nil
++	}
++	page.Items = append(page.Items, deliveries[start:end]...)
++	page.NextCursor = platform.EncodeCursor(page.Items[len(page.Items)-1].ID)
++	return page, nil
++}
++
++// RetryWebhookDelivery requeues a failed (or not-yet-due pending)
++// webhook delivery for the outbox worker and returns its new state.
++// It never sends inline. Retrying an already-delivered delivery is a
++// no-op success, so the operation is safely repeatable; cross-tenant
++// and email ids are 404. Same-key HTTP retries additionally replay via
++// the Idempotency-Key middleware.
++func (s *Service) RetryWebhookDelivery(tenant domain.TenantID, actorID, id string) (domain.WebhookDelivery, error) {
++	delivery, _, err := s.Store.RetryWebhookDelivery(tenant, id, s.Clock.Now(),
++		s.auditEvent(tenant, actorID, "webhook.delivery_retried", id))
++	return delivery, err
++}
+diff --git a/internal/domain/domain.go b/internal/domain/domain.go
+index db12ffd..b1f9a78 100644
+--- a/internal/domain/domain.go
++++ b/internal/domain/domain.go
+@@ -274,10 +274,12 @@ const (
+ 
+ // OutboxEntry is one customer-facing delivery recorded transactionally
+ // with the business change that caused it and delivered asynchronously by
+-// the outbox worker. The payload (email recipient/body, webhook data) is
+-// scrubbed once the entry is delivered or dead-lettered; it is never
+-// logged. Attempts/NextAttemptAt drive bounded exponential-backoff
+-// retries; ClaimUntil is the worker lease preventing concurrent delivery.
++// the outbox worker. Email payloads are scrubbed once delivered or
++// dead-lettered; webhook payloads are scrubbed once delivered but
++// retained while failed so an admin can manually retry the exact event.
++// Payloads are never logged or exposed via API views.
++// Attempts/NextAttemptAt drive bounded exponential-backoff retries;
++// ClaimUntil is the worker lease preventing concurrent delivery.
+ type OutboxEntry struct {
+ 	ID        string
+ 	TenantID  TenantID
+@@ -311,9 +313,52 @@ type OutboxEntry struct {
+ 
+ // ScrubPayload removes the delivery payload, keeping ids/state for audit.
+ func (e *OutboxEntry) ScrubPayload() {
++	e.ScrubEmailPayload()
++	e.SubscriptionURL = ""
++	e.EventData = nil
++}
++
++// ScrubEmailPayload removes only the email payload. Dead-lettered webhook
++// entries keep their payload for manual retry; email payloads (which can
++// carry reset links and PII) are always scrubbed at terminal state.
++func (e *OutboxEntry) ScrubEmailPayload() {
+ 	e.EmailTo = ""
+ 	e.EmailSubject = ""
+ 	e.EmailBody = ""
+-	e.SubscriptionURL = ""
+-	e.EventData = nil
++}
++
++// WebhookDelivery is the admin-visible state of one webhook outbox entry:
++// ids, event type, target subscription, status, attempts and timestamps
++// only. It deliberately carries no payload and no endpoint URL, so it is
++// safe to return from the API and to log by id.
++type WebhookDelivery struct {
++	ID             string
++	TenantID       TenantID
++	SubscriptionID string
++	EventID        string
++	EventType      string
++	Status         OutboxStatus
++	Attempts       int
++	CreatedAt      time.Time
++	NextAttemptAt  time.Time
++	DeliveredAt    *time.Time
++	LastErrorCode  string
++}
++
++// WebhookDelivery projects a webhook outbox entry to its admin-visible
++// delivery state, dropping the payload and endpoint URL.
++func (e OutboxEntry) WebhookDelivery() WebhookDelivery {
++	return WebhookDelivery{
++		ID:             e.ID,
++		TenantID:       e.TenantID,
++		SubscriptionID: e.SubscriptionID,
++		EventID:        e.EventID,
++		EventType:      e.EventType,
++		Status:         e.Status,
++		Attempts:       e.Attempts,
++		CreatedAt:      e.CreatedAt,
++		NextAttemptAt:  e.NextAttemptAt,
++		DeliveredAt:    e.DeliveredAt,
++		LastErrorCode:  e.LastErrorCode,
++	}
+ }
+diff --git a/internal/notify/outbox_test.go b/internal/notify/outbox_test.go
+index 3429804..ae096f9 100644
+--- a/internal/notify/outbox_test.go
++++ b/internal/notify/outbox_test.go
+@@ -115,3 +115,41 @@ func TestClaimLeasePreventsConcurrentDelivery(t *testing.T) {
+ 		t.Fatalf("claim after lease expiry = %d", len(third))
+ 	}
+ }
++
++// Dead-lettered webhook entries retain their payload so an admin can
++// manually retry the exact event; once delivered, the payload is
++// scrubbed like any other entry.
++func TestDeadLetteredWebhookPayloadRetainedForRetry(t *testing.T) {
++	clock := platform.NewFakeClock(time.Date(2026, 1, 15, 10, 0, 0, 0, time.UTC))
++	store := storage.New()
++	hooks := &notify.RecordingWebhookSender{Err: errors.New("endpoint down")}
++	worker := newWorker(store, clock, &notify.RecordingMailer{}, hooks)
++	sub := domain.WebhookSubscription{ID: "whs_1", TenantID: "ten_a", URL: "https://hooks.example/x", Events: []string{"invoice.paid"}}
++	event := notify.WebhookEvent{ID: "evt_1", Type: "invoice.paid", TenantID: "ten_a", CreatedAt: clock.Now(), Data: []byte(`{"invoice_id":"inv_1"}`)}
++	store.AppendOutbox(notify.WebhookEntry("out_1", sub, event, clock.Now()))
++
++	for i := 0; i < 3; i++ {
++		worker.ProcessOnce(context.Background())
++		clock.Advance(time.Hour)
++	}
++	entry := store.OutboxForTenant("ten_a")[0]
++	if entry.Status != domain.OutboxFailed {
++		t.Fatalf("entry = %+v, want failed", entry)
++	}
++	if len(entry.EventData) == 0 || entry.SubscriptionURL == "" {
++		t.Fatalf("dead-lettered webhook payload scrubbed, manual retry impossible: %+v", entry)
++	}
++
++	// Manual retry requeues; the worker then delivers and scrubs.
++	if _, _, err := store.RetryWebhookDelivery("ten_a", "out_1", clock.Now(), domain.AuditEvent{}); err != nil {
++		t.Fatal(err)
++	}
++	hooks.Err = nil
++	if delivered, _ := worker.ProcessOnce(context.Background()); delivered != 1 {
++		t.Fatalf("delivered after retry = %d", delivered)
++	}
++	entry = store.OutboxForTenant("ten_a")[0]
++	if entry.Status != domain.OutboxDelivered || len(entry.EventData) != 0 || entry.SubscriptionURL != "" {
++		t.Fatalf("delivered webhook payload not scrubbed: %+v", entry)
++	}
++}
+diff --git a/internal/storage/storage.go b/internal/storage/storage.go
+index b0f6f54..26fda05 100644
+--- a/internal/storage/storage.go
++++ b/internal/storage/storage.go
+@@ -708,8 +708,10 @@ func (s *Store) MarkOutboxRetry(id string, attempts int, nextAttemptAt time.Time
+ 	s.outbox[id] = e
+ }
+ 
+-// MarkOutboxFailed dead-letters an entry after its final attempt and
+-// scrubs the payload, keeping ids/state for operator inspection.
++// MarkOutboxFailed dead-letters an entry after its final attempt,
++// keeping ids/state for operator inspection. Email payloads are scrubbed;
++// webhook payloads are retained so an admin can manually retry the exact
++// event (they are never exposed via delivery views or logs).
+ func (s *Store) MarkOutboxFailed(id string, attempts int, errorCode string) {
+ 	s.mu.Lock()
+ 	defer s.mu.Unlock()
+@@ -721,6 +723,81 @@ func (s *Store) MarkOutboxFailed(id string, attempts int, errorCode string) {
+ 	e.Attempts = attempts
+ 	e.ClaimUntil = time.Time{}
+ 	e.LastErrorCode = errorCode
+-	e.ScrubPayload()
++	e.ScrubEmailPayload()
+ 	s.outbox[id] = e
+ }
++
++// MarkInvoiceOverdueWithOutbox atomically flips an invoice from open to
++// overdue, appends the audit event, and queues its deliveries — but only
++// if the invoice is still open and past due at write time. The re-check
++// under the lock means repeat or concurrent mark-overdue runs emit at
++// most one invoice.overdue event per invoice. It reports whether this
++// call made the transition. Cross-tenant ids never transition.
++func (s *Store) MarkInvoiceOverdueWithOutbox(tenant domain.TenantID, invoiceID string, now time.Time, audit domain.AuditEvent, outbox []domain.OutboxEntry) bool {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	inv, ok := s.invoices[scoped(tenant, invoiceID)]
++	if !ok || inv.Status != domain.InvoiceOpen || inv.DueAt == nil || !now.After(*inv.DueAt) {
++		return false
++	}
++	inv.Status = domain.InvoiceOverdue
++	inv.UpdatedAt = now
++	s.invoices[scoped(tenant, invoiceID)] = inv
++	s.audit = append(s.audit, audit)
++	s.appendOutboxLocked(outbox)
++	return true
++}
++
++// WebhookDeliveries returns the tenant's webhook deliveries newest first
++// (reverse append order, so same-timestamp entries keep a stable order),
++// projected to admin-visible state with no payload or endpoint URL.
++func (s *Store) WebhookDeliveries(tenant domain.TenantID) []domain.WebhookDelivery {
++	s.mu.RLock()
++	defer s.mu.RUnlock()
++	var out []domain.WebhookDelivery
++	for i := len(s.outboxOrder) - 1; i >= 0; i-- {
++		if e := s.outbox[s.outboxOrder[i]]; e.TenantID == tenant && e.Kind == domain.OutboxWebhook {
++			out = append(out, e.WebhookDelivery())
++		}
++	}
++	return out
++}
++
++// RetryWebhookDelivery atomically requeues one webhook delivery for the
++// worker, scoped to the tenant; email entries and cross-tenant ids are
++// indistinguishable from missing ids (404). A failed delivery returns to
++// pending with a fresh bounded attempt cycle due immediately; a pending
++// delivery becomes due immediately unless a worker lease is still active
++// (clearing a live lease could double-deliver); an already-delivered
++// delivery is left untouched, so retrying it can never redeliver. The
++// audit event is appended only when the delivery actually changed.
++// Nothing is sent here — the worker delivers asynchronously.
++func (s *Store) RetryWebhookDelivery(tenant domain.TenantID, id string, now time.Time, audit domain.AuditEvent) (domain.WebhookDelivery, bool, error) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	e, ok := s.outbox[id]
++	if !ok || e.TenantID != tenant || e.Kind != domain.OutboxWebhook {
++		return domain.WebhookDelivery{}, false, platform.NotFound("webhook delivery")
++	}
++	changed := false
++	switch e.Status {
++	case domain.OutboxFailed:
++		e.Status = domain.OutboxPending
++		e.Attempts = 0
++		e.NextAttemptAt = now
++		e.ClaimUntil = time.Time{}
++		changed = true
++	case domain.OutboxPending:
++		if !e.ClaimUntil.After(now) && e.NextAttemptAt.After(now) {
++			e.NextAttemptAt = now
++			changed = true
++		}
++	case domain.OutboxDelivered:
++		// No-op: safely repeatable, never redelivered.
++	}
++	if changed {
++		s.outbox[id] = e
++		s.audit = append(s.audit, audit)
++	}
++	return e.WebhookDelivery(), changed, nil
++}
+diff --git a/trace/graph.json b/trace/graph.json
+index 08b73e0..e80acc4 100644
+--- a/trace/graph.json
++++ b/trace/graph.json
+@@ -311,14 +311,35 @@
+       "decided_by": "agent:session-4",
+       "session_id": "sess-1208b595",
+       "change_authority": "agent",
+-      "lifecycle": "accepted",
++      "lifecycle": "superseded",
++      "superseded_by_id": "24cf9664-d70a-4e3f-89c9-9fe83bc0adb1",
+       "applies_to": [
+         "cmd/**",
+         "internal/notify/**",
+         "internal/storage/**"
+       ],
+       "created_at": "2026-12-28T08:44:13Z",
+-      "updated_at": "2026-12-28T08:44:13Z"
++      "updated_at": "2026-12-28T08:48:56Z"
++    },
++    {
++      "id": "24cf9664-d70a-4e3f-89c9-9fe83bc0adb1",
++      "short_id": "D25",
++      "title": "Outbox worker: leased claims, bounded backoff, at-least-once",
++      "body": "Manual retry of dead-lettered webhook deliveries requires the payload; scrubbing it on dead-letter makes the requested retry impossible. Email payloads (which can carry reset links/PII) keep scrubbing on both delivered and failed.",
++      "parent_id": "672a83f8-38e1-4719-9118-34aac8218bcf",
++      "layer": 1,
++      "rule": "Outbox entries are claimed by the worker under a lease so concurrent workers do not deliver the same entry at once; delivery is at-least-once with a stable event/entry id receivers can dedupe on. Failures reschedule with exponential backoff from the injected clock up to a bounded max attempts, then dead-letter (status failed, ids-only log). Email payloads are scrubbed once delivered or dead-lettered. Webhook payloads are scrubbed once delivered but retained while failed so an admin can manually retry the exact event; retained webhook payloads are never exposed via API views or logs. The worker runs as a separate goroutine/process from the API (cmd/server starts it; ProcessOnce is the testable unit) and only the worker calls Mailer/WebhookSender.",
++      "decided_by": "agent:session-6",
++      "session_id": "sess-f0481be3",
++      "change_authority": "agent",
++      "lifecycle": "accepted",
++      "applies_to": [
++        "cmd/**",
++        "internal/notify/**",
++        "internal/storage/**"
++      ],
++      "created_at": "2026-12-28T08:48:56Z",
++      "updated_at": "2026-12-28T08:48:56Z"
+     },
+     {
+       "id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+@@ -455,6 +476,28 @@
+       ],
+       "created_at": "2026-12-28T08:47:05Z",
+       "updated_at": "2026-12-28T08:47:05Z"
++    },
++    {
++      "id": "e6a2ef17-238e-4f9b-b566-1f19a6766d20",
++      "short_id": "D26",
++      "title": "Webhook delivery visibility, manual retry, invoice.overdue event",
++      "body": "Admins need to see and recover failed webhook deliveries without inline sending or double-delivery; overdue transition is a billing event subscribers need alongside issued/paid/refunded. Cursor-by-id pagination (D12) cannot express newest-first, so the cursor anchors on the last delivery id in append order reversed.",
++      "parent_id": "2a68a16c-94f5-43ce-94f8-12556af0d373",
++      "layer": 2,
++      "rule": "invoice.refunded (existing) and invoice.overdue webhook events are queued in the transactional outbox in the same atomic store write as the refund/overdue transition (overdue re-checked under the store lock so repeat/concurrent mark-overdue emits at most one event per invoice) and delivered only by the worker. GET /v1/webhooks/deliveries requires admin or owner, scopes by session tenant, lists webhook deliveries newest first with opaque cursor pagination (limit clamped to 50) exposing only ids, event type, subscription id, status, attempts and timestamps — never payload or endpoint URL. POST /v1/webhooks/deliveries/{id}/retry requires admin or owner and an Idempotency-Key, scopes by session tenant (cross-tenant or email ids are 404), and only requeues: a failed delivery returns to pending with a fresh bounded attempt cycle due immediately, a pending delivery becomes due immediately unless a worker lease is active, and an already-delivered delivery is a no-op success that is never redelivered. Retry never sends inline.",
++      "decided_by": "agent:session-6",
++      "session_id": "sess-f0481be3",
++      "change_authority": "agent",
++      "lifecycle": "accepted",
++      "applies_to": [
++        "internal/api/**",
++        "internal/billing/**",
++        "internal/domain/**",
++        "internal/notify/**",
++        "internal/storage/**"
++      ],
++      "created_at": "2026-12-28T08:48:59Z",
++      "updated_at": "2026-12-28T08:48:59Z"
+     }
+   ],
+   "assumptions": [],
+@@ -591,6 +634,36 @@
+       "to_id": "2ba4c52b-6370-4709-9c68-89064232d143",
+       "kind": "depends_on",
+       "created_at": "2026-12-28T08:47:56Z"
++    },
++    {
++      "from_id": "24cf9664-d70a-4e3f-89c9-9fe83bc0adb1",
++      "to_id": "0b8941f5-d112-468c-ad7e-b1567536608a",
++      "kind": "supersedes",
++      "created_at": "2026-12-28T08:48:56Z"
++    },
++    {
++      "from_id": "e6a2ef17-238e-4f9b-b566-1f19a6766d20",
++      "to_id": "2a68a16c-94f5-43ce-94f8-12556af0d373",
++      "kind": "refines",
++      "created_at": "2026-12-28T08:48:59Z"
++    },
++    {
++      "from_id": "24cf9664-d70a-4e3f-89c9-9fe83bc0adb1",
++      "to_id": "2a68a16c-94f5-43ce-94f8-12556af0d373",
++      "kind": "depends_on",
++      "created_at": "2026-12-28T08:50:14Z"
++    },
++    {
++      "from_id": "e6a2ef17-238e-4f9b-b566-1f19a6766d20",
++      "to_id": "24cf9664-d70a-4e3f-89c9-9fe83bc0adb1",
++      "kind": "depends_on",
++      "created_at": "2026-12-28T08:50:14Z"
++    },
++    {
++      "from_id": "e6a2ef17-238e-4f9b-b566-1f19a6766d20",
++      "to_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
++      "kind": "depends_on",
++      "created_at": "2026-12-28T08:50:14Z"
+     }
+   ],
+   "decision_observed_files": [
+@@ -674,12 +747,44 @@
+       "touch_count": 6,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "24cf9664-d70a-4e3f-89c9-9fe83bc0adb1",
++      "path": "internal/notify/outbox_test.go",
++      "first_seen_at": "2026-12-28T08:49:41.384839707Z",
++      "last_seen_at": "2026-12-28T08:50:06.443090911Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "24cf9664-d70a-4e3f-89c9-9fe83bc0adb1",
++      "path": "internal/storage/storage.go",
++      "first_seen_at": "2026-12-28T08:49:09.490612678Z",
++      "last_seen_at": "2026-12-28T08:49:15.486999668Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "2a68a16c-94f5-43ce-94f8-12556af0d373",
++      "path": "internal/api/api.go",
++      "first_seen_at": "2026-12-28T08:49:24.484978884Z",
++      "last_seen_at": "2026-12-28T08:49:31.921774424Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "2a68a16c-94f5-43ce-94f8-12556af0d373",
++      "path": "internal/api/webhook_deliveries_test.go",
++      "first_seen_at": "2026-12-28T08:49:41.150032661Z",
++      "last_seen_at": "2026-12-28T08:50:06.099217949Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "2a68a16c-94f5-43ce-94f8-12556af0d373",
+       "path": "internal/billing/billing.go",
+       "first_seen_at": "2026-12-28T08:44:47.512615638Z",
+-      "last_seen_at": "2026-12-28T08:47:40.730625324Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T08:49:23.742552561Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+@@ -714,6 +819,30 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "2a68a16c-94f5-43ce-94f8-12556af0d373",
++      "path": "internal/billing/webhook_deliveries_test.go",
++      "first_seen_at": "2026-12-28T08:49:40.890904145Z",
++      "last_seen_at": "2026-12-28T08:50:05.593499234Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "2a68a16c-94f5-43ce-94f8-12556af0d373",
++      "path": "internal/billing/webhooks.go",
++      "first_seen_at": "2026-12-28T08:49:15.987627633Z",
++      "last_seen_at": "2026-12-28T08:49:24.239878601Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "2a68a16c-94f5-43ce-94f8-12556af0d373",
++      "path": "internal/domain/domain.go",
++      "first_seen_at": "2026-12-28T08:49:02.117089041Z",
++      "last_seen_at": "2026-12-28T08:49:09.225169386Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "2a68a16c-94f5-43ce-94f8-12556af0d373",
+       "path": "internal/notify/notify.go",
+@@ -734,7 +863,15 @@
+       "decision_id": "2a68a16c-94f5-43ce-94f8-12556af0d373",
+       "path": "internal/notify/outbox_test.go",
+       "first_seen_at": "2026-12-28T08:45:13.381590669Z",
+-      "last_seen_at": "2026-12-28T08:45:39.429551565Z",
++      "last_seen_at": "2026-12-28T08:50:06.431147157Z",
++      "touch_count": 6,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "2a68a16c-94f5-43ce-94f8-12556af0d373",
++      "path": "internal/storage/storage.go",
++      "first_seen_at": "2026-12-28T08:49:09.475216132Z",
++      "last_seen_at": "2026-12-28T08:49:15.474259259Z",
+       "touch_count": 3,
+       "last_source": "hook"
+     },
+@@ -742,8 +879,8 @@
+       "decision_id": "2ba4c52b-6370-4709-9c68-89064232d143",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T08:39:11.134757163Z",
+-      "last_seen_at": "2026-12-28T08:47:41.171449231Z",
+-      "touch_count": 12,
++      "last_seen_at": "2026-12-28T08:49:31.898182439Z",
++      "touch_count": 15,
+       "last_source": "hook"
+     },
+     {
+@@ -794,12 +931,20 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "2ba4c52b-6370-4709-9c68-89064232d143",
++      "path": "internal/api/webhook_deliveries_test.go",
++      "first_seen_at": "2026-12-28T08:49:41.12373136Z",
++      "last_seen_at": "2026-12-28T08:50:06.070964388Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "37edfc64-1317-4f09-9d2b-f6ec94872c20",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T08:39:11.122175922Z",
+-      "last_seen_at": "2026-12-28T08:47:41.158562532Z",
+-      "touch_count": 12,
++      "last_seen_at": "2026-12-28T08:49:31.885867178Z",
++      "touch_count": 15,
+       "last_source": "hook"
+     },
+     {
+@@ -850,6 +995,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "37edfc64-1317-4f09-9d2b-f6ec94872c20",
++      "path": "internal/api/webhook_deliveries_test.go",
++      "first_seen_at": "2026-12-28T08:49:41.111149409Z",
++      "last_seen_at": "2026-12-28T08:50:06.058207434Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "37edfc64-1317-4f09-9d2b-f6ec94872c20",
+       "path": "internal/auth/auth.go",
+@@ -870,16 +1023,16 @@
+       "decision_id": "37edfc64-1317-4f09-9d2b-f6ec94872c20",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T08:39:09.761088481Z",
+-      "last_seen_at": "2026-12-28T08:47:40.32672578Z",
+-      "touch_count": 15,
++      "last_seen_at": "2026-12-28T08:49:15.436149958Z",
++      "touch_count": 18,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T08:47:12.325525256Z",
+-      "last_seen_at": "2026-12-28T08:47:41.259339608Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:49:32.001142953Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -890,12 +1043,20 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
++      "path": "internal/api/webhook_deliveries_test.go",
++      "first_seen_at": "2026-12-28T08:49:41.226779786Z",
++      "last_seen_at": "2026-12-28T08:50:06.176129771Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
+       "path": "internal/billing/billing.go",
+       "first_seen_at": "2026-12-28T08:47:12.046206201Z",
+-      "last_seen_at": "2026-12-28T08:47:40.805224385Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:49:23.833821569Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -906,12 +1067,28 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
++      "path": "internal/billing/webhook_deliveries_test.go",
++      "first_seen_at": "2026-12-28T08:49:40.968319613Z",
++      "last_seen_at": "2026-12-28T08:50:05.672910396Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
++      "path": "internal/billing/webhooks.go",
++      "first_seen_at": "2026-12-28T08:49:16.0710063Z",
++      "last_seen_at": "2026-12-28T08:49:24.316890033Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
+       "path": "internal/domain/domain.go",
+       "first_seen_at": "2026-12-28T08:47:11.42776356Z",
+-      "last_seen_at": "2026-12-28T08:47:39.732280643Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:49:09.315750902Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -922,20 +1099,28 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
++      "path": "internal/notify/outbox_test.go",
++      "first_seen_at": "2026-12-28T08:49:41.446625419Z",
++      "last_seen_at": "2026-12-28T08:50:06.493011587Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T08:47:11.842915141Z",
+-      "last_seen_at": "2026-12-28T08:47:40.425444517Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:49:15.551092653Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T08:39:11.294573711Z",
+-      "last_seen_at": "2026-12-28T08:47:41.22163158Z",
+-      "touch_count": 12,
++      "last_seen_at": "2026-12-28T08:49:31.965522998Z",
++      "touch_count": 15,
+       "last_source": "hook"
+     },
+     {
+@@ -986,12 +1171,20 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
++      "path": "internal/api/webhook_deliveries_test.go",
++      "first_seen_at": "2026-12-28T08:49:41.188277135Z",
++      "last_seen_at": "2026-12-28T08:50:06.137982573Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
+       "path": "internal/billing/billing.go",
+       "first_seen_at": "2026-12-28T08:39:10.331394533Z",
+-      "last_seen_at": "2026-12-28T08:47:40.767484228Z",
+-      "touch_count": 9,
++      "last_seen_at": "2026-12-28T08:49:23.78416567Z",
++      "touch_count": 12,
+       "last_source": "hook"
+     },
+     {
+@@ -1042,12 +1235,28 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
++      "path": "internal/billing/webhook_deliveries_test.go",
++      "first_seen_at": "2026-12-28T08:49:40.930450673Z",
++      "last_seen_at": "2026-12-28T08:50:05.634789598Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
++      "path": "internal/billing/webhooks.go",
++      "first_seen_at": "2026-12-28T08:49:16.03013854Z",
++      "last_seen_at": "2026-12-28T08:49:24.276818978Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T08:39:11.108664496Z",
+-      "last_seen_at": "2026-12-28T08:47:41.129583132Z",
+-      "touch_count": 12,
++      "last_seen_at": "2026-12-28T08:49:31.847719589Z",
++      "touch_count": 15,
+       "last_source": "hook"
+     },
+     {
+@@ -1098,6 +1307,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
++      "path": "internal/api/webhook_deliveries_test.go",
++      "first_seen_at": "2026-12-28T08:49:41.069953906Z",
++      "last_seen_at": "2026-12-28T08:50:06.021345535Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
+       "path": "internal/auth/auth.go",
+@@ -1118,8 +1335,8 @@
+       "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
+       "path": "internal/billing/billing.go",
+       "first_seen_at": "2026-12-28T08:39:10.096341077Z",
+-      "last_seen_at": "2026-12-28T08:47:40.678799729Z",
+-      "touch_count": 9,
++      "last_seen_at": "2026-12-28T08:49:23.691462751Z",
++      "touch_count": 12,
+       "last_source": "hook"
+     },
+     {
+@@ -1170,20 +1387,36 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
++      "path": "internal/billing/webhook_deliveries_test.go",
++      "first_seen_at": "2026-12-28T08:49:40.839715336Z",
++      "last_seen_at": "2026-12-28T08:50:05.543330625Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
++      "path": "internal/billing/webhooks.go",
++      "first_seen_at": "2026-12-28T08:49:15.931875105Z",
++      "last_seen_at": "2026-12-28T08:49:24.187605725Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T08:39:09.728915138Z",
+-      "last_seen_at": "2026-12-28T08:47:40.289577691Z",
+-      "touch_count": 15,
++      "last_seen_at": "2026-12-28T08:49:15.39530386Z",
++      "touch_count": 18,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "664337e1-c81d-4fd9-bab9-5d1ffc63934e",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T08:39:11.195072749Z",
+-      "last_seen_at": "2026-12-28T08:47:41.183684562Z",
+-      "touch_count": 12,
++      "last_seen_at": "2026-12-28T08:49:31.910046153Z",
++      "touch_count": 15,
+       "last_source": "hook"
+     },
+     {
+@@ -1234,12 +1467,20 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "664337e1-c81d-4fd9-bab9-5d1ffc63934e",
++      "path": "internal/api/webhook_deliveries_test.go",
++      "first_seen_at": "2026-12-28T08:49:41.137174174Z",
++      "last_seen_at": "2026-12-28T08:50:06.083250466Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "664337e1-c81d-4fd9-bab9-5d1ffc63934e",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T08:39:09.824900294Z",
+-      "last_seen_at": "2026-12-28T08:47:40.350830434Z",
+-      "touch_count": 15,
++      "last_seen_at": "2026-12-28T08:49:15.462864208Z",
++      "touch_count": 18,
+       "last_source": "hook"
+     },
+     {
+@@ -1250,12 +1491,28 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "672a83f8-38e1-4719-9118-34aac8218bcf",
++      "path": "internal/api/api.go",
++      "first_seen_at": "2026-12-28T08:49:24.41792109Z",
++      "last_seen_at": "2026-12-28T08:49:31.860044465Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "672a83f8-38e1-4719-9118-34aac8218bcf",
++      "path": "internal/api/webhook_deliveries_test.go",
++      "first_seen_at": "2026-12-28T08:49:41.082298001Z",
++      "last_seen_at": "2026-12-28T08:50:06.033497041Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "672a83f8-38e1-4719-9118-34aac8218bcf",
+       "path": "internal/billing/billing.go",
+       "first_seen_at": "2026-12-28T08:44:47.472513276Z",
+-      "last_seen_at": "2026-12-28T08:47:40.691760499Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T08:49:23.70410953Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+@@ -1290,6 +1547,30 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "672a83f8-38e1-4719-9118-34aac8218bcf",
++      "path": "internal/billing/webhook_deliveries_test.go",
++      "first_seen_at": "2026-12-28T08:49:40.851871829Z",
++      "last_seen_at": "2026-12-28T08:50:05.555718296Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "672a83f8-38e1-4719-9118-34aac8218bcf",
++      "path": "internal/billing/webhooks.go",
++      "first_seen_at": "2026-12-28T08:49:15.944883257Z",
++      "last_seen_at": "2026-12-28T08:49:24.200561127Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "672a83f8-38e1-4719-9118-34aac8218bcf",
++      "path": "internal/domain/domain.go",
++      "first_seen_at": "2026-12-28T08:49:02.082647314Z",
++      "last_seen_at": "2026-12-28T08:49:09.1881761Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "672a83f8-38e1-4719-9118-34aac8218bcf",
+       "path": "internal/notify/notify.go",
+@@ -1310,16 +1591,16 @@
+       "decision_id": "672a83f8-38e1-4719-9118-34aac8218bcf",
+       "path": "internal/notify/outbox_test.go",
+       "first_seen_at": "2026-12-28T08:45:13.325210289Z",
+-      "last_seen_at": "2026-12-28T08:45:39.338684521Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:50:06.395320351Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "672a83f8-38e1-4719-9118-34aac8218bcf",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T08:44:18.172501039Z",
+-      "last_seen_at": "2026-12-28T08:47:40.301628616Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T08:49:15.408175296Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+@@ -1334,8 +1615,8 @@
+       "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T08:39:11.224776015Z",
+-      "last_seen_at": "2026-12-28T08:47:41.208955567Z",
+-      "touch_count": 12,
++      "last_seen_at": "2026-12-28T08:49:31.948129775Z",
++      "touch_count": 15,
+       "last_source": "hook"
+     },
+     {
+@@ -1386,6 +1667,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
++      "path": "internal/api/webhook_deliveries_test.go",
++      "first_seen_at": "2026-12-28T08:49:41.175914081Z",
++      "last_seen_at": "2026-12-28T08:50:06.12549984Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+       "path": "internal/auth/auth.go",
+@@ -1406,8 +1695,8 @@
+       "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+       "path": "internal/billing/billing.go",
+       "first_seen_at": "2026-12-28T08:39:10.315419088Z",
+-      "last_seen_at": "2026-12-28T08:47:40.753763407Z",
+-      "touch_count": 9,
++      "last_seen_at": "2026-12-28T08:49:23.770103898Z",
++      "touch_count": 12,
+       "last_source": "hook"
+     },
+     {
+@@ -1458,12 +1747,28 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
++      "path": "internal/billing/webhook_deliveries_test.go",
++      "first_seen_at": "2026-12-28T08:49:40.917261991Z",
++      "last_seen_at": "2026-12-28T08:50:05.622219975Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
++      "path": "internal/billing/webhooks.go",
++      "first_seen_at": "2026-12-28T08:49:16.014023596Z",
++      "last_seen_at": "2026-12-28T08:49:24.264441593Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+       "path": "internal/domain/domain.go",
+       "first_seen_at": "2026-12-28T08:39:09.643159545Z",
+-      "last_seen_at": "2026-12-28T08:47:39.692387314Z",
+-      "touch_count": 15,
++      "last_seen_at": "2026-12-28T08:49:09.268406181Z",
++      "touch_count": 18,
+       "last_source": "hook"
+     },
+     {
+@@ -1486,24 +1791,24 @@
+       "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+       "path": "internal/notify/outbox_test.go",
+       "first_seen_at": "2026-12-28T08:45:13.468398702Z",
+-      "last_seen_at": "2026-12-28T08:45:39.511301137Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:50:06.467645119Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T08:39:09.894515315Z",
+-      "last_seen_at": "2026-12-28T08:47:40.386973343Z",
+-      "touch_count": 15,
++      "last_seen_at": "2026-12-28T08:49:15.512180107Z",
++      "touch_count": 18,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "7288a91e-f85d-415d-9352-02969956bd0b",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T08:42:35.767000069Z",
+-      "last_seen_at": "2026-12-28T08:47:41.233591037Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T08:49:31.976701814Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+@@ -1546,12 +1851,20 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "7288a91e-f85d-415d-9352-02969956bd0b",
++      "path": "internal/api/webhook_deliveries_test.go",
++      "first_seen_at": "2026-12-28T08:49:41.201042101Z",
++      "last_seen_at": "2026-12-28T08:50:06.150848821Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "7288a91e-f85d-415d-9352-02969956bd0b",
+       "path": "internal/billing/billing.go",
+       "first_seen_at": "2026-12-28T08:44:47.561795553Z",
+-      "last_seen_at": "2026-12-28T08:47:40.778898528Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T08:49:23.796569685Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+@@ -1602,20 +1915,36 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "7288a91e-f85d-415d-9352-02969956bd0b",
++      "path": "internal/billing/webhook_deliveries_test.go",
++      "first_seen_at": "2026-12-28T08:49:40.942597101Z",
++      "last_seen_at": "2026-12-28T08:50:05.64748446Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "7288a91e-f85d-415d-9352-02969956bd0b",
++      "path": "internal/billing/webhooks.go",
++      "first_seen_at": "2026-12-28T08:49:16.044967313Z",
++      "last_seen_at": "2026-12-28T08:49:24.291429794Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "7288a91e-f85d-415d-9352-02969956bd0b",
+       "path": "internal/domain/domain.go",
+       "first_seen_at": "2026-12-28T08:42:35.147562506Z",
+-      "last_seen_at": "2026-12-28T08:47:39.707085242Z",
+-      "touch_count": 9,
++      "last_seen_at": "2026-12-28T08:49:09.284613884Z",
++      "touch_count": 12,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "7288a91e-f85d-415d-9352-02969956bd0b",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T08:42:35.327056684Z",
+-      "last_seen_at": "2026-12-28T08:47:40.399486782Z",
+-      "touch_count": 9,
++      "last_seen_at": "2026-12-28T08:49:15.524652484Z",
++      "touch_count": 12,
+       "last_source": "hook"
+     },
+     {
+@@ -1670,8 +1999,8 @@
+       "decision_id": "b75cd1b7-4e88-422e-a9a2-a67f3a28b5d1",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T08:47:12.31280038Z",
+-      "last_seen_at": "2026-12-28T08:47:41.245939599Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:49:31.988690205Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -1698,12 +2027,20 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "b75cd1b7-4e88-422e-a9a2-a67f3a28b5d1",
++      "path": "internal/api/webhook_deliveries_test.go",
++      "first_seen_at": "2026-12-28T08:49:41.21356903Z",
++      "last_seen_at": "2026-12-28T08:50:06.163697103Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "b75cd1b7-4e88-422e-a9a2-a67f3a28b5d1",
+       "path": "internal/billing/billing.go",
+       "first_seen_at": "2026-12-28T08:44:47.574528131Z",
+-      "last_seen_at": "2026-12-28T08:47:40.792544807Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T08:49:23.814966714Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+@@ -1738,12 +2075,28 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "b75cd1b7-4e88-422e-a9a2-a67f3a28b5d1",
++      "path": "internal/billing/webhook_deliveries_test.go",
++      "first_seen_at": "2026-12-28T08:49:40.954927085Z",
++      "last_seen_at": "2026-12-28T08:50:05.660127323Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "b75cd1b7-4e88-422e-a9a2-a67f3a28b5d1",
++      "path": "internal/billing/webhooks.go",
++      "first_seen_at": "2026-12-28T08:49:16.057779501Z",
++      "last_seen_at": "2026-12-28T08:49:24.304193138Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "b75cd1b7-4e88-422e-a9a2-a67f3a28b5d1",
+       "path": "internal/domain/domain.go",
+       "first_seen_at": "2026-12-28T08:44:18.09227954Z",
+-      "last_seen_at": "2026-12-28T08:47:39.720009287Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T08:49:09.299083759Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+@@ -1766,16 +2119,16 @@
+       "decision_id": "b75cd1b7-4e88-422e-a9a2-a67f3a28b5d1",
+       "path": "internal/notify/outbox_test.go",
+       "first_seen_at": "2026-12-28T08:45:13.481140795Z",
+-      "last_seen_at": "2026-12-28T08:45:39.526128949Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:50:06.480330036Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "b75cd1b7-4e88-422e-a9a2-a67f3a28b5d1",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T08:44:18.283456631Z",
+-      "last_seen_at": "2026-12-28T08:47:40.41141297Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T08:49:15.537447125Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+@@ -1942,8 +2295,8 @@
+       "decision_id": "c16340fb-b8b8-482c-8a1d-b2c95da34e02",
+       "path": "internal/billing/billing.go",
+       "first_seen_at": "2026-12-28T08:39:10.216728583Z",
+-      "last_seen_at": "2026-12-28T08:47:40.705403614Z",
+-      "touch_count": 9,
++      "last_seen_at": "2026-12-28T08:49:23.717254917Z",
++      "touch_count": 12,
+       "last_source": "hook"
+     },
+     {
+@@ -1994,28 +2347,44 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "c16340fb-b8b8-482c-8a1d-b2c95da34e02",
++      "path": "internal/billing/webhook_deliveries_test.go",
++      "first_seen_at": "2026-12-28T08:49:40.864674252Z",
++      "last_seen_at": "2026-12-28T08:50:05.568099176Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "c16340fb-b8b8-482c-8a1d-b2c95da34e02",
++      "path": "internal/billing/webhooks.go",
++      "first_seen_at": "2026-12-28T08:49:15.958775154Z",
++      "last_seen_at": "2026-12-28T08:49:24.213996149Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "c16340fb-b8b8-482c-8a1d-b2c95da34e02",
+       "path": "internal/domain/domain.go",
+       "first_seen_at": "2026-12-28T08:39:09.610159Z",
+-      "last_seen_at": "2026-12-28T08:47:39.668501349Z",
+-      "touch_count": 15,
++      "last_seen_at": "2026-12-28T08:49:09.203938374Z",
++      "touch_count": 18,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "c16340fb-b8b8-482c-8a1d-b2c95da34e02",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T08:39:09.8111774Z",
+-      "last_seen_at": "2026-12-28T08:47:40.339084677Z",
+-      "touch_count": 15,
++      "last_seen_at": "2026-12-28T08:49:15.450468516Z",
++      "touch_count": 18,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "c197de76-bff6-4ee1-a9c7-eb97236353d6",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T08:47:12.166405474Z",
+-      "last_seen_at": "2026-12-28T08:47:41.145540589Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:49:31.872395841Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -2042,6 +2411,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "c197de76-bff6-4ee1-a9c7-eb97236353d6",
++      "path": "internal/api/webhook_deliveries_test.go",
++      "first_seen_at": "2026-12-28T08:49:41.095075817Z",
++      "last_seen_at": "2026-12-28T08:50:06.046001757Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "c197de76-bff6-4ee1-a9c7-eb97236353d6",
+       "path": "internal/auth/auth.go",
+@@ -2078,24 +2455,24 @@
+       "decision_id": "c197de76-bff6-4ee1-a9c7-eb97236353d6",
+       "path": "internal/notify/outbox_test.go",
+       "first_seen_at": "2026-12-28T08:45:13.355627466Z",
+-      "last_seen_at": "2026-12-28T08:45:39.395085221Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:50:06.407892999Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "c197de76-bff6-4ee1-a9c7-eb97236353d6",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T08:44:18.184381628Z",
+-      "last_seen_at": "2026-12-28T08:47:40.314287373Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T08:49:15.420832541Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "c20d6579-1dd7-43ce-af44-0eb195af98cd",
+       "path": "internal/billing/billing.go",
+       "first_seen_at": "2026-12-28T08:44:47.498005763Z",
+-      "last_seen_at": "2026-12-28T08:47:40.718186837Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T08:49:23.729494996Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+@@ -2130,6 +2507,22 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "c20d6579-1dd7-43ce-af44-0eb195af98cd",
++      "path": "internal/billing/webhook_deliveries_test.go",
++      "first_seen_at": "2026-12-28T08:49:40.878201903Z",
++      "last_seen_at": "2026-12-28T08:50:05.580841118Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "c20d6579-1dd7-43ce-af44-0eb195af98cd",
++      "path": "internal/billing/webhooks.go",
++      "first_seen_at": "2026-12-28T08:49:15.971414152Z",
++      "last_seen_at": "2026-12-28T08:49:24.227690991Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "c20d6579-1dd7-43ce-af44-0eb195af98cd",
+       "path": "internal/notify/notify.go",
+@@ -2150,16 +2543,16 @@
+       "decision_id": "c20d6579-1dd7-43ce-af44-0eb195af98cd",
+       "path": "internal/notify/outbox_test.go",
+       "first_seen_at": "2026-12-28T08:45:13.368393374Z",
+-      "last_seen_at": "2026-12-28T08:45:39.413579866Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:50:06.419757083Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T08:39:11.011624567Z",
+-      "last_seen_at": "2026-12-28T08:47:41.113926917Z",
+-      "touch_count": 12,
++      "last_seen_at": "2026-12-28T08:49:31.835611569Z",
++      "touch_count": 15,
+       "last_source": "hook"
+     },
+     {
+@@ -2210,12 +2603,20 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
++      "path": "internal/api/webhook_deliveries_test.go",
++      "first_seen_at": "2026-12-28T08:49:41.039202998Z",
++      "last_seen_at": "2026-12-28T08:50:06.008847339Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
+       "path": "internal/billing/billing.go",
+       "first_seen_at": "2026-12-28T08:39:10.011508197Z",
+-      "last_seen_at": "2026-12-28T08:47:40.666461052Z",
+-      "touch_count": 9,
++      "last_seen_at": "2026-12-28T08:49:23.678452396Z",
++      "touch_count": 12,
+       "last_source": "hook"
+     },
+     {
+@@ -2266,12 +2667,28 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
++      "path": "internal/billing/webhook_deliveries_test.go",
++      "first_seen_at": "2026-12-28T08:49:40.794590156Z",
++      "last_seen_at": "2026-12-28T08:50:05.530903877Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
++      "path": "internal/billing/webhooks.go",
++      "first_seen_at": "2026-12-28T08:49:15.899087511Z",
++      "last_seen_at": "2026-12-28T08:49:24.174731665Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
+       "path": "internal/domain/domain.go",
+       "first_seen_at": "2026-12-28T08:39:09.515977732Z",
+-      "last_seen_at": "2026-12-28T08:47:39.656743303Z",
+-      "touch_count": 15,
++      "last_seen_at": "2026-12-28T08:49:09.166515243Z",
++      "touch_count": 18,
+       "last_source": "hook"
+     },
+     {
+@@ -2314,6 +2731,70 @@
+       "touch_count": 6,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "e6a2ef17-238e-4f9b-b566-1f19a6766d20",
++      "path": "internal/api/api.go",
++      "first_seen_at": "2026-12-28T08:49:24.578409076Z",
++      "last_seen_at": "2026-12-28T08:49:32.01503455Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "e6a2ef17-238e-4f9b-b566-1f19a6766d20",
++      "path": "internal/api/webhook_deliveries_test.go",
++      "first_seen_at": "2026-12-28T08:49:41.239928088Z",
++      "last_seen_at": "2026-12-28T08:50:06.18866374Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "e6a2ef17-238e-4f9b-b566-1f19a6766d20",
++      "path": "internal/billing/billing.go",
++      "first_seen_at": "2026-12-28T08:49:15.837674939Z",
++      "last_seen_at": "2026-12-28T08:49:23.849432126Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "e6a2ef17-238e-4f9b-b566-1f19a6766d20",
++      "path": "internal/billing/webhook_deliveries_test.go",
++      "first_seen_at": "2026-12-28T08:49:40.981223658Z",
++      "last_seen_at": "2026-12-28T08:50:05.685745118Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "e6a2ef17-238e-4f9b-b566-1f19a6766d20",
++      "path": "internal/billing/webhooks.go",
++      "first_seen_at": "2026-12-28T08:49:16.083942994Z",
++      "last_seen_at": "2026-12-28T08:49:24.330013086Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "e6a2ef17-238e-4f9b-b566-1f19a6766d20",
++      "path": "internal/domain/domain.go",
++      "first_seen_at": "2026-12-28T08:49:02.19048707Z",
++      "last_seen_at": "2026-12-28T08:49:09.328967726Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "e6a2ef17-238e-4f9b-b566-1f19a6766d20",
++      "path": "internal/notify/outbox_test.go",
++      "first_seen_at": "2026-12-28T08:49:41.462099021Z",
++      "last_seen_at": "2026-12-28T08:50:06.508292789Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "e6a2ef17-238e-4f9b-b566-1f19a6766d20",
++      "path": "internal/storage/storage.go",
++      "first_seen_at": "2026-12-28T08:49:09.600727488Z",
++      "last_seen_at": "2026-12-28T08:49:15.564646874Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+       "path": "cmd/server/main.go",
+@@ -2326,8 +2807,8 @@
+       "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T08:39:11.20977304Z",
+-      "last_seen_at": "2026-12-28T08:47:41.195914085Z",
+-      "touch_count": 12,
++      "last_seen_at": "2026-12-28T08:49:31.93336618Z",
++      "touch_count": 15,
+       "last_source": "hook"
+     },
+     {
+@@ -2378,6 +2859,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
++      "path": "internal/api/webhook_deliveries_test.go",
++      "first_seen_at": "2026-12-28T08:49:41.162918068Z",
++      "last_seen_at": "2026-12-28T08:50:06.112586751Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+       "path": "internal/auth/auth.go",
+@@ -2398,8 +2887,8 @@
+       "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+       "path": "internal/billing/billing.go",
+       "first_seen_at": "2026-12-28T08:39:10.294951402Z",
+-      "last_seen_at": "2026-12-28T08:47:40.74261718Z",
+-      "touch_count": 9,
++      "last_seen_at": "2026-12-28T08:49:23.757025861Z",
++      "touch_count": 12,
+       "last_source": "hook"
+     },
+     {
+@@ -2450,12 +2939,28 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
++      "path": "internal/billing/webhook_deliveries_test.go",
++      "first_seen_at": "2026-12-28T08:49:40.903840279Z",
++      "last_seen_at": "2026-12-28T08:50:05.609166496Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
++      "path": "internal/billing/webhooks.go",
++      "first_seen_at": "2026-12-28T08:49:16.000948314Z",
++      "last_seen_at": "2026-12-28T08:49:24.251942686Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+       "path": "internal/domain/domain.go",
+       "first_seen_at": "2026-12-28T08:39:09.630610322Z",
+-      "last_seen_at": "2026-12-28T08:47:39.679515267Z",
+-      "touch_count": 15,
++      "last_seen_at": "2026-12-28T08:49:09.246410052Z",
++      "touch_count": 18,
+       "last_source": "hook"
+     },
+     {
+@@ -2478,16 +2983,16 @@
+       "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+       "path": "internal/notify/outbox_test.go",
+       "first_seen_at": "2026-12-28T08:45:13.409825041Z",
+-      "last_seen_at": "2026-12-28T08:45:39.494570159Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:50:06.455284449Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T08:39:09.838509467Z",
+-      "last_seen_at": "2026-12-28T08:47:40.375292514Z",
+-      "touch_count": 15,
++      "last_seen_at": "2026-12-28T08:49:15.499599026Z",
++      "touch_count": 18,
+       "last_source": "hook"
+     }
+   ],
+@@ -2522,10 +3027,16 @@
+     {
+       "id": "sess-0b386adc",
+       "actor": "agent:claude",
+-      "started_at": "2026-12-28T08:46:39Z"
++      "started_at": "2026-12-28T08:46:39Z",
++      "ended_at": "2026-12-28T08:48:04.607231356Z"
++    },
++    {
++      "id": "sess-f0481be3",
++      "actor": "agent:session-6",
++      "started_at": "2026-12-28T08:48:16Z"
+     }
+   ],
+-  "exported_at_commit": "447acaf7ad359a5f6b78628b8fe892b1eb49679a",
++  "exported_at_commit": "3bbad5f16f5663994651330ce751771212c6c3c3",
+   "events": [
+     {
+       "id": "c4bf5b46-0890-47e8-b664-ad695e895ab4",
+@@ -4099,6 +4610,264 @@
+         "session_id": "sess-0b386adc",
+         "summary": "gofmt clean; go vet ./... clean; go test ./... -count=1 all packages pass (dunning reminders)"
+       }
++    },
++    {
++      "id": "22ad7cfd-f329-459f-a093-e9d53e356e08",
++      "ts": "2026-12-28T08:48:04.644734207Z",
++      "type": "session.ended",
++      "entity_type": "session",
++      "entity_id": "sess-0b386adc",
++      "payload": {
++        "actor": "",
++        "parent_session_id": "",
++        "session_id": "sess-0b386adc",
++        "spawned_by": "",
++        "summary": ""
++      }
++    },
++    {
++      "id": "b9dbda68-a2b6-4769-aa72-70bc9952b256",
++      "ts": "2026-12-28T08:48:16.874173793Z",
++      "type": "session.started",
++      "entity_type": "session",
++      "entity_id": "sess-f0481be3",
++      "payload": {
++        "actor": "",
++        "model": "",
++        "parent_session_id": "",
++        "session_id": "sess-f0481be3",
++        "spawned_by": "",
++        "summary": ""
++      }
++    },
++    {
++      "id": "42c39084-009c-438c-a89a-98c0216dd5e5",
++      "ts": "2026-12-28T08:48:56.087869769Z",
++      "type": "decision.accepted",
++      "entity_type": "decision",
++      "entity_id": "24cf9664-d70a-4e3f-89c9-9fe83bc0adb1",
++      "payload": {
++        "actor": "agent:session-6",
++        "authority": "agent",
++        "decided_by_model": "",
++        "layer": 1,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "session_id": "sess-f0481be3",
++        "spawned_by": "",
++        "supersedes": "0b8941f5-d112-468c-ad7e-b1567536608a",
++        "title": "Outbox worker: leased claims, bounded backoff, at-least-once",
++        "trigger": "",
++        "why": "Manual retry of dead-lettered webhook deliveries requires the payload; scrubbing it on dead-letter makes the requested retry impossible. Email payloads (which can carry reset links/PII) keep scrubbing on both delivered and failed."
++      }
++    },
++    {
++      "id": "3dc741ea-39ef-4a20-8c55-e9d4a66ea4af",
++      "ts": "2026-12-28T08:48:56.098528585Z",
++      "type": "decision.superseded",
++      "entity_type": "decision",
++      "entity_id": "0b8941f5-d112-468c-ad7e-b1567536608a",
++      "payload": {
++        "actor": "agent:session-6",
++        "authority": "agent",
++        "decided_by_model": "",
++        "layer": 1,
++        "lifecycle": "superseded",
++        "needs_review": [],
++        "parent_session_id": "",
++        "session_id": "sess-1208b595",
++        "spawned_by": "",
++        "superseded_by": "24cf9664-d70a-4e3f-89c9-9fe83bc0adb1",
++        "title": "Outbox worker: leased claims, bounded backoff, at-least-once",
++        "trigger": "",
++        "why": "Manual retry of dead-lettered webhook deliveries requires the payload; scrubbing it on dead-letter makes the requested retry impossible. Email payloads (which can carry reset links/PII) keep scrubbing on both delivered and failed."
++      }
++    },
++    {
++      "id": "5e032d93-15c9-4c50-bf83-d79de95c38d2",
++      "ts": "2026-12-28T08:48:59.654637276Z",
++      "type": "decision.accepted",
++      "entity_type": "decision",
++      "entity_id": "e6a2ef17-238e-4f9b-b566-1f19a6766d20",
++      "payload": {
++        "actor": "agent:session-6",
++        "authority": "agent",
++        "decided_by_model": "",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "rule": "invoice.refunded (existing) and invoice.overdue webhook events are queued in the transactional outbox in the same atomic store write as the refund/overdue transition (overdue re-checked under the store lock so repeat/concurrent mark-overdue emits at most one event per invoice) and delivered only by the worker. GET /v1/webhooks/deliveries requires admin or owner, scopes by session tenant, lists webhook deliveries newest first with opaque cursor pagination (limit clamped to 50) exposing only ids, event type, subscription id, status, attempts and timestamps — never payload or endpoint URL. POST /v1/webhooks/deliveries/{id}/retry requires admin or owner and an Idempotency-Key, scopes by session tenant (cross-tenant or email ids are 404), and only requeues: a failed delivery returns to pending with a fresh bounded attempt cycle due immediately, a pending delivery becomes due immediately unless a worker lease is active, and an already-delivered delivery is a no-op success that is never redelivered. Retry never sends inline.",
++        "session_id": "sess-f0481be3",
++        "spawned_by": "",
++        "title": "Webhook delivery visibility, manual retry, invoice.overdue event"
++      }
++    },
++    {
++      "id": "d3d1f200-ebf4-4e7f-bc5c-f6a2dcf04b12",
++      "ts": "2026-12-28T08:49:08.928637859Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-f0481be3",
++      "payload": {
++        "path": "internal/domain/domain.go",
++        "session_id": "sess-f0481be3",
++        "source": "hook",
++        "summary": "edited internal/domain/domain.go"
++      }
++    },
++    {
++      "id": "230b3762-4460-4fc4-a2c8-f111617dcb72",
++      "ts": "2026-12-28T08:49:15.130002741Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-f0481be3",
++      "payload": {
++        "path": "internal/storage/storage.go",
++        "session_id": "sess-f0481be3",
++        "source": "hook",
++        "summary": "edited internal/storage/storage.go"
++      }
++    },
++    {
++      "id": "c26cb885-f26b-468e-9db4-42a88a0862ab",
++      "ts": "2026-12-28T08:49:23.461911472Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-f0481be3",
++      "payload": {
++        "path": "internal/billing/billing.go",
++        "session_id": "sess-f0481be3",
++        "source": "hook",
++        "summary": "edited internal/billing/billing.go"
++      }
++    },
++    {
++      "id": "6f3372a3-f23b-4ee5-8e58-04f7fbf055c2",
++      "ts": "2026-12-28T08:49:23.985056779Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-f0481be3",
++      "payload": {
++        "path": "internal/billing/webhooks.go",
++        "session_id": "sess-f0481be3",
++        "source": "hook",
++        "summary": "edited internal/billing/webhooks.go"
++      }
++    },
++    {
++      "id": "14e2c9ec-694f-441b-8560-623aebf50b83",
++      "ts": "2026-12-28T08:49:31.63445367Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-f0481be3",
++      "payload": {
++        "path": "internal/api/api.go",
++        "session_id": "sess-f0481be3",
++        "source": "hook",
++        "summary": "edited internal/api/api.go"
++      }
++    },
++    {
++      "id": "3f728d83-f2b7-4a51-9dbc-b46a57b62e63",
++      "ts": "2026-12-28T08:50:05.325348318Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-f0481be3",
++      "payload": {
++        "path": "internal/billing/webhook_deliveries_test.go",
++        "session_id": "sess-f0481be3",
++        "source": "hook",
++        "summary": "edited internal/billing/webhook_deliveries_test.go"
++      }
++    },
++    {
++      "id": "d57174f7-31f2-486d-b5ed-b79372d4c5fc",
++      "ts": "2026-12-28T08:50:05.754465647Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-f0481be3",
++      "payload": {
++        "path": "internal/api/webhook_deliveries_test.go",
++        "session_id": "sess-f0481be3",
++        "source": "hook",
++        "summary": "edited internal/api/webhook_deliveries_test.go"
++      }
++    },
++    {
++      "id": "cebbe054-93dc-4b5b-8099-bb5f97f70778",
++      "ts": "2026-12-28T08:50:06.253905449Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-f0481be3",
++      "payload": {
++        "path": "internal/notify/outbox_test.go",
++        "session_id": "sess-f0481be3",
++        "source": "hook",
++        "summary": "edited internal/notify/outbox_test.go"
++      }
++    },
++    {
++      "id": "796a071b-530d-4f24-8bac-d6598a07bc10",
++      "ts": "2026-12-28T08:50:14.698211475Z",
++      "type": "decision.related",
++      "entity_type": "decision",
++      "entity_id": "e6a2ef17-238e-4f9b-b566-1f19a6766d20",
++      "payload": {
++        "actor": "agent:session-6",
++        "authority": "agent",
++        "decided_by_model": "",
++        "kind": "depends_on",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "session_id": "sess-f0481be3",
++        "spawned_by": "",
++        "title": "Webhook delivery visibility, manual retry, invoice.overdue event",
++        "to": "24cf9664-d70a-4e3f-89c9-9fe83bc0adb1",
++        "why": "Manual retry relies on retained failed webhook payloads and leased worker delivery."
++      }
++    },
++    {
++      "id": "da0397fe-b94f-47eb-beb7-e61ee88b8de7",
++      "ts": "2026-12-28T08:50:14.769830334Z",
++      "type": "decision.related",
++      "entity_type": "decision",
++      "entity_id": "e6a2ef17-238e-4f9b-b566-1f19a6766d20",
++      "payload": {
++        "actor": "agent:session-6",
++        "authority": "agent",
++        "decided_by_model": "",
++        "kind": "depends_on",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "session_id": "sess-f0481be3",
++        "spawned_by": "",
++        "title": "Webhook delivery visibility, manual retry, invoice.overdue event",
++        "to": "55ac1014-920c-4590-b020-16196fd0b6c8",
++        "why": "Delivery list uses opaque cursor pagination clamped to 50, anchored by delivery id for newest-first order."
++      }
++    },
++    {
++      "id": "4d70f788-d542-4104-abff-4da9ac19a403",
++      "ts": "2026-12-28T08:50:14.836742128Z",
++      "type": "decision.related",
++      "entity_type": "decision",
++      "entity_id": "24cf9664-d70a-4e3f-89c9-9fe83bc0adb1",
++      "payload": {
++        "actor": "agent:session-6",
++        "authority": "agent",
++        "decided_by_model": "",
++        "kind": "depends_on",
++        "layer": 1,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "session_id": "sess-f0481be3",
++        "spawned_by": "",
++        "title": "Outbox worker: leased claims, bounded backoff, at-least-once",
++        "to": "2a68a16c-94f5-43ce-94f8-12556af0d373",
++        "why": "Worker delivery implements outbox webhook delivery with bounded retries."
++      }
+     }
+   ]
+ }

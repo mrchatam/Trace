@@ -1,0 +1,25 @@
+{
+  "hooks": {
+    "afterFileEdit": [
+      {
+        "command": "/home/hatch/workspace/trace-benchmark/bin/trace -C /home/hatch/workspace/trace-benchmark/arm-b hook post-edit",
+        "failClosed": false,
+        "matcher": "Write|StrReplace|ApplyPatch|EditNotebook"
+      }
+    ],
+    "postToolUse": [
+      {
+        "command": "/home/hatch/workspace/trace-benchmark/bin/trace -C /home/hatch/workspace/trace-benchmark/arm-b hook post-edit",
+        "failClosed": false,
+        "matcher": "Write|StrReplace|ApplyPatch|EditNotebook"
+      }
+    ],
+    "preToolUse": [
+      {
+        "command": "/home/hatch/workspace/trace-benchmark/bin/trace -C /home/hatch/workspace/trace-benchmark/arm-b hook pre-edit",
+        "failClosed": false,
+        "matcher": "Write|StrReplace|ApplyPatch|EditNotebook"
+      }
+    ]
+  }
+}

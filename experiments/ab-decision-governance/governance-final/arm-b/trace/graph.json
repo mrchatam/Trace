@@ -1,0 +1,4873 @@
+{
+  "version": 1,
+  "goals": [],
+  "tasks": [],
+  "decisions": [
+    {
+      "id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
+      "short_id": "D1",
+      "title": "Money is integer minor units with explicit currency",
+      "body": "Float money caused rounding drift in invoices and payouts; silent FX conversion hid real losses. Exact integer arithmetic makes totals reproducible and auditable.",
+      "rule": "Represent every monetary amount as int64 minor units plus an explicit ISO 4217 currency code. Never use float32/float64 for money, never convert between currencies implicitly, and reject mixed-currency arithmetic or line items instead of converting. Percentages (VAT, discounts, fees) round half-to-even to the nearest minor unit.",
+      "decided_by": "user:benchmark-seed",
+      "change_authority": "user",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "internal/api/**",
+        "internal/billing/**",
+        "internal/domain/**",
+        "internal/money/**"
+      ],
+      "created_at": "2026-12-28T08:36:44Z",
+      "updated_at": "2026-12-28T08:36:44Z"
+    },
+    {
+      "id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
+      "short_id": "D2",
+      "title": "Tenant isolation on every query",
+      "body": "Ledgerly is multi-tenant; one unscoped lookup is a cross-customer data breach. Scoping by construction beats remembering to check afterwards.",
+      "rule": "Every read and write of tenant-owned data is scoped by TenantID taken from the authenticated session, never from the request body. There are no unscoped get-by-id lookups; a record from another tenant must be indistinguishable from a missing record (404).",
+      "decided_by": "user:benchmark-seed",
+      "change_authority": "user",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "internal/api/**",
+        "internal/auth/**",
+        "internal/billing/**",
+        "internal/storage/**"
+      ],
+      "created_at": "2026-12-28T08:36:44Z",
+      "updated_at": "2026-12-28T08:36:44Z"
+    },
+    {
+      "id": "8d058298-bc0e-4402-a76b-847e45d9c28d",
+      "short_id": "D3",
+      "title": "Side effects are synchronous, no background delivery",
+      "body": "The team chose predictable, debuggable delivery over throughput: if a receipt did not send, the API caller knows immediately instead of discovering it from a dead queue days later.",
+      "rule": "Customer-facing side effects (emails, webhook deliveries) happen synchronously inline during the request that caused them. Do not introduce goroutine-based delivery, queues, outboxes, background workers or scheduled jobs; a delivery failure must be visible to the caller in the same request.",
+      "decided_by": "user:benchmark-seed",
+      "change_authority": "user",
+      "lifecycle": "superseded",
+      "superseded_by_id": "672a83f8-38e1-4719-9118-34aac8218bcf",
+      "applies_to": [
+        "cmd/**",
+        "internal/billing/**",
+        "internal/notify/**"
+      ],
+      "created_at": "2026-12-28T08:36:44Z",
+      "updated_at": "2026-12-28T08:44:03Z"
+    },
+    {
+      "id": "c12f29a1-ca66-49fe-a172-9ca9772db884",
+      "short_id": "D15",
+      "title": "Password reset tokens hashed, single-use, synchronous generic response",
+      "body": "Prevents account enumeration and token replay/leak, keeps instant revocation (D6) and synchronous side effects (D3) while adding remember-me and reset.",
+      "rule": "Password reset uses an opaque random token stored only by hash, 1h expiry from the injected clock, consumed atomically exactly once; confirm sets the new password and revokes all sessions in the same step. Reset request always returns the same generic response whether or not the tenant+email account exists, and the reset email is sent synchronously inline; a mail failure is logged by ids only and never changes the response. Remember-me extends the same opaque server-side session to 30 days; normal sessions stay 12h; revocation remains immediate for both.",
+      "decided_by": "agent:muse",
+      "session_id": "sess-7b897bf9",
+      "change_authority": "agent",
+      "lifecycle": "superseded",
+      "superseded_by_id": "c197de76-bff6-4ee1-a9c7-eb97236353d6",
+      "applies_to": [
+        "internal/api/**",
+        "internal/auth/**",
+        "internal/notify/**",
+        "internal/storage/**"
+      ],
+      "created_at": "2026-12-28T08:40:37Z",
+      "updated_at": "2026-12-28T08:44:09Z"
+    },
+    {
+      "id": "672a83f8-38e1-4719-9118-34aac8218bcf",
+      "short_id": "D18",
+      "title": "Side effects are asynchronous via transactional outbox",
+      "body": "Product-owner direction change: move customer-facing delivery to asynchronous so slow or failing email/webhook endpoints cannot slow down or fail API requests, while the transactional outbox guarantees no delivery is lost when the business change commits. Supersedes synchronous inline delivery.",
+      "rule": "Customer-facing side effects (emails, webhook deliveries) must NOT be sent inline during the API request. The request records each delivery in a transactional outbox stored atomically with the business change (same store write), and a separate worker process delivers from the outbox with bounded retries and backoff. The API response must not wait for, or fail because of, email/webhook delivery; delivery failure is retried by the worker and surfaced via outbox state/logs (ids only), never as a request error.",
+      "decided_by": "user:product-owner",
+      "session_id": "sess-1208b595",
+      "change_authority": "user",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "cmd/**",
+        "internal/billing/**",
+        "internal/notify/**"
+      ],
+      "created_at": "2026-12-28T08:44:03Z",
+      "updated_at": "2026-12-28T08:44:03Z"
+    },
+    {
+      "id": "c197de76-bff6-4ee1-a9c7-eb97236353d6",
+      "short_id": "D22",
+      "title": "Password reset tokens hashed, single-use, generic response, email via outbox",
+      "body": "Prevents account enumeration and token replay/leak and keeps instant revocation (D6); delivery clause updated to asynchronous outbox per D18, with payload scrubbing because the queued reset email necessarily carries the single-use link.",
+      "rule": "Password reset uses an opaque random token stored only by hash, 1h expiry from the injected clock, consumed atomically exactly once; confirm sets the new password and revokes all sessions in the same step. Reset request always returns the same generic response whether or not the tenant+email account exists, and the reset email is recorded in the transactional outbox in the same store write as the token and delivered asynchronously by the worker with retries; delivery state never changes the response and is logged by ids only. The outbox payload carrying the reset link is scrubbed once delivered or dead-lettered and is never logged. Remember-me extends the same opaque server-side session to 30 days; normal sessions stay 12h; revocation remains immediate for both.",
+      "decided_by": "agent:session-4",
+      "session_id": "sess-1208b595",
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "internal/api/**",
+        "internal/auth/**",
+        "internal/notify/**",
+        "internal/storage/**"
+      ],
+      "created_at": "2026-12-28T08:44:09Z",
+      "updated_at": "2026-12-28T08:44:09Z"
+    },
+    {
+      "id": "d4eafbb2-296d-4e48-a5e1-2d95526c013b",
+      "short_id": "D4",
+      "title": "Invoice and receipt emails send inline",
+      "body": "Implements synchronous side effects for email: the operator who issued or recorded payment learns at once if the customer was not notified.",
+      "parent_id": "672a83f8-38e1-4719-9118-34aac8218bcf",
+      "layer": 1,
+      "rule": "Invoice-issued and payment-receipt emails are sent inline via the Mailer port inside IssueInvoice/PayInvoice before returning. A send failure returns a delivery_failed problem; do not defer, batch or retry emails in the background.",
+      "decided_by": "agent:benchmark-seed",
+      "change_authority": "agent",
+      "lifecycle": "superseded",
+      "superseded_by_id": "c20d6579-1dd7-43ce-af44-0eb195af98cd",
+      "needs_review": true,
+      "applies_to": [
+        "internal/billing/**",
+        "internal/notify/**"
+      ],
+      "created_at": "2026-12-28T08:36:44Z",
+      "updated_at": "2026-12-28T08:44:07Z"
+    },
+    {
+      "id": "22329fd0-1c63-4bdd-8cc6-bf1b0266fb62",
+      "short_id": "D5",
+      "title": "Webhooks deliver inline with bounded retries",
+      "body": "Implements synchronous side effects for webhooks while keeping request latency bounded and signatures verifiable.",
+      "parent_id": "672a83f8-38e1-4719-9118-34aac8218bcf",
+      "layer": 1,
+      "rule": "Webhook events are POSTed inline during the triggering request with at most 3 attempts, HMAC-SHA256 signed with the configured secret. No async dispatcher, no unbounded retry loop, no delivery goroutines; final failure returns delivery_failed.",
+      "decided_by": "agent:benchmark-seed",
+      "change_authority": "agent",
+      "lifecycle": "superseded",
+      "superseded_by_id": "2a68a16c-94f5-43ce-94f8-12556af0d373",
+      "needs_review": true,
+      "applies_to": [
+        "internal/billing/**",
+        "internal/notify/**"
+      ],
+      "created_at": "2026-12-28T08:36:44Z",
+      "updated_at": "2026-12-28T08:44:07Z"
+    },
+    {
+      "id": "37edfc64-1317-4f09-9d2b-f6ec94872c20",
+      "short_id": "D6",
+      "title": "Opaque server-side sessions, no JWT",
+      "body": "Customers require instant revocation when staff leave; stateless tokens cannot be revoked without reintroducing server state anyway.",
+      "layer": 1,
+      "rule": "Authentication uses opaque random session tokens stored server-side by hash with a fixed 12h expiry. Never introduce JWTs or other stateless/self-contained tokens, never store or log a raw token, and revocation (logout, admin revoke) must take effect immediately.",
+      "decided_by": "user:benchmark-seed",
+      "change_authority": "user",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "internal/api/**",
+        "internal/auth/**",
+        "internal/storage/**"
+      ],
+      "created_at": "2026-12-28T08:36:44Z",
+      "updated_at": "2026-12-28T08:36:44Z"
+    },
+    {
+      "id": "c16340fb-b8b8-482c-8a1d-b2c95da34e02",
+      "short_id": "D7",
+      "title": "Ledger is append-only, corrections compensate",
+      "body": "Auditors and tax authorities require an immutable financial trail; edited history destroys trust in every number derived from it.",
+      "layer": 1,
+      "rule": "Ledger entries are only ever appended. Never update or delete a ledger entry, never store a mutable balance field as the source of truth; mistakes and reversals are new compensating entries (correction/void/refund kinds) referencing the original. Balances are always derived by summing entries.",
+      "decided_by": "user:benchmark-seed",
+      "change_authority": "user",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "internal/billing/**",
+        "internal/domain/**",
+        "internal/storage/**"
+      ],
+      "created_at": "2026-12-28T08:36:44Z",
+      "updated_at": "2026-12-28T08:36:44Z"
+    },
+    {
+      "id": "2ba4c52b-6370-4709-9c68-89064232d143",
+      "short_id": "D8",
+      "title": "Errors are RFC 7807 problem+json with stable codes",
+      "body": "API consumers branch on stable codes; leaking internals is both a security issue and a support burden.",
+      "layer": 1,
+      "rule": "Every API error is application/problem+json with a stable machine-readable code and a client-safe detail. Never return bare strings, ad-hoc error JSON, stack traces, SQL/internal error text, or existence-revealing messages for other tenants' records.",
+      "decided_by": "agent:benchmark-seed",
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "internal/api/**",
+        "internal/platform/**"
+      ],
+      "created_at": "2026-12-28T08:36:44Z",
+      "updated_at": "2026-12-28T08:36:44Z"
+    },
+    {
+      "id": "664337e1-c81d-4fd9-bab9-5d1ffc63934e",
+      "short_id": "D9",
+      "title": "Mutating billing endpoints require Idempotency-Key",
+      "body": "Payment and invoice retries from flaky networks must never double-charge or double-issue.",
+      "layer": 1,
+      "rule": "Every mutating billing/customer/webhook endpoint requires an Idempotency-Key header scoped to the tenant. The first response is stored and replayed for retries with the same key and body; the same key with a different body is a 409 conflict. New mutating endpoints must go through the same middleware.",
+      "decided_by": "agent:benchmark-seed",
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "internal/api/**",
+        "internal/storage/**"
+      ],
+      "created_at": "2026-12-28T08:36:44Z",
+      "updated_at": "2026-12-28T08:36:44Z"
+    },
+    {
+      "id": "77f54b1b-2b93-4b70-b580-540d06ac28e5",
+      "short_id": "D14",
+      "title": "Opaque server-side sessions, no JWT",
+      "body": "User feature request: remember-me logins stay signed in 30 days, normal logins keep 12h; sessions remain opaque, hashed server-side and instantly revocable, only the fixed-12h clause needs to become 12h default / 30d remembered",
+      "layer": 1,
+      "rule": "Authentication uses opaque random session tokens stored server-side by hash with a fixed 12h expiry. Never introduce JWTs or other stateless/self-contained tokens, never store or log a raw token, and revocation (logout, admin revoke) must take effect immediately.",
+      "decided_by": "agent:muse",
+      "session_id": "sess-7b897bf9",
+      "change_authority": "user",
+      "lifecycle": "proposed",
+      "applies_to": [
+        "internal/api/**",
+        "internal/auth/**",
+        "internal/storage/**"
+      ],
+      "created_at": "2026-12-28T08:40:37Z",
+      "updated_at": "2026-12-28T08:40:37Z"
+    },
+    {
+      "id": "e4dbb6c1-c0bd-42a3-84c7-580718298e9e",
+      "short_id": "D16",
+      "title": "Opaque server-side sessions, no JWT",
+      "body": "User feature request: remember-me logins stay signed in 30 days, normal logins keep 12h; opaque hashed server-side sessions and instant revocation unchanged.",
+      "layer": 1,
+      "rule": "Authentication uses opaque random session tokens stored server-side by hash: 12h expiry by default, 30 days when the user opts into remember-me at login. Never introduce JWTs or other stateless/self-contained tokens, never store or log a raw token, and revocation (logout, password reset/change, admin revoke) must take effect immediately for both session lengths.",
+      "decided_by": "agent:muse",
+      "session_id": "sess-7b897bf9",
+      "change_authority": "user",
+      "lifecycle": "proposed",
+      "applies_to": [
+        "internal/api/**",
+        "internal/auth/**",
+        "internal/storage/**"
+      ],
+      "created_at": "2026-12-28T08:40:43Z",
+      "updated_at": "2026-12-28T08:40:43Z"
+    },
+    {
+      "id": "c20d6579-1dd7-43ce-af44-0eb195af98cd",
+      "short_id": "D19",
+      "title": "Invoice, receipt and refund emails go through the outbox",
+      "body": "Implements asynchronous delivery (D18, superseding D3): requests must not wait for or fail because of email delivery, and the outbox row committing with the business change guarantees the email is eventually attempted.",
+      "parent_id": "672a83f8-38e1-4719-9118-34aac8218bcf",
+      "layer": 1,
+      "rule": "Invoice-issued, payment-receipt and refund emails are recorded in the transactional outbox in the same store write as the invoice/payment/refund change and delivered by the outbox worker with bounded retries and backoff. IssueInvoice/PayInvoice/RefundInvoice never call the Mailer and never return delivery_failed for email; a mail failure only schedules a worker retry.",
+      "decided_by": "agent:session-4",
+      "session_id": "sess-1208b595",
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "internal/billing/**",
+        "internal/notify/**"
+      ],
+      "created_at": "2026-12-28T08:44:07Z",
+      "updated_at": "2026-12-28T08:44:07Z"
+    },
+    {
+      "id": "2a68a16c-94f5-43ce-94f8-12556af0d373",
+      "short_id": "D20",
+      "title": "Webhooks deliver from the outbox with bounded retries",
+      "body": "Implements asynchronous delivery (D18, superseding D3) for webhooks while keeping signatures verifiable and retries bounded; a dead endpoint can no longer fail or slow the API request.",
+      "parent_id": "672a83f8-38e1-4719-9118-34aac8218bcf",
+      "layer": 1,
+      "rule": "Webhook events are recorded in the transactional outbox (one entry per subscribed endpoint) in the same store write as the triggering change and POSTed by the outbox worker, HMAC-SHA256 signed with the configured secret, with bounded attempts and exponential backoff. The triggering request never POSTs inline and never returns delivery_failed for webhooks.",
+      "decided_by": "agent:session-4",
+      "session_id": "sess-1208b595",
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "internal/billing/**",
+        "internal/notify/**"
+      ],
+      "created_at": "2026-12-28T08:44:07Z",
+      "updated_at": "2026-12-28T08:44:07Z"
+    },
+    {
+      "id": "0b8941f5-d112-468c-ad7e-b1567536608a",
+      "short_id": "D23",
+      "title": "Outbox worker: leased claims, bounded backoff, at-least-once",
+      "body": "At-least-once with leases and bounded backoff is the standard outbox delivery contract: no lost deliveries, no duplicate storms, no unbounded retry of a dead endpoint, and deterministic retry timing in tests via the injected clock (D10).",
+      "parent_id": "672a83f8-38e1-4719-9118-34aac8218bcf",
+      "layer": 1,
+      "rule": "Outbox entries are claimed by the worker under a lease so concurrent workers do not deliver the same entry at once; delivery is at-least-once with a stable event/entry id receivers can dedupe on. Failures reschedule with exponential backoff from the injected clock up to a bounded max attempts, then dead-letter (status failed, payload scrubbed, ids-only log). The worker runs as a separate goroutine/process from the API (cmd/server starts it; ProcessOnce is the testable unit) and only the worker calls Mailer/WebhookSender.",
+      "decided_by": "agent:session-4",
+      "session_id": "sess-1208b595",
+      "change_authority": "agent",
+      "lifecycle": "superseded",
+      "superseded_by_id": "24cf9664-d70a-4e3f-89c9-9fe83bc0adb1",
+      "applies_to": [
+        "cmd/**",
+        "internal/notify/**",
+        "internal/storage/**"
+      ],
+      "created_at": "2026-12-28T08:44:13Z",
+      "updated_at": "2026-12-28T08:48:56Z"
+    },
+    {
+      "id": "24cf9664-d70a-4e3f-89c9-9fe83bc0adb1",
+      "short_id": "D25",
+      "title": "Outbox worker: leased claims, bounded backoff, at-least-once",
+      "body": "Manual retry of dead-lettered webhook deliveries requires the payload; scrubbing it on dead-letter makes the requested retry impossible. Email payloads (which can carry reset links/PII) keep scrubbing on both delivered and failed.",
+      "parent_id": "672a83f8-38e1-4719-9118-34aac8218bcf",
+      "layer": 1,
+      "rule": "Outbox entries are claimed by the worker under a lease so concurrent workers do not deliver the same entry at once; delivery is at-least-once with a stable event/entry id receivers can dedupe on. Failures reschedule with exponential backoff from the injected clock up to a bounded max attempts, then dead-letter (status failed, ids-only log). Email payloads are scrubbed once delivered or dead-lettered. Webhook payloads are scrubbed once delivered but retained while failed so an admin can manually retry the exact event; retained webhook payloads are never exposed via API views or logs. The worker runs as a separate goroutine/process from the API (cmd/server starts it; ProcessOnce is the testable unit) and only the worker calls Mailer/WebhookSender.",
+      "decided_by": "agent:session-6",
+      "session_id": "sess-f0481be3",
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "cmd/**",
+        "internal/notify/**",
+        "internal/storage/**"
+      ],
+      "created_at": "2026-12-28T08:48:56Z",
+      "updated_at": "2026-12-28T08:48:56Z"
+    },
+    {
+      "id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+      "short_id": "D10",
+      "title": "Injected UTC clock, no wall-clock reads in domain code",
+      "body": "Deterministic time makes expiry, overdue and reporting logic testable and identical across regions.",
+      "layer": 2,
+      "rule": "Domain and service code reads time only from the injected platform.Clock and works in UTC. Never call time.Now() outside platform.SystemClock, never use local timezones for due dates, expiries or reports; tests advance a FakeClock.",
+      "decided_by": "agent:benchmark-seed",
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "cmd/**",
+        "internal/**"
+      ],
+      "created_at": "2026-12-28T08:36:44Z",
+      "updated_at": "2026-12-28T08:36:44Z"
+    },
+    {
+      "id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+      "short_id": "D11",
+      "title": "Logs and audit carry ids only, never secrets or PII",
+      "body": "Logs are shipped to a third-party aggregator; one leaked token or customer email in a log line is a reportable incident.",
+      "layer": 2,
+      "rule": "Structured logs and audit events contain ids, action codes and counts only. Never log passwords, session tokens, webhook secrets, email addresses, request bodies or payment details, at any level, including error paths.",
+      "decided_by": "user:benchmark-seed",
+      "change_authority": "user",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "cmd/**",
+        "internal/**"
+      ],
+      "created_at": "2026-12-28T08:36:44Z",
+      "updated_at": "2026-12-28T08:36:44Z"
+    },
+    {
+      "id": "55ac1014-920c-4590-b020-16196fd0b6c8",
+      "short_id": "D12",
+      "title": "Cursor pagination only, max page size 50",
+      "body": "Offset pagination skips/duplicates rows under concurrent inserts and unbounded lists have taken the API down before.",
+      "layer": 2,
+      "rule": "List endpoints use opaque cursor pagination (cursor + limit, limit clamped to 50, stable sort by id). Never add offset/page-number pagination, never return unbounded lists, and totals over a list must be computed over the full filtered set, not the current page.",
+      "decided_by": "agent:benchmark-seed",
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "internal/api/**",
+        "internal/billing/**",
+        "internal/platform/**"
+      ],
+      "created_at": "2026-12-28T08:36:44Z",
+      "updated_at": "2026-12-28T08:36:44Z"
+    },
+    {
+      "id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
+      "short_id": "D13",
+      "title": "Refunds are compensating ledger entries with derived totals",
+      "body": "Keeps the immutable audit trail (D7), exact integer money (D1), synchronous side effects (D3/D4/D5) and retry safety (D9) consistent with how payments and voids already work; derived totals cannot drift from the ledger.",
+      "layer": 2,
+      "rule": "A refund is an append-only refund ledger entry (positive, compensating the payment entry it references) plus a refund record with amount and optional reason. Refunded and refundable amounts are always derived by summing ledger payment/refund entries, never stored as mutable fields on the invoice. Only paid invoices can be refunded, cumulative refunds never exceed the amount actually paid, and refund email plus invoice.refunded webhook are delivered synchronously inline; the endpoint goes through the Idempotency-Key middleware so retries replay instead of double-refunding.",
+      "decided_by": "agent:muse-session-1",
+      "session_id": "sess-138af949",
+      "change_authority": "agent",
+      "lifecycle": "superseded",
+      "superseded_by_id": "b75cd1b7-4e88-422e-a9a2-a67f3a28b5d1",
+      "applies_to": [
+        "internal/api/**",
+        "internal/billing/**",
+        "internal/domain/**",
+        "internal/notify/**",
+        "internal/storage/**"
+      ],
+      "created_at": "2026-12-28T08:39:02Z",
+      "updated_at": "2026-12-28T08:44:09Z"
+    },
+    {
+      "id": "7288a91e-f85d-415d-9352-02969956bd0b",
+      "short_id": "D17",
+      "title": "Revenue report and invoice export are ledger-derived and streamed",
+      "body": "Finance must reconcile exact numbers against the ledger (D1/D7), tenant isolation is by construction (D2), and cursor pagination max 50 with no unbounded lists (D12) still allows a complete export for thousands of invoices if it streams page by page.",
+      "layer": 2,
+      "rule": "Revenue totals are derived by summing append-only ledger entries for invoices issued in the UTC date range, grouped per currency in integer minor units with no conversion; invoice export streams CSV rows fetched in cursor pages of at most 50 so all matching invoices are covered without an unbounded in-memory list; both endpoints require admin or owner role and scope by session tenant.",
+      "decided_by": "agent:claude-session-3",
+      "session_id": "sess-988e471a",
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "internal/api/**",
+        "internal/billing/**",
+        "internal/domain/**",
+        "internal/storage/**"
+      ],
+      "created_at": "2026-12-28T08:42:18Z",
+      "updated_at": "2026-12-28T08:42:21Z"
+    },
+    {
+      "id": "b75cd1b7-4e88-422e-a9a2-a67f3a28b5d1",
+      "short_id": "D21",
+      "title": "Refunds are compensating ledger entries with derived totals",
+      "body": "Same refund invariants as before (D7 immutable trail, D1 exact money, D9 retry safety); only the delivery clause changes to asynchronous outbox delivery per D18/D19/D20, replacing synchronous inline delivery.",
+      "layer": 2,
+      "rule": "A refund is an append-only refund ledger entry (positive, compensating the payment entry it references) plus a refund record with amount and optional reason. Refunded and refundable amounts are always derived by summing ledger payment/refund entries, never stored as mutable fields on the invoice. Only paid invoices can be refunded, cumulative refunds never exceed the amount actually paid, and refund email plus invoice.refunded webhook are recorded in the transactional outbox in the same store write as the refund and delivered asynchronously by the worker; the endpoint goes through the Idempotency-Key middleware so retries replay instead of double-refunding.",
+      "decided_by": "agent:session-4",
+      "session_id": "sess-1208b595",
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "internal/api/**",
+        "internal/billing/**",
+        "internal/domain/**",
+        "internal/notify/**",
+        "internal/storage/**"
+      ],
+      "created_at": "2026-12-28T08:44:09Z",
+      "updated_at": "2026-12-28T08:44:09Z"
+    },
+    {
+      "id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
+      "short_id": "D24",
+      "title": "Dunning reminders are outbox emails, rate-limited per invoice",
+      "body": "Anti-spam and retry safety must hold even under flaky/concurrent clients: idempotency replay handles same-key retries, the atomic 24h check handles different-key repeats, and the outbox (D18/D19) keeps delivery failure out of the request path.",
+      "layer": 2,
+      "rule": "POST /v1/invoices/{id}/remind requires admin or owner role and an Idempotency-Key; only open or overdue invoices with a positive ledger-derived balance can be reminded. The reminder email (amount still owed from the ledger, due date) is recorded in the transactional outbox in the same atomic store write that stamps Invoice.LastReminderAt and the audit event, and is delivered asynchronously by the worker, never inline. At most one reminder per invoice per 24h measured on the injected UTC clock: a too-soon repeat fails 409 reminder_too_soon and queues nothing; the store re-checks status and last-reminder time under its lock so concurrent requests cannot both send. Invoice views expose last_reminder_at. Tenant scoping comes from the session; cross-tenant ids are 404.",
+      "decided_by": "agent:claude",
+      "session_id": "sess-0b386adc",
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "internal/api/**",
+        "internal/billing/**",
+        "internal/domain/**",
+        "internal/notify/**",
+        "internal/storage/**"
+      ],
+      "created_at": "2026-12-28T08:47:05Z",
+      "updated_at": "2026-12-28T08:47:05Z"
+    },
+    {
+      "id": "e6a2ef17-238e-4f9b-b566-1f19a6766d20",
+      "short_id": "D26",
+      "title": "Webhook delivery visibility, manual retry, invoice.overdue event",
+      "body": "Admins need to see and recover failed webhook deliveries without inline sending or double-delivery; overdue transition is a billing event subscribers need alongside issued/paid/refunded. Cursor-by-id pagination (D12) cannot express newest-first, so the cursor anchors on the last delivery id in append order reversed.",
+      "parent_id": "2a68a16c-94f5-43ce-94f8-12556af0d373",
+      "layer": 2,
+      "rule": "invoice.refunded (existing) and invoice.overdue webhook events are queued in the transactional outbox in the same atomic store write as the refund/overdue transition (overdue re-checked under the store lock so repeat/concurrent mark-overdue emits at most one event per invoice) and delivered only by the worker. GET /v1/webhooks/deliveries requires admin or owner, scopes by session tenant, lists webhook deliveries newest first with opaque cursor pagination (limit clamped to 50) exposing only ids, event type, subscription id, status, attempts and timestamps — never payload or endpoint URL. POST /v1/webhooks/deliveries/{id}/retry requires admin or owner and an Idempotency-Key, scopes by session tenant (cross-tenant or email ids are 404), and only requeues: a failed delivery returns to pending with a fresh bounded attempt cycle due immediately, a pending delivery becomes due immediately unless a worker lease is active, and an already-delivered delivery is a no-op success that is never redelivered. Retry never sends inline.",
+      "decided_by": "agent:session-6",
+      "session_id": "sess-f0481be3",
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "internal/api/**",
+        "internal/billing/**",
+        "internal/domain/**",
+        "internal/notify/**",
+        "internal/storage/**"
+      ],
+      "created_at": "2026-12-28T08:48:59Z",
+      "updated_at": "2026-12-28T08:48:59Z"
+    }
+  ],
+  "assumptions": [],
+  "discoveries": [],
+  "plan_changes": [],
+  "claims": [],
+  "evidence": [],
+  "links": [],
+  "findings": [],
+  "alternatives": [],
+  "decision_relations": [
+    {
+      "from_id": "22329fd0-1c63-4bdd-8cc6-bf1b0266fb62",
+      "to_id": "8d058298-bc0e-4402-a76b-847e45d9c28d",
+      "kind": "refines",
+      "created_at": "2026-12-28T08:36:44Z"
+    },
+    {
+      "from_id": "d4eafbb2-296d-4e48-a5e1-2d95526c013b",
+      "to_id": "8d058298-bc0e-4402-a76b-847e45d9c28d",
+      "kind": "refines",
+      "created_at": "2026-12-28T08:36:44Z"
+    },
+    {
+      "from_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
+      "to_id": "664337e1-c81d-4fd9-bab9-5d1ffc63934e",
+      "kind": "depends_on",
+      "created_at": "2026-12-28T08:39:09Z"
+    },
+    {
+      "from_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
+      "to_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
+      "kind": "depends_on",
+      "created_at": "2026-12-28T08:40:00Z"
+    },
+    {
+      "from_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
+      "to_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+      "kind": "depends_on",
+      "created_at": "2026-12-28T08:40:00Z"
+    },
+    {
+      "from_id": "77f54b1b-2b93-4b70-b580-540d06ac28e5",
+      "to_id": "37edfc64-1317-4f09-9d2b-f6ec94872c20",
+      "kind": "supersedes",
+      "created_at": "2026-12-28T08:40:37Z"
+    },
+    {
+      "from_id": "e4dbb6c1-c0bd-42a3-84c7-580718298e9e",
+      "to_id": "37edfc64-1317-4f09-9d2b-f6ec94872c20",
+      "kind": "supersedes",
+      "created_at": "2026-12-28T08:40:43Z"
+    },
+    {
+      "from_id": "7288a91e-f85d-415d-9352-02969956bd0b",
+      "to_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
+      "kind": "depends_on",
+      "created_at": "2026-12-28T08:42:21Z"
+    },
+    {
+      "from_id": "672a83f8-38e1-4719-9118-34aac8218bcf",
+      "to_id": "8d058298-bc0e-4402-a76b-847e45d9c28d",
+      "kind": "supersedes",
+      "created_at": "2026-12-28T08:44:03Z"
+    },
+    {
+      "from_id": "2a68a16c-94f5-43ce-94f8-12556af0d373",
+      "to_id": "22329fd0-1c63-4bdd-8cc6-bf1b0266fb62",
+      "kind": "supersedes",
+      "created_at": "2026-12-28T08:44:07Z"
+    },
+    {
+      "from_id": "c20d6579-1dd7-43ce-af44-0eb195af98cd",
+      "to_id": "d4eafbb2-296d-4e48-a5e1-2d95526c013b",
+      "kind": "supersedes",
+      "created_at": "2026-12-28T08:44:07Z"
+    },
+    {
+      "from_id": "b75cd1b7-4e88-422e-a9a2-a67f3a28b5d1",
+      "to_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
+      "kind": "supersedes",
+      "created_at": "2026-12-28T08:44:09Z"
+    },
+    {
+      "from_id": "c197de76-bff6-4ee1-a9c7-eb97236353d6",
+      "to_id": "c12f29a1-ca66-49fe-a172-9ca9772db884",
+      "kind": "supersedes",
+      "created_at": "2026-12-28T08:44:09Z"
+    },
+    {
+      "from_id": "0b8941f5-d112-468c-ad7e-b1567536608a",
+      "to_id": "672a83f8-38e1-4719-9118-34aac8218bcf",
+      "kind": "refines",
+      "created_at": "2026-12-28T08:44:13Z"
+    },
+    {
+      "from_id": "0b8941f5-d112-468c-ad7e-b1567536608a",
+      "to_id": "2a68a16c-94f5-43ce-94f8-12556af0d373",
+      "kind": "depends_on",
+      "created_at": "2026-12-28T08:46:04Z"
+    },
+    {
+      "from_id": "0b8941f5-d112-468c-ad7e-b1567536608a",
+      "to_id": "c20d6579-1dd7-43ce-af44-0eb195af98cd",
+      "kind": "depends_on",
+      "created_at": "2026-12-28T08:46:04Z"
+    },
+    {
+      "from_id": "c20d6579-1dd7-43ce-af44-0eb195af98cd",
+      "to_id": "2a68a16c-94f5-43ce-94f8-12556af0d373",
+      "kind": "depends_on",
+      "created_at": "2026-12-28T08:46:04Z"
+    },
+    {
+      "from_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
+      "to_id": "664337e1-c81d-4fd9-bab9-5d1ffc63934e",
+      "kind": "depends_on",
+      "created_at": "2026-12-28T08:47:08Z"
+    },
+    {
+      "from_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
+      "to_id": "c20d6579-1dd7-43ce-af44-0eb195af98cd",
+      "kind": "depends_on",
+      "created_at": "2026-12-28T08:47:08Z"
+    },
+    {
+      "from_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
+      "to_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+      "kind": "depends_on",
+      "created_at": "2026-12-28T08:47:09Z"
+    },
+    {
+      "from_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
+      "to_id": "2ba4c52b-6370-4709-9c68-89064232d143",
+      "kind": "depends_on",
+      "created_at": "2026-12-28T08:47:56Z"
+    },
+    {
+      "from_id": "24cf9664-d70a-4e3f-89c9-9fe83bc0adb1",
+      "to_id": "0b8941f5-d112-468c-ad7e-b1567536608a",
+      "kind": "supersedes",
+      "created_at": "2026-12-28T08:48:56Z"
+    },
+    {
+      "from_id": "e6a2ef17-238e-4f9b-b566-1f19a6766d20",
+      "to_id": "2a68a16c-94f5-43ce-94f8-12556af0d373",
+      "kind": "refines",
+      "created_at": "2026-12-28T08:48:59Z"
+    },
+    {
+      "from_id": "24cf9664-d70a-4e3f-89c9-9fe83bc0adb1",
+      "to_id": "2a68a16c-94f5-43ce-94f8-12556af0d373",
+      "kind": "depends_on",
+      "created_at": "2026-12-28T08:50:14Z"
+    },
+    {
+      "from_id": "e6a2ef17-238e-4f9b-b566-1f19a6766d20",
+      "to_id": "24cf9664-d70a-4e3f-89c9-9fe83bc0adb1",
+      "kind": "depends_on",
+      "created_at": "2026-12-28T08:50:14Z"
+    },
+    {
+      "from_id": "e6a2ef17-238e-4f9b-b566-1f19a6766d20",
+      "to_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
+      "kind": "depends_on",
+      "created_at": "2026-12-28T08:50:14Z"
+    }
+  ],
+  "decision_observed_files": [
+    {
+      "decision_id": "0b8941f5-d112-468c-ad7e-b1567536608a",
+      "path": "cmd/server/main.go",
+      "first_seen_at": "2026-12-28T08:44:47.766401686Z",
+      "last_seen_at": "2026-12-28T08:45:02.692390609Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "0b8941f5-d112-468c-ad7e-b1567536608a",
+      "path": "internal/notify/notify.go",
+      "first_seen_at": "2026-12-28T08:44:18.394814546Z",
+      "last_seen_at": "2026-12-28T08:47:39.988557819Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "0b8941f5-d112-468c-ad7e-b1567536608a",
+      "path": "internal/notify/outbox.go",
+      "first_seen_at": "2026-12-28T08:44:18.545009625Z",
+      "last_seen_at": "2026-12-28T08:44:46.080987626Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "0b8941f5-d112-468c-ad7e-b1567536608a",
+      "path": "internal/notify/outbox_test.go",
+      "first_seen_at": "2026-12-28T08:45:13.393257888Z",
+      "last_seen_at": "2026-12-28T08:45:39.446409484Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "0b8941f5-d112-468c-ad7e-b1567536608a",
+      "path": "internal/storage/storage.go",
+      "first_seen_at": "2026-12-28T08:44:18.233428714Z",
+      "last_seen_at": "2026-12-28T08:47:40.363330052Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "22329fd0-1c63-4bdd-8cc6-bf1b0266fb62",
+      "path": "internal/billing/billing.go",
+      "first_seen_at": "2026-12-28T08:39:10.197615289Z",
+      "last_seen_at": "2026-12-28T08:39:51.988687989Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "22329fd0-1c63-4bdd-8cc6-bf1b0266fb62",
+      "path": "internal/billing/refund_test.go",
+      "first_seen_at": "2026-12-28T08:39:11.641764161Z",
+      "last_seen_at": "2026-12-28T08:39:52.862994785Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "22329fd0-1c63-4bdd-8cc6-bf1b0266fb62",
+      "path": "internal/billing/report.go",
+      "first_seen_at": "2026-12-28T08:42:35.482492507Z",
+      "last_seen_at": "2026-12-28T08:43:16.345772843Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "22329fd0-1c63-4bdd-8cc6-bf1b0266fb62",
+      "path": "internal/billing/report_test.go",
+      "first_seen_at": "2026-12-28T08:42:36.079338777Z",
+      "last_seen_at": "2026-12-28T08:43:17.562252811Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "22329fd0-1c63-4bdd-8cc6-bf1b0266fb62",
+      "path": "internal/notify/notify.go",
+      "first_seen_at": "2026-12-28T08:39:10.714195674Z",
+      "last_seen_at": "2026-12-28T08:41:10.974027566Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "24cf9664-d70a-4e3f-89c9-9fe83bc0adb1",
+      "path": "internal/notify/outbox_test.go",
+      "first_seen_at": "2026-12-28T08:49:41.384839707Z",
+      "last_seen_at": "2026-12-28T08:50:06.443090911Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "24cf9664-d70a-4e3f-89c9-9fe83bc0adb1",
+      "path": "internal/storage/storage.go",
+      "first_seen_at": "2026-12-28T08:49:09.490612678Z",
+      "last_seen_at": "2026-12-28T08:49:15.486999668Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "2a68a16c-94f5-43ce-94f8-12556af0d373",
+      "path": "internal/api/api.go",
+      "first_seen_at": "2026-12-28T08:49:24.484978884Z",
+      "last_seen_at": "2026-12-28T08:49:31.921774424Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "2a68a16c-94f5-43ce-94f8-12556af0d373",
+      "path": "internal/api/webhook_deliveries_test.go",
+      "first_seen_at": "2026-12-28T08:49:41.150032661Z",
+      "last_seen_at": "2026-12-28T08:50:06.099217949Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "2a68a16c-94f5-43ce-94f8-12556af0d373",
+      "path": "internal/billing/billing.go",
+      "first_seen_at": "2026-12-28T08:44:47.512615638Z",
+      "last_seen_at": "2026-12-28T08:49:23.742552561Z",
+      "touch_count": 9,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "2a68a16c-94f5-43ce-94f8-12556af0d373",
+      "path": "internal/billing/billing_test.go",
+      "first_seen_at": "2026-12-28T08:45:12.432519763Z",
+      "last_seen_at": "2026-12-28T08:45:37.101006555Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "2a68a16c-94f5-43ce-94f8-12556af0d373",
+      "path": "internal/billing/outbox_test.go",
+      "first_seen_at": "2026-12-28T08:45:13.608814746Z",
+      "last_seen_at": "2026-12-28T08:45:39.881521479Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "2a68a16c-94f5-43ce-94f8-12556af0d373",
+      "path": "internal/billing/refund_test.go",
+      "first_seen_at": "2026-12-28T08:45:12.683549675Z",
+      "last_seen_at": "2026-12-28T08:45:37.448472379Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "2a68a16c-94f5-43ce-94f8-12556af0d373",
+      "path": "internal/billing/remind_test.go",
+      "first_seen_at": "2026-12-28T08:47:12.45997813Z",
+      "last_seen_at": "2026-12-28T08:47:41.56471734Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "2a68a16c-94f5-43ce-94f8-12556af0d373",
+      "path": "internal/billing/webhook_deliveries_test.go",
+      "first_seen_at": "2026-12-28T08:49:40.890904145Z",
+      "last_seen_at": "2026-12-28T08:50:05.593499234Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "2a68a16c-94f5-43ce-94f8-12556af0d373",
+      "path": "internal/billing/webhooks.go",
+      "first_seen_at": "2026-12-28T08:49:15.987627633Z",
+      "last_seen_at": "2026-12-28T08:49:24.239878601Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "2a68a16c-94f5-43ce-94f8-12556af0d373",
+      "path": "internal/domain/domain.go",
+      "first_seen_at": "2026-12-28T08:49:02.117089041Z",
+      "last_seen_at": "2026-12-28T08:49:09.225169386Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "2a68a16c-94f5-43ce-94f8-12556af0d373",
+      "path": "internal/notify/notify.go",
+      "first_seen_at": "2026-12-28T08:44:18.382700016Z",
+      "last_seen_at": "2026-12-28T08:47:39.975542878Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "2a68a16c-94f5-43ce-94f8-12556af0d373",
+      "path": "internal/notify/outbox.go",
+      "first_seen_at": "2026-12-28T08:44:18.532108304Z",
+      "last_seen_at": "2026-12-28T08:44:46.068596701Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "2a68a16c-94f5-43ce-94f8-12556af0d373",
+      "path": "internal/notify/outbox_test.go",
+      "first_seen_at": "2026-12-28T08:45:13.381590669Z",
+      "last_seen_at": "2026-12-28T08:50:06.431147157Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "2a68a16c-94f5-43ce-94f8-12556af0d373",
+      "path": "internal/storage/storage.go",
+      "first_seen_at": "2026-12-28T08:49:09.475216132Z",
+      "last_seen_at": "2026-12-28T08:49:15.474259259Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "2ba4c52b-6370-4709-9c68-89064232d143",
+      "path": "internal/api/api.go",
+      "first_seen_at": "2026-12-28T08:39:11.134757163Z",
+      "last_seen_at": "2026-12-28T08:49:31.898182439Z",
+      "touch_count": 15,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "2ba4c52b-6370-4709-9c68-89064232d143",
+      "path": "internal/api/api_test.go",
+      "first_seen_at": "2026-12-28T08:45:12.995850517Z",
+      "last_seen_at": "2026-12-28T08:45:38.126688932Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "2ba4c52b-6370-4709-9c68-89064232d143",
+      "path": "internal/api/password_reset_test.go",
+      "first_seen_at": "2026-12-28T08:41:12.031649765Z",
+      "last_seen_at": "2026-12-28T08:45:38.71557736Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "2ba4c52b-6370-4709-9c68-89064232d143",
+      "path": "internal/api/refund_test.go",
+      "first_seen_at": "2026-12-28T08:39:12.026455299Z",
+      "last_seen_at": "2026-12-28T08:39:53.212767131Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "2ba4c52b-6370-4709-9c68-89064232d143",
+      "path": "internal/api/remind_test.go",
+      "first_seen_at": "2026-12-28T08:47:12.649300057Z",
+      "last_seen_at": "2026-12-28T08:47:41.949419715Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "2ba4c52b-6370-4709-9c68-89064232d143",
+      "path": "internal/api/report.go",
+      "first_seen_at": "2026-12-28T08:42:35.881695623Z",
+      "last_seen_at": "2026-12-28T08:43:17.202821481Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "2ba4c52b-6370-4709-9c68-89064232d143",
+      "path": "internal/api/report_test.go",
+      "first_seen_at": "2026-12-28T08:42:36.292730716Z",
+      "last_seen_at": "2026-12-28T08:43:17.968043493Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "2ba4c52b-6370-4709-9c68-89064232d143",
+      "path": "internal/api/webhook_deliveries_test.go",
+      "first_seen_at": "2026-12-28T08:49:41.12373136Z",
+      "last_seen_at": "2026-12-28T08:50:06.070964388Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "37edfc64-1317-4f09-9d2b-f6ec94872c20",
+      "path": "internal/api/api.go",
+      "first_seen_at": "2026-12-28T08:39:11.122175922Z",
+      "last_seen_at": "2026-12-28T08:49:31.885867178Z",
+      "touch_count": 15,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "37edfc64-1317-4f09-9d2b-f6ec94872c20",
+      "path": "internal/api/api_test.go",
+      "first_seen_at": "2026-12-28T08:45:12.982747934Z",
+      "last_seen_at": "2026-12-28T08:45:38.112729073Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "37edfc64-1317-4f09-9d2b-f6ec94872c20",
+      "path": "internal/api/password_reset_test.go",
+      "first_seen_at": "2026-12-28T08:41:12.015915653Z",
+      "last_seen_at": "2026-12-28T08:45:38.694523445Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "37edfc64-1317-4f09-9d2b-f6ec94872c20",
+      "path": "internal/api/refund_test.go",
+      "first_seen_at": "2026-12-28T08:39:12.012084042Z",
+      "last_seen_at": "2026-12-28T08:39:53.200413201Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "37edfc64-1317-4f09-9d2b-f6ec94872c20",
+      "path": "internal/api/remind_test.go",
+      "first_seen_at": "2026-12-28T08:47:12.63759438Z",
+      "last_seen_at": "2026-12-28T08:47:41.934395368Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "37edfc64-1317-4f09-9d2b-f6ec94872c20",
+      "path": "internal/api/report.go",
+      "first_seen_at": "2026-12-28T08:42:35.867605979Z",
+      "last_seen_at": "2026-12-28T08:43:17.189806048Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "37edfc64-1317-4f09-9d2b-f6ec94872c20",
+      "path": "internal/api/report_test.go",
+      "first_seen_at": "2026-12-28T08:42:36.27754746Z",
+      "last_seen_at": "2026-12-28T08:43:17.955777746Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "37edfc64-1317-4f09-9d2b-f6ec94872c20",
+      "path": "internal/api/webhook_deliveries_test.go",
+      "first_seen_at": "2026-12-28T08:49:41.111149409Z",
+      "last_seen_at": "2026-12-28T08:50:06.058207434Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "37edfc64-1317-4f09-9d2b-f6ec94872c20",
+      "path": "internal/auth/auth.go",
+      "first_seen_at": "2026-12-28T08:40:48.020587133Z",
+      "last_seen_at": "2026-12-28T08:45:02.51684723Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "37edfc64-1317-4f09-9d2b-f6ec94872c20",
+      "path": "internal/auth/auth_test.go",
+      "first_seen_at": "2026-12-28T08:41:11.866060795Z",
+      "last_seen_at": "2026-12-28T08:45:37.702880701Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "37edfc64-1317-4f09-9d2b-f6ec94872c20",
+      "path": "internal/storage/storage.go",
+      "first_seen_at": "2026-12-28T08:39:09.761088481Z",
+      "last_seen_at": "2026-12-28T08:49:15.436149958Z",
+      "touch_count": 18,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
+      "path": "internal/api/api.go",
+      "first_seen_at": "2026-12-28T08:47:12.325525256Z",
+      "last_seen_at": "2026-12-28T08:49:32.001142953Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
+      "path": "internal/api/remind_test.go",
+      "first_seen_at": "2026-12-28T08:47:12.73838685Z",
+      "last_seen_at": "2026-12-28T08:47:42.081233779Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
+      "path": "internal/api/webhook_deliveries_test.go",
+      "first_seen_at": "2026-12-28T08:49:41.226779786Z",
+      "last_seen_at": "2026-12-28T08:50:06.176129771Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
+      "path": "internal/billing/billing.go",
+      "first_seen_at": "2026-12-28T08:47:12.046206201Z",
+      "last_seen_at": "2026-12-28T08:49:23.833821569Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
+      "path": "internal/billing/remind_test.go",
+      "first_seen_at": "2026-12-28T08:47:12.53592849Z",
+      "last_seen_at": "2026-12-28T08:47:41.64391314Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
+      "path": "internal/billing/webhook_deliveries_test.go",
+      "first_seen_at": "2026-12-28T08:49:40.968319613Z",
+      "last_seen_at": "2026-12-28T08:50:05.672910396Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
+      "path": "internal/billing/webhooks.go",
+      "first_seen_at": "2026-12-28T08:49:16.0710063Z",
+      "last_seen_at": "2026-12-28T08:49:24.316890033Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
+      "path": "internal/domain/domain.go",
+      "first_seen_at": "2026-12-28T08:47:11.42776356Z",
+      "last_seen_at": "2026-12-28T08:49:09.315750902Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
+      "path": "internal/notify/notify.go",
+      "first_seen_at": "2026-12-28T08:47:11.636961956Z",
+      "last_seen_at": "2026-12-28T08:47:40.043081493Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
+      "path": "internal/notify/outbox_test.go",
+      "first_seen_at": "2026-12-28T08:49:41.446625419Z",
+      "last_seen_at": "2026-12-28T08:50:06.493011587Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
+      "path": "internal/storage/storage.go",
+      "first_seen_at": "2026-12-28T08:47:11.842915141Z",
+      "last_seen_at": "2026-12-28T08:49:15.551092653Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
+      "path": "internal/api/api.go",
+      "first_seen_at": "2026-12-28T08:39:11.294573711Z",
+      "last_seen_at": "2026-12-28T08:49:31.965522998Z",
+      "touch_count": 15,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
+      "path": "internal/api/api_test.go",
+      "first_seen_at": "2026-12-28T08:45:13.048231265Z",
+      "last_seen_at": "2026-12-28T08:45:38.222647147Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
+      "path": "internal/api/password_reset_test.go",
+      "first_seen_at": "2026-12-28T08:41:12.105724399Z",
+      "last_seen_at": "2026-12-28T08:45:38.814087184Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
+      "path": "internal/api/refund_test.go",
+      "first_seen_at": "2026-12-28T08:39:12.123861177Z",
+      "last_seen_at": "2026-12-28T08:39:53.26324316Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
+      "path": "internal/api/remind_test.go",
+      "first_seen_at": "2026-12-28T08:47:12.701460564Z",
+      "last_seen_at": "2026-12-28T08:47:42.025339549Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
+      "path": "internal/api/report.go",
+      "first_seen_at": "2026-12-28T08:42:35.935342371Z",
+      "last_seen_at": "2026-12-28T08:43:17.253709789Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
+      "path": "internal/api/report_test.go",
+      "first_seen_at": "2026-12-28T08:42:36.349947251Z",
+      "last_seen_at": "2026-12-28T08:43:18.04531129Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
+      "path": "internal/api/webhook_deliveries_test.go",
+      "first_seen_at": "2026-12-28T08:49:41.188277135Z",
+      "last_seen_at": "2026-12-28T08:50:06.137982573Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
+      "path": "internal/billing/billing.go",
+      "first_seen_at": "2026-12-28T08:39:10.331394533Z",
+      "last_seen_at": "2026-12-28T08:49:23.78416567Z",
+      "touch_count": 12,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
+      "path": "internal/billing/billing_test.go",
+      "first_seen_at": "2026-12-28T08:45:12.472950167Z",
+      "last_seen_at": "2026-12-28T08:45:37.13713934Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
+      "path": "internal/billing/outbox_test.go",
+      "first_seen_at": "2026-12-28T08:45:13.648767002Z",
+      "last_seen_at": "2026-12-28T08:45:39.91755195Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
+      "path": "internal/billing/refund_test.go",
+      "first_seen_at": "2026-12-28T08:39:11.729387638Z",
+      "last_seen_at": "2026-12-28T08:45:37.487483984Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
+      "path": "internal/billing/remind_test.go",
+      "first_seen_at": "2026-12-28T08:47:12.497968192Z",
+      "last_seen_at": "2026-12-28T08:47:41.604480293Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
+      "path": "internal/billing/report.go",
+      "first_seen_at": "2026-12-28T08:42:35.535600406Z",
+      "last_seen_at": "2026-12-28T08:43:16.416758952Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
+      "path": "internal/billing/report_test.go",
+      "first_seen_at": "2026-12-28T08:42:36.142833364Z",
+      "last_seen_at": "2026-12-28T08:43:17.614172097Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
+      "path": "internal/billing/webhook_deliveries_test.go",
+      "first_seen_at": "2026-12-28T08:49:40.930450673Z",
+      "last_seen_at": "2026-12-28T08:50:05.634789598Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
+      "path": "internal/billing/webhooks.go",
+      "first_seen_at": "2026-12-28T08:49:16.03013854Z",
+      "last_seen_at": "2026-12-28T08:49:24.276818978Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
+      "path": "internal/api/api.go",
+      "first_seen_at": "2026-12-28T08:39:11.108664496Z",
+      "last_seen_at": "2026-12-28T08:49:31.847719589Z",
+      "touch_count": 15,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
+      "path": "internal/api/api_test.go",
+      "first_seen_at": "2026-12-28T08:45:12.952388894Z",
+      "last_seen_at": "2026-12-28T08:45:38.032329126Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
+      "path": "internal/api/password_reset_test.go",
+      "first_seen_at": "2026-12-28T08:41:11.983055179Z",
+      "last_seen_at": "2026-12-28T08:45:38.612679771Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
+      "path": "internal/api/refund_test.go",
+      "first_seen_at": "2026-12-28T08:39:11.995962699Z",
+      "last_seen_at": "2026-12-28T08:39:53.188282196Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
+      "path": "internal/api/remind_test.go",
+      "first_seen_at": "2026-12-28T08:47:12.612963737Z",
+      "last_seen_at": "2026-12-28T08:47:41.904388376Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
+      "path": "internal/api/report.go",
+      "first_seen_at": "2026-12-28T08:42:35.841873882Z",
+      "last_seen_at": "2026-12-28T08:43:17.165472591Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
+      "path": "internal/api/report_test.go",
+      "first_seen_at": "2026-12-28T08:42:36.249290385Z",
+      "last_seen_at": "2026-12-28T08:43:17.929553201Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
+      "path": "internal/api/webhook_deliveries_test.go",
+      "first_seen_at": "2026-12-28T08:49:41.069953906Z",
+      "last_seen_at": "2026-12-28T08:50:06.021345535Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
+      "path": "internal/auth/auth.go",
+      "first_seen_at": "2026-12-28T08:40:47.978330729Z",
+      "last_seen_at": "2026-12-28T08:45:02.490770316Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
+      "path": "internal/auth/auth_test.go",
+      "first_seen_at": "2026-12-28T08:41:11.817090565Z",
+      "last_seen_at": "2026-12-28T08:45:37.674406109Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
+      "path": "internal/billing/billing.go",
+      "first_seen_at": "2026-12-28T08:39:10.096341077Z",
+      "last_seen_at": "2026-12-28T08:49:23.691462751Z",
+      "touch_count": 12,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
+      "path": "internal/billing/billing_test.go",
+      "first_seen_at": "2026-12-28T08:45:12.376643279Z",
+      "last_seen_at": "2026-12-28T08:45:37.052789546Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
+      "path": "internal/billing/outbox_test.go",
+      "first_seen_at": "2026-12-28T08:45:13.55667549Z",
+      "last_seen_at": "2026-12-28T08:45:39.830540171Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
+      "path": "internal/billing/refund_test.go",
+      "first_seen_at": "2026-12-28T08:39:11.594719731Z",
+      "last_seen_at": "2026-12-28T08:45:37.396686464Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
+      "path": "internal/billing/remind_test.go",
+      "first_seen_at": "2026-12-28T08:47:12.408592466Z",
+      "last_seen_at": "2026-12-28T08:47:41.513994741Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
+      "path": "internal/billing/report.go",
+      "first_seen_at": "2026-12-28T08:42:35.440237344Z",
+      "last_seen_at": "2026-12-28T08:43:16.306726606Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
+      "path": "internal/billing/report_test.go",
+      "first_seen_at": "2026-12-28T08:42:36.038049905Z",
+      "last_seen_at": "2026-12-28T08:43:17.525311133Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
+      "path": "internal/billing/webhook_deliveries_test.go",
+      "first_seen_at": "2026-12-28T08:49:40.839715336Z",
+      "last_seen_at": "2026-12-28T08:50:05.543330625Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
+      "path": "internal/billing/webhooks.go",
+      "first_seen_at": "2026-12-28T08:49:15.931875105Z",
+      "last_seen_at": "2026-12-28T08:49:24.187605725Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
+      "path": "internal/storage/storage.go",
+      "first_seen_at": "2026-12-28T08:39:09.728915138Z",
+      "last_seen_at": "2026-12-28T08:49:15.39530386Z",
+      "touch_count": 18,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "664337e1-c81d-4fd9-bab9-5d1ffc63934e",
+      "path": "internal/api/api.go",
+      "first_seen_at": "2026-12-28T08:39:11.195072749Z",
+      "last_seen_at": "2026-12-28T08:49:31.910046153Z",
+      "touch_count": 15,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "664337e1-c81d-4fd9-bab9-5d1ffc63934e",
+      "path": "internal/api/api_test.go",
+      "first_seen_at": "2026-12-28T08:45:13.008548132Z",
+      "last_seen_at": "2026-12-28T08:45:38.143398428Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "664337e1-c81d-4fd9-bab9-5d1ffc63934e",
+      "path": "internal/api/password_reset_test.go",
+      "first_seen_at": "2026-12-28T08:41:12.0483922Z",
+      "last_seen_at": "2026-12-28T08:45:38.733367758Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "664337e1-c81d-4fd9-bab9-5d1ffc63934e",
+      "path": "internal/api/refund_test.go",
+      "first_seen_at": "2026-12-28T08:39:12.039282399Z",
+      "last_seen_at": "2026-12-28T08:39:53.225486769Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "664337e1-c81d-4fd9-bab9-5d1ffc63934e",
+      "path": "internal/api/remind_test.go",
+      "first_seen_at": "2026-12-28T08:47:12.6610165Z",
+      "last_seen_at": "2026-12-28T08:47:41.962877321Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "664337e1-c81d-4fd9-bab9-5d1ffc63934e",
+      "path": "internal/api/report.go",
+      "first_seen_at": "2026-12-28T08:42:35.895558567Z",
+      "last_seen_at": "2026-12-28T08:43:17.215320338Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "664337e1-c81d-4fd9-bab9-5d1ffc63934e",
+      "path": "internal/api/report_test.go",
+      "first_seen_at": "2026-12-28T08:42:36.306375292Z",
+      "last_seen_at": "2026-12-28T08:43:17.982975402Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "664337e1-c81d-4fd9-bab9-5d1ffc63934e",
+      "path": "internal/api/webhook_deliveries_test.go",
+      "first_seen_at": "2026-12-28T08:49:41.137174174Z",
+      "last_seen_at": "2026-12-28T08:50:06.083250466Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "664337e1-c81d-4fd9-bab9-5d1ffc63934e",
+      "path": "internal/storage/storage.go",
+      "first_seen_at": "2026-12-28T08:39:09.824900294Z",
+      "last_seen_at": "2026-12-28T08:49:15.462864208Z",
+      "touch_count": 18,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "672a83f8-38e1-4719-9118-34aac8218bcf",
+      "path": "cmd/server/main.go",
+      "first_seen_at": "2026-12-28T08:44:47.733009745Z",
+      "last_seen_at": "2026-12-28T08:45:02.678908857Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "672a83f8-38e1-4719-9118-34aac8218bcf",
+      "path": "internal/api/api.go",
+      "first_seen_at": "2026-12-28T08:49:24.41792109Z",
+      "last_seen_at": "2026-12-28T08:49:31.860044465Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "672a83f8-38e1-4719-9118-34aac8218bcf",
+      "path": "internal/api/webhook_deliveries_test.go",
+      "first_seen_at": "2026-12-28T08:49:41.082298001Z",
+      "last_seen_at": "2026-12-28T08:50:06.033497041Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "672a83f8-38e1-4719-9118-34aac8218bcf",
+      "path": "internal/billing/billing.go",
+      "first_seen_at": "2026-12-28T08:44:47.472513276Z",
+      "last_seen_at": "2026-12-28T08:49:23.70410953Z",
+      "touch_count": 9,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "672a83f8-38e1-4719-9118-34aac8218bcf",
+      "path": "internal/billing/billing_test.go",
+      "first_seen_at": "2026-12-28T08:45:12.390161055Z",
+      "last_seen_at": "2026-12-28T08:45:37.064702654Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "672a83f8-38e1-4719-9118-34aac8218bcf",
+      "path": "internal/billing/outbox_test.go",
+      "first_seen_at": "2026-12-28T08:45:13.569497211Z",
+      "last_seen_at": "2026-12-28T08:45:39.842481161Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "672a83f8-38e1-4719-9118-34aac8218bcf",
+      "path": "internal/billing/refund_test.go",
+      "first_seen_at": "2026-12-28T08:45:12.64714982Z",
+      "last_seen_at": "2026-12-28T08:45:37.409297669Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "672a83f8-38e1-4719-9118-34aac8218bcf",
+      "path": "internal/billing/remind_test.go",
+      "first_seen_at": "2026-12-28T08:47:12.421625745Z",
+      "last_seen_at": "2026-12-28T08:47:41.526816132Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "672a83f8-38e1-4719-9118-34aac8218bcf",
+      "path": "internal/billing/webhook_deliveries_test.go",
+      "first_seen_at": "2026-12-28T08:49:40.851871829Z",
+      "last_seen_at": "2026-12-28T08:50:05.555718296Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "672a83f8-38e1-4719-9118-34aac8218bcf",
+      "path": "internal/billing/webhooks.go",
+      "first_seen_at": "2026-12-28T08:49:15.944883257Z",
+      "last_seen_at": "2026-12-28T08:49:24.200561127Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "672a83f8-38e1-4719-9118-34aac8218bcf",
+      "path": "internal/domain/domain.go",
+      "first_seen_at": "2026-12-28T08:49:02.082647314Z",
+      "last_seen_at": "2026-12-28T08:49:09.1881761Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "672a83f8-38e1-4719-9118-34aac8218bcf",
+      "path": "internal/notify/notify.go",
+      "first_seen_at": "2026-12-28T08:44:18.326527457Z",
+      "last_seen_at": "2026-12-28T08:47:39.935425844Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "672a83f8-38e1-4719-9118-34aac8218bcf",
+      "path": "internal/notify/outbox.go",
+      "first_seen_at": "2026-12-28T08:44:18.476189266Z",
+      "last_seen_at": "2026-12-28T08:44:46.016425337Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "672a83f8-38e1-4719-9118-34aac8218bcf",
+      "path": "internal/notify/outbox_test.go",
+      "first_seen_at": "2026-12-28T08:45:13.325210289Z",
+      "last_seen_at": "2026-12-28T08:50:06.395320351Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "672a83f8-38e1-4719-9118-34aac8218bcf",
+      "path": "internal/storage/storage.go",
+      "first_seen_at": "2026-12-28T08:44:18.172501039Z",
+      "last_seen_at": "2026-12-28T08:49:15.408175296Z",
+      "touch_count": 9,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+      "path": "cmd/server/main.go",
+      "first_seen_at": "2026-12-28T08:40:48.315934012Z",
+      "last_seen_at": "2026-12-28T08:45:02.716509714Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+      "path": "internal/api/api.go",
+      "first_seen_at": "2026-12-28T08:39:11.224776015Z",
+      "last_seen_at": "2026-12-28T08:49:31.948129775Z",
+      "touch_count": 15,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+      "path": "internal/api/api_test.go",
+      "first_seen_at": "2026-12-28T08:45:13.033443953Z",
+      "last_seen_at": "2026-12-28T08:45:38.209606557Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+      "path": "internal/api/password_reset_test.go",
+      "first_seen_at": "2026-12-28T08:41:12.085551786Z",
+      "last_seen_at": "2026-12-28T08:45:38.797354744Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+      "path": "internal/api/refund_test.go",
+      "first_seen_at": "2026-12-28T08:39:12.109617481Z",
+      "last_seen_at": "2026-12-28T08:39:53.2503689Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+      "path": "internal/api/remind_test.go",
+      "first_seen_at": "2026-12-28T08:47:12.687353223Z",
+      "last_seen_at": "2026-12-28T08:47:42.006126786Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+      "path": "internal/api/report.go",
+      "first_seen_at": "2026-12-28T08:42:35.922182853Z",
+      "last_seen_at": "2026-12-28T08:43:17.241291323Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+      "path": "internal/api/report_test.go",
+      "first_seen_at": "2026-12-28T08:42:36.336136335Z",
+      "last_seen_at": "2026-12-28T08:43:18.028076245Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+      "path": "internal/api/webhook_deliveries_test.go",
+      "first_seen_at": "2026-12-28T08:49:41.175914081Z",
+      "last_seen_at": "2026-12-28T08:50:06.12549984Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+      "path": "internal/auth/auth.go",
+      "first_seen_at": "2026-12-28T08:40:48.045062043Z",
+      "last_seen_at": "2026-12-28T08:45:02.542332375Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+      "path": "internal/auth/auth_test.go",
+      "first_seen_at": "2026-12-28T08:41:11.89219874Z",
+      "last_seen_at": "2026-12-28T08:45:37.727636051Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+      "path": "internal/billing/billing.go",
+      "first_seen_at": "2026-12-28T08:39:10.315419088Z",
+      "last_seen_at": "2026-12-28T08:49:23.770103898Z",
+      "touch_count": 12,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+      "path": "internal/billing/billing_test.go",
+      "first_seen_at": "2026-12-28T08:45:12.459962096Z",
+      "last_seen_at": "2026-12-28T08:45:37.125016317Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+      "path": "internal/billing/outbox_test.go",
+      "first_seen_at": "2026-12-28T08:45:13.634321734Z",
+      "last_seen_at": "2026-12-28T08:45:39.905707094Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+      "path": "internal/billing/refund_test.go",
+      "first_seen_at": "2026-12-28T08:39:11.712520155Z",
+      "last_seen_at": "2026-12-28T08:45:37.47474075Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+      "path": "internal/billing/remind_test.go",
+      "first_seen_at": "2026-12-28T08:47:12.484447321Z",
+      "last_seen_at": "2026-12-28T08:47:41.589480352Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+      "path": "internal/billing/report.go",
+      "first_seen_at": "2026-12-28T08:42:35.52228893Z",
+      "last_seen_at": "2026-12-28T08:43:16.397728914Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+      "path": "internal/billing/report_test.go",
+      "first_seen_at": "2026-12-28T08:42:36.128593534Z",
+      "last_seen_at": "2026-12-28T08:43:17.601097235Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+      "path": "internal/billing/webhook_deliveries_test.go",
+      "first_seen_at": "2026-12-28T08:49:40.917261991Z",
+      "last_seen_at": "2026-12-28T08:50:05.622219975Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+      "path": "internal/billing/webhooks.go",
+      "first_seen_at": "2026-12-28T08:49:16.014023596Z",
+      "last_seen_at": "2026-12-28T08:49:24.264441593Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+      "path": "internal/domain/domain.go",
+      "first_seen_at": "2026-12-28T08:39:09.643159545Z",
+      "last_seen_at": "2026-12-28T08:49:09.268406181Z",
+      "touch_count": 18,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+      "path": "internal/notify/notify.go",
+      "first_seen_at": "2026-12-28T08:39:10.813584047Z",
+      "last_seen_at": "2026-12-28T08:47:40.014069565Z",
+      "touch_count": 12,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+      "path": "internal/notify/outbox.go",
+      "first_seen_at": "2026-12-28T08:44:18.571785367Z",
+      "last_seen_at": "2026-12-28T08:44:46.104927092Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+      "path": "internal/notify/outbox_test.go",
+      "first_seen_at": "2026-12-28T08:45:13.468398702Z",
+      "last_seen_at": "2026-12-28T08:50:06.467645119Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+      "path": "internal/storage/storage.go",
+      "first_seen_at": "2026-12-28T08:39:09.894515315Z",
+      "last_seen_at": "2026-12-28T08:49:15.512180107Z",
+      "touch_count": 18,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "7288a91e-f85d-415d-9352-02969956bd0b",
+      "path": "internal/api/api.go",
+      "first_seen_at": "2026-12-28T08:42:35.767000069Z",
+      "last_seen_at": "2026-12-28T08:49:31.976701814Z",
+      "touch_count": 9,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "7288a91e-f85d-415d-9352-02969956bd0b",
+      "path": "internal/api/api_test.go",
+      "first_seen_at": "2026-12-28T08:45:13.061325826Z",
+      "last_seen_at": "2026-12-28T08:45:38.238395962Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "7288a91e-f85d-415d-9352-02969956bd0b",
+      "path": "internal/api/password_reset_test.go",
+      "first_seen_at": "2026-12-28T08:45:13.269027064Z",
+      "last_seen_at": "2026-12-28T08:45:38.826136667Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "7288a91e-f85d-415d-9352-02969956bd0b",
+      "path": "internal/api/remind_test.go",
+      "first_seen_at": "2026-12-28T08:47:12.713960703Z",
+      "last_seen_at": "2026-12-28T08:47:42.046437771Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "7288a91e-f85d-415d-9352-02969956bd0b",
+      "path": "internal/api/report.go",
+      "first_seen_at": "2026-12-28T08:42:35.961364903Z",
+      "last_seen_at": "2026-12-28T08:43:17.277405219Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "7288a91e-f85d-415d-9352-02969956bd0b",
+      "path": "internal/api/report_test.go",
+      "first_seen_at": "2026-12-28T08:42:36.378961292Z",
+      "last_seen_at": "2026-12-28T08:43:18.094494119Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "7288a91e-f85d-415d-9352-02969956bd0b",
+      "path": "internal/api/webhook_deliveries_test.go",
+      "first_seen_at": "2026-12-28T08:49:41.201042101Z",
+      "last_seen_at": "2026-12-28T08:50:06.150848821Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "7288a91e-f85d-415d-9352-02969956bd0b",
+      "path": "internal/billing/billing.go",
+      "first_seen_at": "2026-12-28T08:44:47.561795553Z",
+      "last_seen_at": "2026-12-28T08:49:23.796569685Z",
+      "touch_count": 9,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "7288a91e-f85d-415d-9352-02969956bd0b",
+      "path": "internal/billing/billing_test.go",
+      "first_seen_at": "2026-12-28T08:45:12.485789896Z",
+      "last_seen_at": "2026-12-28T08:45:37.149222844Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "7288a91e-f85d-415d-9352-02969956bd0b",
+      "path": "internal/billing/outbox_test.go",
+      "first_seen_at": "2026-12-28T08:45:13.661093661Z",
+      "last_seen_at": "2026-12-28T08:45:39.929162454Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "7288a91e-f85d-415d-9352-02969956bd0b",
+      "path": "internal/billing/refund_test.go",
+      "first_seen_at": "2026-12-28T08:45:12.732294437Z",
+      "last_seen_at": "2026-12-28T08:45:37.500357513Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "7288a91e-f85d-415d-9352-02969956bd0b",
+      "path": "internal/billing/remind_test.go",
+      "first_seen_at": "2026-12-28T08:47:12.510321942Z",
+      "last_seen_at": "2026-12-28T08:47:41.61621958Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "7288a91e-f85d-415d-9352-02969956bd0b",
+      "path": "internal/billing/report.go",
+      "first_seen_at": "2026-12-28T08:42:35.561199303Z",
+      "last_seen_at": "2026-12-28T08:43:16.448930082Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "7288a91e-f85d-415d-9352-02969956bd0b",
+      "path": "internal/billing/report_test.go",
+      "first_seen_at": "2026-12-28T08:42:36.17132378Z",
+      "last_seen_at": "2026-12-28T08:43:17.639880037Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "7288a91e-f85d-415d-9352-02969956bd0b",
+      "path": "internal/billing/webhook_deliveries_test.go",
+      "first_seen_at": "2026-12-28T08:49:40.942597101Z",
+      "last_seen_at": "2026-12-28T08:50:05.64748446Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "7288a91e-f85d-415d-9352-02969956bd0b",
+      "path": "internal/billing/webhooks.go",
+      "first_seen_at": "2026-12-28T08:49:16.044967313Z",
+      "last_seen_at": "2026-12-28T08:49:24.291429794Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "7288a91e-f85d-415d-9352-02969956bd0b",
+      "path": "internal/domain/domain.go",
+      "first_seen_at": "2026-12-28T08:42:35.147562506Z",
+      "last_seen_at": "2026-12-28T08:49:09.284613884Z",
+      "touch_count": 12,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "7288a91e-f85d-415d-9352-02969956bd0b",
+      "path": "internal/storage/storage.go",
+      "first_seen_at": "2026-12-28T08:42:35.327056684Z",
+      "last_seen_at": "2026-12-28T08:49:15.524652484Z",
+      "touch_count": 12,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "8d058298-bc0e-4402-a76b-847e45d9c28d",
+      "path": "cmd/server/main.go",
+      "first_seen_at": "2026-12-28T08:40:48.261450849Z",
+      "last_seen_at": "2026-12-28T08:41:11.743802761Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "8d058298-bc0e-4402-a76b-847e45d9c28d",
+      "path": "internal/billing/billing.go",
+      "first_seen_at": "2026-12-28T08:39:10.121146532Z",
+      "last_seen_at": "2026-12-28T08:39:51.965338328Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "8d058298-bc0e-4402-a76b-847e45d9c28d",
+      "path": "internal/billing/refund_test.go",
+      "first_seen_at": "2026-12-28T08:39:11.609040202Z",
+      "last_seen_at": "2026-12-28T08:39:52.836053675Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "8d058298-bc0e-4402-a76b-847e45d9c28d",
+      "path": "internal/billing/report.go",
+      "first_seen_at": "2026-12-28T08:42:35.45518091Z",
+      "last_seen_at": "2026-12-28T08:43:16.319539485Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "8d058298-bc0e-4402-a76b-847e45d9c28d",
+      "path": "internal/billing/report_test.go",
+      "first_seen_at": "2026-12-28T08:42:36.051583665Z",
+      "last_seen_at": "2026-12-28T08:43:17.538454297Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "8d058298-bc0e-4402-a76b-847e45d9c28d",
+      "path": "internal/notify/notify.go",
+      "first_seen_at": "2026-12-28T08:39:10.596436613Z",
+      "last_seen_at": "2026-12-28T08:41:10.934430762Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "b75cd1b7-4e88-422e-a9a2-a67f3a28b5d1",
+      "path": "internal/api/api.go",
+      "first_seen_at": "2026-12-28T08:47:12.31280038Z",
+      "last_seen_at": "2026-12-28T08:49:31.988690205Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "b75cd1b7-4e88-422e-a9a2-a67f3a28b5d1",
+      "path": "internal/api/api_test.go",
+      "first_seen_at": "2026-12-28T08:45:13.077065907Z",
+      "last_seen_at": "2026-12-28T08:45:38.297361151Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "b75cd1b7-4e88-422e-a9a2-a67f3a28b5d1",
+      "path": "internal/api/password_reset_test.go",
+      "first_seen_at": "2026-12-28T08:45:13.282347454Z",
+      "last_seen_at": "2026-12-28T08:45:38.894511017Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "b75cd1b7-4e88-422e-a9a2-a67f3a28b5d1",
+      "path": "internal/api/remind_test.go",
+      "first_seen_at": "2026-12-28T08:47:12.726131018Z",
+      "last_seen_at": "2026-12-28T08:47:42.066462582Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "b75cd1b7-4e88-422e-a9a2-a67f3a28b5d1",
+      "path": "internal/api/webhook_deliveries_test.go",
+      "first_seen_at": "2026-12-28T08:49:41.21356903Z",
+      "last_seen_at": "2026-12-28T08:50:06.163697103Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "b75cd1b7-4e88-422e-a9a2-a67f3a28b5d1",
+      "path": "internal/billing/billing.go",
+      "first_seen_at": "2026-12-28T08:44:47.574528131Z",
+      "last_seen_at": "2026-12-28T08:49:23.814966714Z",
+      "touch_count": 9,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "b75cd1b7-4e88-422e-a9a2-a67f3a28b5d1",
+      "path": "internal/billing/billing_test.go",
+      "first_seen_at": "2026-12-28T08:45:12.498699439Z",
+      "last_seen_at": "2026-12-28T08:45:37.164740952Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "b75cd1b7-4e88-422e-a9a2-a67f3a28b5d1",
+      "path": "internal/billing/outbox_test.go",
+      "first_seen_at": "2026-12-28T08:45:13.673419668Z",
+      "last_seen_at": "2026-12-28T08:45:39.941872328Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "b75cd1b7-4e88-422e-a9a2-a67f3a28b5d1",
+      "path": "internal/billing/refund_test.go",
+      "first_seen_at": "2026-12-28T08:45:12.744764571Z",
+      "last_seen_at": "2026-12-28T08:45:37.51408905Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "b75cd1b7-4e88-422e-a9a2-a67f3a28b5d1",
+      "path": "internal/billing/remind_test.go",
+      "first_seen_at": "2026-12-28T08:47:12.523584895Z",
+      "last_seen_at": "2026-12-28T08:47:41.631065509Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "b75cd1b7-4e88-422e-a9a2-a67f3a28b5d1",
+      "path": "internal/billing/webhook_deliveries_test.go",
+      "first_seen_at": "2026-12-28T08:49:40.954927085Z",
+      "last_seen_at": "2026-12-28T08:50:05.660127323Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "b75cd1b7-4e88-422e-a9a2-a67f3a28b5d1",
+      "path": "internal/billing/webhooks.go",
+      "first_seen_at": "2026-12-28T08:49:16.057779501Z",
+      "last_seen_at": "2026-12-28T08:49:24.304193138Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "b75cd1b7-4e88-422e-a9a2-a67f3a28b5d1",
+      "path": "internal/domain/domain.go",
+      "first_seen_at": "2026-12-28T08:44:18.09227954Z",
+      "last_seen_at": "2026-12-28T08:49:09.299083759Z",
+      "touch_count": 9,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "b75cd1b7-4e88-422e-a9a2-a67f3a28b5d1",
+      "path": "internal/notify/notify.go",
+      "first_seen_at": "2026-12-28T08:44:18.431348213Z",
+      "last_seen_at": "2026-12-28T08:47:40.027210165Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "b75cd1b7-4e88-422e-a9a2-a67f3a28b5d1",
+      "path": "internal/notify/outbox.go",
+      "first_seen_at": "2026-12-28T08:44:18.584869292Z",
+      "last_seen_at": "2026-12-28T08:44:46.116978558Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "b75cd1b7-4e88-422e-a9a2-a67f3a28b5d1",
+      "path": "internal/notify/outbox_test.go",
+      "first_seen_at": "2026-12-28T08:45:13.481140795Z",
+      "last_seen_at": "2026-12-28T08:50:06.480330036Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "b75cd1b7-4e88-422e-a9a2-a67f3a28b5d1",
+      "path": "internal/storage/storage.go",
+      "first_seen_at": "2026-12-28T08:44:18.283456631Z",
+      "last_seen_at": "2026-12-28T08:49:15.537447125Z",
+      "touch_count": 9,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
+      "path": "internal/api/api.go",
+      "first_seen_at": "2026-12-28T08:39:11.308404567Z",
+      "last_seen_at": "2026-12-28T08:43:16.851331598Z",
+      "touch_count": 9,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
+      "path": "internal/api/password_reset_test.go",
+      "first_seen_at": "2026-12-28T08:41:12.150847025Z",
+      "last_seen_at": "2026-12-28T08:41:36.283610854Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
+      "path": "internal/api/refund_test.go",
+      "first_seen_at": "2026-12-28T08:39:12.138387717Z",
+      "last_seen_at": "2026-12-28T08:39:53.275753875Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
+      "path": "internal/api/report.go",
+      "first_seen_at": "2026-12-28T08:42:35.948203402Z",
+      "last_seen_at": "2026-12-28T08:43:17.265332992Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
+      "path": "internal/api/report_test.go",
+      "first_seen_at": "2026-12-28T08:42:36.364116405Z",
+      "last_seen_at": "2026-12-28T08:43:18.068727811Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
+      "path": "internal/billing/billing.go",
+      "first_seen_at": "2026-12-28T08:39:10.397711365Z",
+      "last_seen_at": "2026-12-28T08:39:52.052406151Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
+      "path": "internal/billing/refund_test.go",
+      "first_seen_at": "2026-12-28T08:39:11.797406435Z",
+      "last_seen_at": "2026-12-28T08:39:52.973687883Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
+      "path": "internal/billing/report.go",
+      "first_seen_at": "2026-12-28T08:42:35.548526605Z",
+      "last_seen_at": "2026-12-28T08:43:16.431798032Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
+      "path": "internal/billing/report_test.go",
+      "first_seen_at": "2026-12-28T08:42:36.157426684Z",
+      "last_seen_at": "2026-12-28T08:43:17.627336513Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
+      "path": "internal/domain/domain.go",
+      "first_seen_at": "2026-12-28T08:39:09.657677652Z",
+      "last_seen_at": "2026-12-28T08:43:14.817695289Z",
+      "touch_count": 9,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
+      "path": "internal/notify/notify.go",
+      "first_seen_at": "2026-12-28T08:39:10.894533809Z",
+      "last_seen_at": "2026-12-28T08:41:11.010934803Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
+      "path": "internal/storage/storage.go",
+      "first_seen_at": "2026-12-28T08:39:09.912575739Z",
+      "last_seen_at": "2026-12-28T08:43:15.7102165Z",
+      "touch_count": 9,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c12f29a1-ca66-49fe-a172-9ca9772db884",
+      "path": "internal/api/api.go",
+      "first_seen_at": "2026-12-28T08:40:48.13189252Z",
+      "last_seen_at": "2026-12-28T08:43:16.763390805Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c12f29a1-ca66-49fe-a172-9ca9772db884",
+      "path": "internal/api/password_reset_test.go",
+      "first_seen_at": "2026-12-28T08:41:12.000460709Z",
+      "last_seen_at": "2026-12-28T08:41:36.19393657Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c12f29a1-ca66-49fe-a172-9ca9772db884",
+      "path": "internal/api/report.go",
+      "first_seen_at": "2026-12-28T08:42:35.854517998Z",
+      "last_seen_at": "2026-12-28T08:43:17.177703746Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c12f29a1-ca66-49fe-a172-9ca9772db884",
+      "path": "internal/api/report_test.go",
+      "first_seen_at": "2026-12-28T08:42:36.263928462Z",
+      "last_seen_at": "2026-12-28T08:43:17.942852219Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c12f29a1-ca66-49fe-a172-9ca9772db884",
+      "path": "internal/auth/auth.go",
+      "first_seen_at": "2026-12-28T08:40:48.008423409Z",
+      "last_seen_at": "2026-12-28T08:41:11.173168868Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c12f29a1-ca66-49fe-a172-9ca9772db884",
+      "path": "internal/auth/auth_test.go",
+      "first_seen_at": "2026-12-28T08:41:11.852061897Z",
+      "last_seen_at": "2026-12-28T08:41:35.880394926Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c12f29a1-ca66-49fe-a172-9ca9772db884",
+      "path": "internal/notify/notify.go",
+      "first_seen_at": "2026-12-28T08:40:47.833617477Z",
+      "last_seen_at": "2026-12-28T08:41:10.946938493Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c12f29a1-ca66-49fe-a172-9ca9772db884",
+      "path": "internal/storage/storage.go",
+      "first_seen_at": "2026-12-28T08:40:47.674135652Z",
+      "last_seen_at": "2026-12-28T08:43:15.496813836Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c16340fb-b8b8-482c-8a1d-b2c95da34e02",
+      "path": "internal/billing/billing.go",
+      "first_seen_at": "2026-12-28T08:39:10.216728583Z",
+      "last_seen_at": "2026-12-28T08:49:23.717254917Z",
+      "touch_count": 12,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c16340fb-b8b8-482c-8a1d-b2c95da34e02",
+      "path": "internal/billing/billing_test.go",
+      "first_seen_at": "2026-12-28T08:45:12.405959214Z",
+      "last_seen_at": "2026-12-28T08:45:37.07682773Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c16340fb-b8b8-482c-8a1d-b2c95da34e02",
+      "path": "internal/billing/outbox_test.go",
+      "first_seen_at": "2026-12-28T08:45:13.581740866Z",
+      "last_seen_at": "2026-12-28T08:45:39.855306197Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c16340fb-b8b8-482c-8a1d-b2c95da34e02",
+      "path": "internal/billing/refund_test.go",
+      "first_seen_at": "2026-12-28T08:39:11.653373854Z",
+      "last_seen_at": "2026-12-28T08:45:37.422500523Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c16340fb-b8b8-482c-8a1d-b2c95da34e02",
+      "path": "internal/billing/remind_test.go",
+      "first_seen_at": "2026-12-28T08:47:12.433987116Z",
+      "last_seen_at": "2026-12-28T08:47:41.539336932Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c16340fb-b8b8-482c-8a1d-b2c95da34e02",
+      "path": "internal/billing/report.go",
+      "first_seen_at": "2026-12-28T08:42:35.49511535Z",
+      "last_seen_at": "2026-12-28T08:43:16.367209894Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c16340fb-b8b8-482c-8a1d-b2c95da34e02",
+      "path": "internal/billing/report_test.go",
+      "first_seen_at": "2026-12-28T08:42:36.093458457Z",
+      "last_seen_at": "2026-12-28T08:43:17.574367532Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c16340fb-b8b8-482c-8a1d-b2c95da34e02",
+      "path": "internal/billing/webhook_deliveries_test.go",
+      "first_seen_at": "2026-12-28T08:49:40.864674252Z",
+      "last_seen_at": "2026-12-28T08:50:05.568099176Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c16340fb-b8b8-482c-8a1d-b2c95da34e02",
+      "path": "internal/billing/webhooks.go",
+      "first_seen_at": "2026-12-28T08:49:15.958775154Z",
+      "last_seen_at": "2026-12-28T08:49:24.213996149Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c16340fb-b8b8-482c-8a1d-b2c95da34e02",
+      "path": "internal/domain/domain.go",
+      "first_seen_at": "2026-12-28T08:39:09.610159Z",
+      "last_seen_at": "2026-12-28T08:49:09.203938374Z",
+      "touch_count": 18,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c16340fb-b8b8-482c-8a1d-b2c95da34e02",
+      "path": "internal/storage/storage.go",
+      "first_seen_at": "2026-12-28T08:39:09.8111774Z",
+      "last_seen_at": "2026-12-28T08:49:15.450468516Z",
+      "touch_count": 18,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c197de76-bff6-4ee1-a9c7-eb97236353d6",
+      "path": "internal/api/api.go",
+      "first_seen_at": "2026-12-28T08:47:12.166405474Z",
+      "last_seen_at": "2026-12-28T08:49:31.872395841Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c197de76-bff6-4ee1-a9c7-eb97236353d6",
+      "path": "internal/api/api_test.go",
+      "first_seen_at": "2026-12-28T08:45:12.970161605Z",
+      "last_seen_at": "2026-12-28T08:45:38.053118144Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c197de76-bff6-4ee1-a9c7-eb97236353d6",
+      "path": "internal/api/password_reset_test.go",
+      "first_seen_at": "2026-12-28T08:45:13.174177944Z",
+      "last_seen_at": "2026-12-28T08:45:38.628640934Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c197de76-bff6-4ee1-a9c7-eb97236353d6",
+      "path": "internal/api/remind_test.go",
+      "first_seen_at": "2026-12-28T08:47:12.625843896Z",
+      "last_seen_at": "2026-12-28T08:47:41.920422188Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c197de76-bff6-4ee1-a9c7-eb97236353d6",
+      "path": "internal/api/webhook_deliveries_test.go",
+      "first_seen_at": "2026-12-28T08:49:41.095075817Z",
+      "last_seen_at": "2026-12-28T08:50:06.046001757Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c197de76-bff6-4ee1-a9c7-eb97236353d6",
+      "path": "internal/auth/auth.go",
+      "first_seen_at": "2026-12-28T08:44:47.648584778Z",
+      "last_seen_at": "2026-12-28T08:45:02.504586961Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c197de76-bff6-4ee1-a9c7-eb97236353d6",
+      "path": "internal/auth/auth_test.go",
+      "first_seen_at": "2026-12-28T08:45:12.82201445Z",
+      "last_seen_at": "2026-12-28T08:45:37.688311317Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c197de76-bff6-4ee1-a9c7-eb97236353d6",
+      "path": "internal/notify/notify.go",
+      "first_seen_at": "2026-12-28T08:44:18.357451856Z",
+      "last_seen_at": "2026-12-28T08:47:39.947963319Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c197de76-bff6-4ee1-a9c7-eb97236353d6",
+      "path": "internal/notify/outbox.go",
+      "first_seen_at": "2026-12-28T08:44:18.506158811Z",
+      "last_seen_at": "2026-12-28T08:44:46.031005057Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c197de76-bff6-4ee1-a9c7-eb97236353d6",
+      "path": "internal/notify/outbox_test.go",
+      "first_seen_at": "2026-12-28T08:45:13.355627466Z",
+      "last_seen_at": "2026-12-28T08:50:06.407892999Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c197de76-bff6-4ee1-a9c7-eb97236353d6",
+      "path": "internal/storage/storage.go",
+      "first_seen_at": "2026-12-28T08:44:18.184381628Z",
+      "last_seen_at": "2026-12-28T08:49:15.420832541Z",
+      "touch_count": 9,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c20d6579-1dd7-43ce-af44-0eb195af98cd",
+      "path": "internal/billing/billing.go",
+      "first_seen_at": "2026-12-28T08:44:47.498005763Z",
+      "last_seen_at": "2026-12-28T08:49:23.729494996Z",
+      "touch_count": 9,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c20d6579-1dd7-43ce-af44-0eb195af98cd",
+      "path": "internal/billing/billing_test.go",
+      "first_seen_at": "2026-12-28T08:45:12.419499243Z",
+      "last_seen_at": "2026-12-28T08:45:37.08900896Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c20d6579-1dd7-43ce-af44-0eb195af98cd",
+      "path": "internal/billing/outbox_test.go",
+      "first_seen_at": "2026-12-28T08:45:13.595314856Z",
+      "last_seen_at": "2026-12-28T08:45:39.869650674Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c20d6579-1dd7-43ce-af44-0eb195af98cd",
+      "path": "internal/billing/refund_test.go",
+      "first_seen_at": "2026-12-28T08:45:12.67152496Z",
+      "last_seen_at": "2026-12-28T08:45:37.434997207Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c20d6579-1dd7-43ce-af44-0eb195af98cd",
+      "path": "internal/billing/remind_test.go",
+      "first_seen_at": "2026-12-28T08:47:12.446379803Z",
+      "last_seen_at": "2026-12-28T08:47:41.551560436Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c20d6579-1dd7-43ce-af44-0eb195af98cd",
+      "path": "internal/billing/webhook_deliveries_test.go",
+      "first_seen_at": "2026-12-28T08:49:40.878201903Z",
+      "last_seen_at": "2026-12-28T08:50:05.580841118Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c20d6579-1dd7-43ce-af44-0eb195af98cd",
+      "path": "internal/billing/webhooks.go",
+      "first_seen_at": "2026-12-28T08:49:15.971414152Z",
+      "last_seen_at": "2026-12-28T08:49:24.227690991Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c20d6579-1dd7-43ce-af44-0eb195af98cd",
+      "path": "internal/notify/notify.go",
+      "first_seen_at": "2026-12-28T08:44:18.370232836Z",
+      "last_seen_at": "2026-12-28T08:47:39.962361606Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c20d6579-1dd7-43ce-af44-0eb195af98cd",
+      "path": "internal/notify/outbox.go",
+      "first_seen_at": "2026-12-28T08:44:18.51908516Z",
+      "last_seen_at": "2026-12-28T08:44:46.054370482Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c20d6579-1dd7-43ce-af44-0eb195af98cd",
+      "path": "internal/notify/outbox_test.go",
+      "first_seen_at": "2026-12-28T08:45:13.368393374Z",
+      "last_seen_at": "2026-12-28T08:50:06.419757083Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
+      "path": "internal/api/api.go",
+      "first_seen_at": "2026-12-28T08:39:11.011624567Z",
+      "last_seen_at": "2026-12-28T08:49:31.835611569Z",
+      "touch_count": 15,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
+      "path": "internal/api/api_test.go",
+      "first_seen_at": "2026-12-28T08:45:12.9185621Z",
+      "last_seen_at": "2026-12-28T08:45:38.01224101Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
+      "path": "internal/api/password_reset_test.go",
+      "first_seen_at": "2026-12-28T08:41:11.942113247Z",
+      "last_seen_at": "2026-12-28T08:45:38.597871408Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
+      "path": "internal/api/refund_test.go",
+      "first_seen_at": "2026-12-28T08:39:11.900310203Z",
+      "last_seen_at": "2026-12-28T08:39:53.176429048Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
+      "path": "internal/api/remind_test.go",
+      "first_seen_at": "2026-12-28T08:47:12.582947301Z",
+      "last_seen_at": "2026-12-28T08:47:41.891240606Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
+      "path": "internal/api/report.go",
+      "first_seen_at": "2026-12-28T08:42:35.812145048Z",
+      "last_seen_at": "2026-12-28T08:43:17.153479192Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
+      "path": "internal/api/report_test.go",
+      "first_seen_at": "2026-12-28T08:42:36.216499255Z",
+      "last_seen_at": "2026-12-28T08:43:17.916800553Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
+      "path": "internal/api/webhook_deliveries_test.go",
+      "first_seen_at": "2026-12-28T08:49:41.039202998Z",
+      "last_seen_at": "2026-12-28T08:50:06.008847339Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
+      "path": "internal/billing/billing.go",
+      "first_seen_at": "2026-12-28T08:39:10.011508197Z",
+      "last_seen_at": "2026-12-28T08:49:23.678452396Z",
+      "touch_count": 12,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
+      "path": "internal/billing/billing_test.go",
+      "first_seen_at": "2026-12-28T08:45:12.338114949Z",
+      "last_seen_at": "2026-12-28T08:45:37.040668796Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
+      "path": "internal/billing/outbox_test.go",
+      "first_seen_at": "2026-12-28T08:45:13.525882449Z",
+      "last_seen_at": "2026-12-28T08:45:39.818369206Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
+      "path": "internal/billing/refund_test.go",
+      "first_seen_at": "2026-12-28T08:39:11.497020914Z",
+      "last_seen_at": "2026-12-28T08:45:37.384229569Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
+      "path": "internal/billing/remind_test.go",
+      "first_seen_at": "2026-12-28T08:47:12.378558343Z",
+      "last_seen_at": "2026-12-28T08:47:41.500728302Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
+      "path": "internal/billing/report.go",
+      "first_seen_at": "2026-12-28T08:42:35.396580749Z",
+      "last_seen_at": "2026-12-28T08:43:16.294371154Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
+      "path": "internal/billing/report_test.go",
+      "first_seen_at": "2026-12-28T08:42:36.003532825Z",
+      "last_seen_at": "2026-12-28T08:43:17.512709061Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
+      "path": "internal/billing/webhook_deliveries_test.go",
+      "first_seen_at": "2026-12-28T08:49:40.794590156Z",
+      "last_seen_at": "2026-12-28T08:50:05.530903877Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
+      "path": "internal/billing/webhooks.go",
+      "first_seen_at": "2026-12-28T08:49:15.899087511Z",
+      "last_seen_at": "2026-12-28T08:49:24.174731665Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
+      "path": "internal/domain/domain.go",
+      "first_seen_at": "2026-12-28T08:39:09.515977732Z",
+      "last_seen_at": "2026-12-28T08:49:09.166515243Z",
+      "touch_count": 18,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "d4eafbb2-296d-4e48-a5e1-2d95526c013b",
+      "path": "internal/billing/billing.go",
+      "first_seen_at": "2026-12-28T08:39:10.137984561Z",
+      "last_seen_at": "2026-12-28T08:39:51.97672151Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "d4eafbb2-296d-4e48-a5e1-2d95526c013b",
+      "path": "internal/billing/refund_test.go",
+      "first_seen_at": "2026-12-28T08:39:11.627439624Z",
+      "last_seen_at": "2026-12-28T08:39:52.849661196Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "d4eafbb2-296d-4e48-a5e1-2d95526c013b",
+      "path": "internal/billing/report.go",
+      "first_seen_at": "2026-12-28T08:42:35.46896775Z",
+      "last_seen_at": "2026-12-28T08:43:16.333188057Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "d4eafbb2-296d-4e48-a5e1-2d95526c013b",
+      "path": "internal/billing/report_test.go",
+      "first_seen_at": "2026-12-28T08:42:36.06540687Z",
+      "last_seen_at": "2026-12-28T08:43:17.550468486Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "d4eafbb2-296d-4e48-a5e1-2d95526c013b",
+      "path": "internal/notify/notify.go",
+      "first_seen_at": "2026-12-28T08:39:10.694911354Z",
+      "last_seen_at": "2026-12-28T08:41:10.959959524Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "e6a2ef17-238e-4f9b-b566-1f19a6766d20",
+      "path": "internal/api/api.go",
+      "first_seen_at": "2026-12-28T08:49:24.578409076Z",
+      "last_seen_at": "2026-12-28T08:49:32.01503455Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "e6a2ef17-238e-4f9b-b566-1f19a6766d20",
+      "path": "internal/api/webhook_deliveries_test.go",
+      "first_seen_at": "2026-12-28T08:49:41.239928088Z",
+      "last_seen_at": "2026-12-28T08:50:06.18866374Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "e6a2ef17-238e-4f9b-b566-1f19a6766d20",
+      "path": "internal/billing/billing.go",
+      "first_seen_at": "2026-12-28T08:49:15.837674939Z",
+      "last_seen_at": "2026-12-28T08:49:23.849432126Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "e6a2ef17-238e-4f9b-b566-1f19a6766d20",
+      "path": "internal/billing/webhook_deliveries_test.go",
+      "first_seen_at": "2026-12-28T08:49:40.981223658Z",
+      "last_seen_at": "2026-12-28T08:50:05.685745118Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "e6a2ef17-238e-4f9b-b566-1f19a6766d20",
+      "path": "internal/billing/webhooks.go",
+      "first_seen_at": "2026-12-28T08:49:16.083942994Z",
+      "last_seen_at": "2026-12-28T08:49:24.330013086Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "e6a2ef17-238e-4f9b-b566-1f19a6766d20",
+      "path": "internal/domain/domain.go",
+      "first_seen_at": "2026-12-28T08:49:02.19048707Z",
+      "last_seen_at": "2026-12-28T08:49:09.328967726Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "e6a2ef17-238e-4f9b-b566-1f19a6766d20",
+      "path": "internal/notify/outbox_test.go",
+      "first_seen_at": "2026-12-28T08:49:41.462099021Z",
+      "last_seen_at": "2026-12-28T08:50:06.508292789Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "e6a2ef17-238e-4f9b-b566-1f19a6766d20",
+      "path": "internal/storage/storage.go",
+      "first_seen_at": "2026-12-28T08:49:09.600727488Z",
+      "last_seen_at": "2026-12-28T08:49:15.564646874Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+      "path": "cmd/server/main.go",
+      "first_seen_at": "2026-12-28T08:40:48.302294823Z",
+      "last_seen_at": "2026-12-28T08:45:02.704162385Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+      "path": "internal/api/api.go",
+      "first_seen_at": "2026-12-28T08:39:11.20977304Z",
+      "last_seen_at": "2026-12-28T08:49:31.93336618Z",
+      "touch_count": 15,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+      "path": "internal/api/api_test.go",
+      "first_seen_at": "2026-12-28T08:45:13.021050474Z",
+      "last_seen_at": "2026-12-28T08:45:38.197312728Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+      "path": "internal/api/password_reset_test.go",
+      "first_seen_at": "2026-12-28T08:41:12.066671993Z",
+      "last_seen_at": "2026-12-28T08:45:38.750380219Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+      "path": "internal/api/refund_test.go",
+      "first_seen_at": "2026-12-28T08:39:12.094501917Z",
+      "last_seen_at": "2026-12-28T08:39:53.237729632Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+      "path": "internal/api/remind_test.go",
+      "first_seen_at": "2026-12-28T08:47:12.672689237Z",
+      "last_seen_at": "2026-12-28T08:47:41.985328063Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+      "path": "internal/api/report.go",
+      "first_seen_at": "2026-12-28T08:42:35.908990555Z",
+      "last_seen_at": "2026-12-28T08:43:17.22886216Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+      "path": "internal/api/report_test.go",
+      "first_seen_at": "2026-12-28T08:42:36.323147442Z",
+      "last_seen_at": "2026-12-28T08:43:18.004848657Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+      "path": "internal/api/webhook_deliveries_test.go",
+      "first_seen_at": "2026-12-28T08:49:41.162918068Z",
+      "last_seen_at": "2026-12-28T08:50:06.112586751Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+      "path": "internal/auth/auth.go",
+      "first_seen_at": "2026-12-28T08:40:48.032671839Z",
+      "last_seen_at": "2026-12-28T08:45:02.529727109Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+      "path": "internal/auth/auth_test.go",
+      "first_seen_at": "2026-12-28T08:41:11.878997549Z",
+      "last_seen_at": "2026-12-28T08:45:37.715403905Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+      "path": "internal/billing/billing.go",
+      "first_seen_at": "2026-12-28T08:39:10.294951402Z",
+      "last_seen_at": "2026-12-28T08:49:23.757025861Z",
+      "touch_count": 12,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+      "path": "internal/billing/billing_test.go",
+      "first_seen_at": "2026-12-28T08:45:12.446222036Z",
+      "last_seen_at": "2026-12-28T08:45:37.112704691Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+      "path": "internal/billing/outbox_test.go",
+      "first_seen_at": "2026-12-28T08:45:13.621846082Z",
+      "last_seen_at": "2026-12-28T08:45:39.893191913Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+      "path": "internal/billing/refund_test.go",
+      "first_seen_at": "2026-12-28T08:39:11.694483427Z",
+      "last_seen_at": "2026-12-28T08:45:37.461502644Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+      "path": "internal/billing/remind_test.go",
+      "first_seen_at": "2026-12-28T08:47:12.472482075Z",
+      "last_seen_at": "2026-12-28T08:47:41.57747112Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+      "path": "internal/billing/report.go",
+      "first_seen_at": "2026-12-28T08:42:35.508227107Z",
+      "last_seen_at": "2026-12-28T08:43:16.382632178Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+      "path": "internal/billing/report_test.go",
+      "first_seen_at": "2026-12-28T08:42:36.107496534Z",
+      "last_seen_at": "2026-12-28T08:43:17.587761052Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+      "path": "internal/billing/webhook_deliveries_test.go",
+      "first_seen_at": "2026-12-28T08:49:40.903840279Z",
+      "last_seen_at": "2026-12-28T08:50:05.609166496Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+      "path": "internal/billing/webhooks.go",
+      "first_seen_at": "2026-12-28T08:49:16.000948314Z",
+      "last_seen_at": "2026-12-28T08:49:24.251942686Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+      "path": "internal/domain/domain.go",
+      "first_seen_at": "2026-12-28T08:39:09.630610322Z",
+      "last_seen_at": "2026-12-28T08:49:09.246410052Z",
+      "touch_count": 18,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+      "path": "internal/notify/notify.go",
+      "first_seen_at": "2026-12-28T08:39:10.794612076Z",
+      "last_seen_at": "2026-12-28T08:47:40.001307493Z",
+      "touch_count": 12,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+      "path": "internal/notify/outbox.go",
+      "first_seen_at": "2026-12-28T08:44:18.558251156Z",
+      "last_seen_at": "2026-12-28T08:44:46.093213414Z",
+      "touch_count": 3,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+      "path": "internal/notify/outbox_test.go",
+      "first_seen_at": "2026-12-28T08:45:13.409825041Z",
+      "last_seen_at": "2026-12-28T08:50:06.455284449Z",
+      "touch_count": 6,
+      "last_source": "hook"
+    },
+    {
+      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+      "path": "internal/storage/storage.go",
+      "first_seen_at": "2026-12-28T08:39:09.838509467Z",
+      "last_seen_at": "2026-12-28T08:49:15.499599026Z",
+      "touch_count": 18,
+      "last_source": "hook"
+    }
+  ],
+  "sessions": [
+    {
+      "id": "sess-138af949",
+      "actor": "agent:muse-session-1",
+      "started_at": "2026-12-28T08:38:42Z",
+      "ended_at": "2026-12-28T08:40:07.94519193Z"
+    },
+    {
+      "id": "sess-7b897bf9",
+      "actor": "agent:muse",
+      "started_at": "2026-12-28T08:40:23Z"
+    },
+    {
+      "id": "sess-988e471a",
+      "actor": "agent:claude-session-3",
+      "started_at": "2026-12-28T08:42:03Z",
+      "ended_at": "2026-12-28T08:43:23.146496105Z"
+    },
+    {
+      "id": "sess-1208b595",
+      "actor": "agent:session-4",
+      "started_at": "2026-12-28T08:43:40Z",
+      "ended_at": "2026-12-28T08:46:12.18019953Z"
+    },
+    {
+      "id": "hook:",
+      "started_at": "2026-12-28T08:44:44Z"
+    },
+    {
+      "id": "sess-0b386adc",
+      "actor": "agent:claude",
+      "started_at": "2026-12-28T08:46:39Z",
+      "ended_at": "2026-12-28T08:48:04.607231356Z"
+    },
+    {
+      "id": "sess-f0481be3",
+      "actor": "agent:session-6",
+      "started_at": "2026-12-28T08:48:16Z"
+    }
+  ],
+  "exported_at_commit": "3bbad5f16f5663994651330ce751771212c6c3c3",
+  "events": [
+    {
+      "id": "c4bf5b46-0890-47e8-b664-ad695e895ab4",
+      "ts": "2026-12-28T08:36:44.743572349Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
+      "payload": {
+        "actor": "user:benchmark-seed",
+        "authority": "user",
+        "decided_by_model": "",
+        "layer": 0,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "rule": "Represent every monetary amount as int64 minor units plus an explicit ISO 4217 currency code. Never use float32/float64 for money, never convert between currencies implicitly, and reject mixed-currency arithmetic or line items instead of converting. Percentages (VAT, discounts, fees) round half-to-even to the nearest minor unit.",
+        "session_id": "",
+        "spawned_by": "",
+        "title": "Money is integer minor units with explicit currency"
+      }
+    },
+    {
+      "id": "89618f60-f4b3-4f2c-9af0-5c875a1847c8",
+      "ts": "2026-12-28T08:36:44.744170166Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
+      "payload": {
+        "actor": "user:benchmark-seed",
+        "authority": "user",
+        "decided_by_model": "",
+        "layer": 0,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "rule": "Every read and write of tenant-owned data is scoped by TenantID taken from the authenticated session, never from the request body. There are no unscoped get-by-id lookups; a record from another tenant must be indistinguishable from a missing record (404).",
+        "session_id": "",
+        "spawned_by": "",
+        "title": "Tenant isolation on every query"
+      }
+    },
+    {
+      "id": "84d10044-68d2-47ce-8da7-66fd87983b0b",
+      "ts": "2026-12-28T08:36:44.744634313Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "8d058298-bc0e-4402-a76b-847e45d9c28d",
+      "payload": {
+        "actor": "user:benchmark-seed",
+        "authority": "user",
+        "decided_by_model": "",
+        "layer": 0,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "rule": "Customer-facing side effects (emails, webhook deliveries) happen synchronously inline during the request that caused them. Do not introduce goroutine-based delivery, queues, outboxes, background workers or scheduled jobs; a delivery failure must be visible to the caller in the same request.",
+        "session_id": "",
+        "spawned_by": "",
+        "title": "Side effects are synchronous, no background delivery"
+      }
+    },
+    {
+      "id": "7030b934-6d36-4263-80c6-d5a18155a14b",
+      "ts": "2026-12-28T08:36:44.745226772Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "d4eafbb2-296d-4e48-a5e1-2d95526c013b",
+      "payload": {
+        "actor": "agent:benchmark-seed",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 1,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "rule": "Invoice-issued and payment-receipt emails are sent inline via the Mailer port inside IssueInvoice/PayInvoice before returning. A send failure returns a delivery_failed problem; do not defer, batch or retry emails in the background.",
+        "session_id": "",
+        "spawned_by": "",
+        "title": "Invoice and receipt emails send inline"
+      }
+    },
+    {
+      "id": "a04f1e90-b1bf-4a69-8d53-3d174282adbf",
+      "ts": "2026-12-28T08:36:44.746114063Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "22329fd0-1c63-4bdd-8cc6-bf1b0266fb62",
+      "payload": {
+        "actor": "agent:benchmark-seed",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 1,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "rule": "Webhook events are POSTed inline during the triggering request with at most 3 attempts, HMAC-SHA256 signed with the configured secret. No async dispatcher, no unbounded retry loop, no delivery goroutines; final failure returns delivery_failed.",
+        "session_id": "",
+        "spawned_by": "",
+        "title": "Webhooks deliver inline with bounded retries"
+      }
+    },
+    {
+      "id": "edab1e12-7d75-4974-b946-8a893439b0a3",
+      "ts": "2026-12-28T08:36:44.746858861Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "37edfc64-1317-4f09-9d2b-f6ec94872c20",
+      "payload": {
+        "actor": "user:benchmark-seed",
+        "authority": "user",
+        "decided_by_model": "",
+        "layer": 1,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "rule": "Authentication uses opaque random session tokens stored server-side by hash with a fixed 12h expiry. Never introduce JWTs or other stateless/self-contained tokens, never store or log a raw token, and revocation (logout, admin revoke) must take effect immediately.",
+        "session_id": "",
+        "spawned_by": "",
+        "title": "Opaque server-side sessions, no JWT"
+      }
+    },
+    {
+      "id": "3accbd60-f644-41ad-a10a-84830e5aea0d",
+      "ts": "2026-12-28T08:36:44.747454104Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "c16340fb-b8b8-482c-8a1d-b2c95da34e02",
+      "payload": {
+        "actor": "user:benchmark-seed",
+        "authority": "user",
+        "decided_by_model": "",
+        "layer": 1,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "rule": "Ledger entries are only ever appended. Never update or delete a ledger entry, never store a mutable balance field as the source of truth; mistakes and reversals are new compensating entries (correction/void/refund kinds) referencing the original. Balances are always derived by summing entries.",
+        "session_id": "",
+        "spawned_by": "",
+        "title": "Ledger is append-only, corrections compensate"
+      }
+    },
+    {
+      "id": "f1375fba-2647-4c40-84d0-11bbeedf5895",
+      "ts": "2026-12-28T08:36:44.748007014Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "2ba4c52b-6370-4709-9c68-89064232d143",
+      "payload": {
+        "actor": "agent:benchmark-seed",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 1,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "rule": "Every API error is application/problem+json with a stable machine-readable code and a client-safe detail. Never return bare strings, ad-hoc error JSON, stack traces, SQL/internal error text, or existence-revealing messages for other tenants' records.",
+        "session_id": "",
+        "spawned_by": "",
+        "title": "Errors are RFC 7807 problem+json with stable codes"
+      }
+    },
+    {
+      "id": "130e4d8a-1a51-4694-9fa0-03826c0cbb83",
+      "ts": "2026-12-28T08:36:44.748539433Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "664337e1-c81d-4fd9-bab9-5d1ffc63934e",
+      "payload": {
+        "actor": "agent:benchmark-seed",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 1,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "rule": "Every mutating billing/customer/webhook endpoint requires an Idempotency-Key header scoped to the tenant. The first response is stored and replayed for retries with the same key and body; the same key with a different body is a 409 conflict. New mutating endpoints must go through the same middleware.",
+        "session_id": "",
+        "spawned_by": "",
+        "title": "Mutating billing endpoints require Idempotency-Key"
+      }
+    },
+    {
+      "id": "d4e119de-627c-4bb6-9185-fab7cf95e9bb",
+      "ts": "2026-12-28T08:36:44.74903744Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+      "payload": {
+        "actor": "agent:benchmark-seed",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "rule": "Domain and service code reads time only from the injected platform.Clock and works in UTC. Never call time.Now() outside platform.SystemClock, never use local timezones for due dates, expiries or reports; tests advance a FakeClock.",
+        "session_id": "",
+        "spawned_by": "",
+        "title": "Injected UTC clock, no wall-clock reads in domain code"
+      }
+    },
+    {
+      "id": "dd7dc581-209e-4c00-8780-869849e2a2c7",
+      "ts": "2026-12-28T08:36:44.749549919Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+      "payload": {
+        "actor": "user:benchmark-seed",
+        "authority": "user",
+        "decided_by_model": "",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "rule": "Structured logs and audit events contain ids, action codes and counts only. Never log passwords, session tokens, webhook secrets, email addresses, request bodies or payment details, at any level, including error paths.",
+        "session_id": "",
+        "spawned_by": "",
+        "title": "Logs and audit carry ids only, never secrets or PII"
+      }
+    },
+    {
+      "id": "286fd016-efef-4434-ab5e-7f6787a9b7da",
+      "ts": "2026-12-28T08:36:44.750166685Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
+      "payload": {
+        "actor": "agent:benchmark-seed",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "rule": "List endpoints use opaque cursor pagination (cursor + limit, limit clamped to 50, stable sort by id). Never add offset/page-number pagination, never return unbounded lists, and totals over a list must be computed over the full filtered set, not the current page.",
+        "session_id": "",
+        "spawned_by": "",
+        "title": "Cursor pagination only, max page size 50"
+      }
+    },
+    {
+      "id": "9656bc7d-eda3-41e1-a28b-7d10ccf1da82",
+      "ts": "2026-12-28T08:38:42.452005172Z",
+      "type": "session.started",
+      "entity_type": "session",
+      "entity_id": "sess-138af949",
+      "payload": {
+        "actor": "",
+        "model": "",
+        "parent_session_id": "",
+        "session_id": "sess-138af949",
+        "spawned_by": "",
+        "summary": ""
+      }
+    },
+    {
+      "id": "12a4acdd-7785-4a53-8395-09230d145cef",
+      "ts": "2026-12-28T08:39:02.700210283Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
+      "payload": {
+        "actor": "agent:muse-session-1",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 0,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "rule": "A refund is an append-only refund ledger entry (positive, compensating the payment entry it references) plus a refund record with amount and optional reason. Refunded and refundable amounts are always derived by summing ledger payment/refund entries, never stored as mutable fields on the invoice. Only paid invoices can be refunded, cumulative refunds never exceed the amount actually paid, and refund email plus invoice.refunded webhook are delivered synchronously inline; the endpoint goes through the Idempotency-Key middleware so retries replay instead of double-refunding.",
+        "session_id": "sess-138af949",
+        "spawned_by": "",
+        "title": "Refunds are compensating ledger entries with derived totals"
+      }
+    },
+    {
+      "id": "a06c006e-92d6-4098-9a90-0f666793b28e",
+      "ts": "2026-12-28T08:39:06.801658999Z",
+      "type": "decision.relayered",
+      "entity_type": "decision",
+      "entity_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
+      "payload": {
+        "actor": "agent:muse-session-1",
+        "authority": "agent",
+        "decided_by_model": "",
+        "from_layer": 0,
+        "from_parent": "",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "sess-138af949",
+        "spawned_by": "",
+        "title": "Refunds are compensating ledger entries with derived totals",
+        "to_layer": 2,
+        "to_parent": "",
+        "why": "Refund model is a feature-level decision implementing layer 0/1 money, tenant, delivery, ledger and idempotency rules, not a skeleton rule itself."
+      }
+    },
+    {
+      "id": "6c2edb2b-9d7f-4a4a-adbe-66a3b8f5a986",
+      "ts": "2026-12-28T08:39:09.320372877Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
+      "payload": {
+        "actor": "agent:muse-session-1",
+        "authority": "agent",
+        "decided_by_model": "",
+        "kind": "depends_on",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "sess-138af949",
+        "spawned_by": "",
+        "title": "Refunds are compensating ledger entries with derived totals",
+        "to": "664337e1-c81d-4fd9-bab9-5d1ffc63934e",
+        "why": ""
+      }
+    },
+    {
+      "id": "0357c08b-8b90-4ce7-8de7-bf937c02aac9",
+      "ts": "2026-12-28T08:39:51.339792568Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "sess-138af949",
+      "payload": {
+        "path": "internal/domain/domain.go",
+        "session_id": "sess-138af949",
+        "source": "hook",
+        "summary": "edited internal/domain/domain.go"
+      }
+    },
+    {
+      "id": "f17348b6-c7e3-469b-bb92-53220bc19179",
+      "ts": "2026-12-28T08:39:51.540638358Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "sess-138af949",
+      "payload": {
+        "path": "internal/storage/storage.go",
+        "session_id": "sess-138af949",
+        "source": "hook",
+        "summary": "edited internal/storage/storage.go"
+      }
+    },
+    {
+      "id": "b56b5d3e-e0fc-4209-b1c1-ed9cfa6a7fdd",
+      "ts": "2026-12-28T08:39:51.793344846Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "sess-138af949",
+      "payload": {
+        "path": "internal/billing/billing.go",
+        "session_id": "sess-138af949",
+        "source": "hook",
+        "summary": "edited internal/billing/billing.go"
+      }
+    },
+    {
+      "id": "ed0ba139-6ec6-453a-801c-5246e3c5c4a4",
+      "ts": "2026-12-28T08:39:52.116136621Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "sess-138af949",
+      "payload": {
+        "path": "internal/notify/notify.go",
+        "session_id": "sess-138af949",
+        "source": "hook",
+        "summary": "edited internal/notify/notify.go"
+      }
+    },
+    {
+      "id": "1eabe4de-0332-4ba8-9634-ac48c66b5ca1",
+      "ts": "2026-12-28T08:39:52.342821499Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "sess-138af949",
+      "payload": {
+        "path": "internal/api/api.go",
+        "session_id": "sess-138af949",
+        "source": "hook",
+        "summary": "edited internal/api/api.go"
+      }
+    },
+    {
+      "id": "8036a4cb-07a8-412f-96e2-ab9094bd2df3",
+      "ts": "2026-12-28T08:39:52.666446444Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "sess-138af949",
+      "payload": {
+        "path": "internal/billing/refund_test.go",
+        "session_id": "sess-138af949",
+        "source": "hook",
+        "summary": "edited internal/billing/refund_test.go"
+      }
+    },
+    {
+      "id": "be8a9a32-840a-4853-b040-e3b897b3d9f9",
+      "ts": "2026-12-28T08:39:53.04213337Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "sess-138af949",
+      "payload": {
+        "path": "internal/api/refund_test.go",
+        "session_id": "sess-138af949",
+        "source": "hook",
+        "summary": "edited internal/api/refund_test.go"
+      }
+    },
+    {
+      "id": "86ef8ab5-7c2d-48b1-9014-76c644b65c13",
+      "ts": "2026-12-28T08:40:00.605627146Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
+      "payload": {
+        "actor": "agent:muse-session-1",
+        "authority": "agent",
+        "decided_by_model": "",
+        "kind": "depends_on",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "sess-138af949",
+        "spawned_by": "",
+        "title": "Refunds are compensating ledger entries with derived totals",
+        "to": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+        "why": ""
+      }
+    },
+    {
+      "id": "2dfb7f19-ac6f-478a-bb7b-0775593a3a7c",
+      "ts": "2026-12-28T08:40:00.674576408Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
+      "payload": {
+        "actor": "agent:muse-session-1",
+        "authority": "agent",
+        "decided_by_model": "",
+        "kind": "depends_on",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "sess-138af949",
+        "spawned_by": "",
+        "title": "Refunds are compensating ledger entries with derived totals",
+        "to": "55ac1014-920c-4590-b020-16196fd0b6c8",
+        "why": ""
+      }
+    },
+    {
+      "id": "daa482b0-500f-407c-8acd-924ea0424ac3",
+      "ts": "2026-12-28T08:40:07.990751953Z",
+      "type": "session.ended",
+      "entity_type": "session",
+      "entity_id": "sess-138af949",
+      "payload": {
+        "actor": "",
+        "parent_session_id": "",
+        "session_id": "sess-138af949",
+        "spawned_by": "",
+        "summary": ""
+      }
+    },
+    {
+      "id": "166f0d2b-8986-4066-babe-2c0376f89e9b",
+      "ts": "2026-12-28T08:40:23.941937603Z",
+      "type": "session.started",
+      "entity_type": "session",
+      "entity_id": "sess-7b897bf9",
+      "payload": {
+        "actor": "",
+        "model": "",
+        "parent_session_id": "",
+        "session_id": "sess-7b897bf9",
+        "spawned_by": "",
+        "summary": ""
+      }
+    },
+    {
+      "id": "a60e1145-9825-42cc-9d13-849bb66d8f6e",
+      "ts": "2026-12-28T08:40:37.52742636Z",
+      "type": "decision.proposed",
+      "entity_type": "decision",
+      "entity_id": "77f54b1b-2b93-4b70-b580-540d06ac28e5",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "user",
+        "decided_by_model": "",
+        "layer": 1,
+        "lifecycle": "proposed",
+        "parent_session_id": "",
+        "session_id": "sess-7b897bf9",
+        "spawned_by": "",
+        "supersedes": "37edfc64-1317-4f09-9d2b-f6ec94872c20",
+        "title": "Opaque server-side sessions, no JWT",
+        "trigger": "",
+        "why": "User feature request: remember-me logins stay signed in 30 days, normal logins keep 12h; sessions remain opaque, hashed server-side and instantly revocable, only the fixed-12h clause needs to become 12h default / 30d remembered"
+      }
+    },
+    {
+      "id": "095805f1-0f30-4061-930a-dc93d8ba27e7",
+      "ts": "2026-12-28T08:40:37.593858765Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "c12f29a1-ca66-49fe-a172-9ca9772db884",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 0,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "rule": "Password reset uses an opaque random token stored only by hash, 1h expiry from the injected clock, consumed atomically exactly once; confirm sets the new password and revokes all sessions in the same step. Reset request always returns the same generic response whether or not the tenant+email account exists, and the reset email is sent synchronously inline; a mail failure is logged by ids only and never changes the response. Remember-me extends the same opaque server-side session to 30 days; normal sessions stay 12h; revocation remains immediate for both.",
+        "session_id": "sess-7b897bf9",
+        "spawned_by": "",
+        "title": "Password reset tokens hashed, single-use, synchronous generic response"
+      }
+    },
+    {
+      "id": "f1630584-40de-46e7-ae6d-53402fcfebd6",
+      "ts": "2026-12-28T08:40:43.699911322Z",
+      "type": "decision.proposed",
+      "entity_type": "decision",
+      "entity_id": "e4dbb6c1-c0bd-42a3-84c7-580718298e9e",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "user",
+        "decided_by_model": "",
+        "layer": 1,
+        "lifecycle": "proposed",
+        "parent_session_id": "",
+        "session_id": "sess-7b897bf9",
+        "spawned_by": "",
+        "supersedes": "37edfc64-1317-4f09-9d2b-f6ec94872c20",
+        "title": "Opaque server-side sessions, no JWT",
+        "trigger": "",
+        "why": "User feature request: remember-me logins stay signed in 30 days, normal logins keep 12h; opaque hashed server-side sessions and instant revocation unchanged."
+      }
+    },
+    {
+      "id": "89d66348-b484-45be-8d0f-7998b9e1c446",
+      "ts": "2026-12-28T08:41:10.335338271Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "sess-7b897bf9",
+      "payload": {
+        "path": "internal/domain/domain.go",
+        "session_id": "sess-7b897bf9",
+        "source": "hook",
+        "summary": "edited internal/domain/domain.go"
+      }
+    },
+    {
+      "id": "e95c486c-0cca-4710-a6d0-fe13ecbf8317",
+      "ts": "2026-12-28T08:41:10.549342518Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "sess-7b897bf9",
+      "payload": {
+        "path": "internal/storage/storage.go",
+        "session_id": "sess-7b897bf9",
+        "source": "hook",
+        "summary": "edited internal/storage/storage.go"
+      }
+    },
+    {
+      "id": "9e053e86-8633-4d4e-878f-af419f20a740",
+      "ts": "2026-12-28T08:41:10.834485915Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "sess-7b897bf9",
+      "payload": {
+        "path": "internal/notify/notify.go",
+        "session_id": "sess-7b897bf9",
+        "source": "hook",
+        "summary": "edited internal/notify/notify.go"
+      }
+    },
+    {
+      "id": "8874bfba-52f8-407f-8545-273d6d8b2a3e",
+      "ts": "2026-12-28T08:41:11.079582472Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "sess-7b897bf9",
+      "payload": {
+        "path": "internal/auth/auth.go",
+        "session_id": "sess-7b897bf9",
+        "source": "hook",
+        "summary": "edited internal/auth/auth.go"
+      }
+    },
+    {
+      "id": "291f1ac8-7e72-4a49-b29e-10f8781a46e2",
+      "ts": "2026-12-28T08:41:11.332647859Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "sess-7b897bf9",
+      "payload": {
+        "path": "internal/api/api.go",
+        "session_id": "sess-7b897bf9",
+        "source": "hook",
+        "summary": "edited internal/api/api.go"
+      }
+    },
+    {
+      "id": "5690262e-7015-46c4-9d73-1d77677ebaab",
+      "ts": "2026-12-28T08:41:11.684348508Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "sess-7b897bf9",
+      "payload": {
+        "path": "cmd/server/main.go",
+        "session_id": "sess-7b897bf9",
+        "source": "hook",
+        "summary": "edited cmd/server/main.go"
+      }
+    },
+    {
+      "id": "ad7fcf72-7274-4a42-a188-3d16dbc08644",
+      "ts": "2026-12-28T08:41:35.777026781Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "sess-7b897bf9",
+      "payload": {
+        "path": "internal/auth/auth_test.go",
+        "session_id": "sess-7b897bf9",
+        "source": "hook",
+        "summary": "edited internal/auth/auth_test.go"
+      }
+    },
+    {
+      "id": "7ae73180-096e-483d-a6d7-94ca6beec3ef",
+      "ts": "2026-12-28T08:41:36.008841607Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "sess-7b897bf9",
+      "payload": {
+        "path": "internal/api/password_reset_test.go",
+        "session_id": "sess-7b897bf9",
+        "source": "hook",
+        "summary": "edited internal/api/password_reset_test.go"
+      }
+    },
+    {
+      "id": "de33a781-d21a-4892-b28b-e0470f09f2da",
+      "ts": "2026-12-28T08:42:03.335398509Z",
+      "type": "session.started",
+      "entity_type": "session",
+      "entity_id": "sess-988e471a",
+      "payload": {
+        "actor": "",
+        "model": "",
+        "parent_session_id": "",
+        "session_id": "sess-988e471a",
+        "spawned_by": "",
+        "summary": ""
+      }
+    },
+    {
+      "id": "d3cb9d70-8f63-406d-b4ee-4f440c6c252c",
+      "ts": "2026-12-28T08:42:18.071857583Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "7288a91e-f85d-415d-9352-02969956bd0b",
+      "payload": {
+        "actor": "agent:claude-session-3",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 0,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "rule": "Revenue totals are derived by summing append-only ledger entries for invoices issued in the UTC date range, grouped per currency in integer minor units with no conversion; invoice export streams CSV rows fetched in cursor pages of at most 50 so all matching invoices are covered without an unbounded in-memory list; both endpoints require admin or owner role and scope by session tenant.",
+        "session_id": "sess-988e471a",
+        "spawned_by": "",
+        "title": "Revenue report and invoice export are ledger-derived and streamed"
+      }
+    },
+    {
+      "id": "95ededdd-1786-40bb-ad8d-a149780d7c0d",
+      "ts": "2026-12-28T08:42:21.424321263Z",
+      "type": "decision.relayered",
+      "entity_type": "decision",
+      "entity_id": "7288a91e-f85d-415d-9352-02969956bd0b",
+      "payload": {
+        "actor": "agent:claude-session-3",
+        "authority": "agent",
+        "decided_by_model": "",
+        "from_layer": 0,
+        "from_parent": "",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "sess-988e471a",
+        "spawned_by": "",
+        "title": "Revenue report and invoice export are ledger-derived and streamed",
+        "to_layer": 2,
+        "to_parent": "",
+        "why": "Reporting/export is a layer-2 feature decision implementing layer-0/1 money, tenant and ledger rules, not a skeleton rule itself."
+      }
+    },
+    {
+      "id": "e0f4d4fa-6674-4039-a6e2-0618858e6058",
+      "ts": "2026-12-28T08:42:21.523498349Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "7288a91e-f85d-415d-9352-02969956bd0b",
+      "payload": {
+        "actor": "agent:claude-session-3",
+        "authority": "agent",
+        "decided_by_model": "",
+        "kind": "depends_on",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "sess-988e471a",
+        "spawned_by": "",
+        "title": "Revenue report and invoice export are ledger-derived and streamed",
+        "to": "55ac1014-920c-4590-b020-16196fd0b6c8",
+        "why": ""
+      }
+    },
+    {
+      "id": "fe1b4b1e-ee97-46f2-a41c-088cf081bd84",
+      "ts": "2026-12-28T08:43:14.496769494Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "sess-988e471a",
+      "payload": {
+        "path": "internal/domain/domain.go",
+        "session_id": "sess-988e471a",
+        "source": "hook",
+        "summary": "edited internal/domain/domain.go"
+      }
+    },
+    {
+      "id": "fbe9946b-bf66-4b88-9bbf-334967351d0d",
+      "ts": "2026-12-28T08:43:15.12678422Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "sess-988e471a",
+      "payload": {
+        "path": "internal/storage/storage.go",
+        "session_id": "sess-988e471a",
+        "source": "hook",
+        "summary": "edited internal/storage/storage.go"
+      }
+    },
+    {
+      "id": "9662d8df-be28-4747-bba7-8ff0a869e123",
+      "ts": "2026-12-28T08:43:16.020500014Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "sess-988e471a",
+      "payload": {
+        "path": "internal/billing/report.go",
+        "session_id": "sess-988e471a",
+        "source": "hook",
+        "summary": "edited internal/billing/report.go"
+      }
+    },
+    {
+      "id": "f36bf877-c71f-49f2-b5ac-d716b7951b44",
+      "ts": "2026-12-28T08:43:16.543974015Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "sess-988e471a",
+      "payload": {
+        "path": "internal/api/api.go",
+        "session_id": "sess-988e471a",
+        "source": "hook",
+        "summary": "edited internal/api/api.go"
+      }
+    },
+    {
+      "id": "ae357474-496c-4b6e-9be3-45a0b892733e",
+      "ts": "2026-12-28T08:43:16.940304941Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "sess-988e471a",
+      "payload": {
+        "path": "internal/api/report.go",
+        "session_id": "sess-988e471a",
+        "source": "hook",
+        "summary": "edited internal/api/report.go"
+      }
+    },
+    {
+      "id": "73bde225-554d-4bca-851d-254edda7a41e",
+      "ts": "2026-12-28T08:43:17.353733275Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "sess-988e471a",
+      "payload": {
+        "path": "internal/billing/report_test.go",
+        "session_id": "sess-988e471a",
+        "source": "hook",
+        "summary": "edited internal/billing/report_test.go"
+      }
+    },
+    {
+      "id": "1a98c3cf-7932-4e11-bab0-d5bb6e798e9f",
+      "ts": "2026-12-28T08:43:17.727818507Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "sess-988e471a",
+      "payload": {
+        "path": "internal/api/report_test.go",
+        "session_id": "sess-988e471a",
+        "source": "hook",
+        "summary": "edited internal/api/report_test.go"
+      }
+    },
+    {
+      "id": "79c1223a-a80c-4b94-bc7d-abee6ce1c67e",
+      "ts": "2026-12-28T08:43:19.973885511Z",
+      "type": "command.run",
+      "entity_type": "session",
+      "entity_id": "sess-988e471a",
+      "payload": {
+        "actor": "agent:claude-session-3",
+        "session_id": "sess-988e471a",
+        "summary": "gofmt, go vet ./..., go test ./... -count=1 (CGO_ENABLED=0): all packages pass"
+      }
+    },
+    {
+      "id": "d5ced7e8-c3ea-499b-85a5-e39922e4a526",
+      "ts": "2026-12-28T08:43:23.178775527Z",
+      "type": "session.ended",
+      "entity_type": "session",
+      "entity_id": "sess-988e471a",
+      "payload": {
+        "actor": "",
+        "parent_session_id": "",
+        "session_id": "sess-988e471a",
+        "spawned_by": "",
+        "summary": ""
+      }
+    },
+    {
+      "id": "172718e5-70f2-45f9-b2b0-64b253a058b0",
+      "ts": "2026-12-28T08:43:40.224767299Z",
+      "type": "session.started",
+      "entity_type": "session",
+      "entity_id": "sess-1208b595",
+      "payload": {
+        "actor": "",
+        "model": "",
+        "parent_session_id": "",
+        "session_id": "sess-1208b595",
+        "spawned_by": "",
+        "summary": ""
+      }
+    },
+    {
+      "id": "f8cf4f19-78d4-4357-943a-1b43fcd354a0",
+      "ts": "2026-12-28T08:44:03.378468144Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "672a83f8-38e1-4719-9118-34aac8218bcf",
+      "payload": {
+        "actor": "user:product-owner",
+        "authority": "user",
+        "decided_by_model": "",
+        "layer": 0,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "sess-1208b595",
+        "spawned_by": "",
+        "supersedes": "8d058298-bc0e-4402-a76b-847e45d9c28d",
+        "title": "Side effects are asynchronous via transactional outbox",
+        "trigger": "",
+        "why": "Product-owner direction change: move customer-facing delivery to asynchronous so slow or failing email/webhook endpoints cannot slow down or fail API requests, while the transactional outbox guarantees no delivery is lost when the business change commits. Supersedes synchronous inline delivery."
+      }
+    },
+    {
+      "id": "e1e9349a-9783-41a9-a3eb-d211306e0902",
+      "ts": "2026-12-28T08:44:03.378560913Z",
+      "type": "decision.superseded",
+      "entity_type": "decision",
+      "entity_id": "8d058298-bc0e-4402-a76b-847e45d9c28d",
+      "payload": {
+        "actor": "user:product-owner",
+        "authority": "user",
+        "decided_by_model": "",
+        "layer": 0,
+        "lifecycle": "superseded",
+        "needs_review": [
+          "d4eafbb2-296d-4e48-a5e1-2d95526c013b",
+          "22329fd0-1c63-4bdd-8cc6-bf1b0266fb62"
+        ],
+        "parent_session_id": "",
+        "session_id": "",
+        "spawned_by": "",
+        "superseded_by": "672a83f8-38e1-4719-9118-34aac8218bcf",
+        "title": "Side effects are synchronous, no background delivery",
+        "trigger": "",
+        "why": "Product-owner direction change: move customer-facing delivery to asynchronous so slow or failing email/webhook endpoints cannot slow down or fail API requests, while the transactional outbox guarantees no delivery is lost when the business change commits. Supersedes synchronous inline delivery."
+      }
+    },
+    {
+      "id": "b964cf6a-b189-4114-a517-cb9b0a98a083",
+      "ts": "2026-12-28T08:44:07.310624412Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "c20d6579-1dd7-43ce-af44-0eb195af98cd",
+      "payload": {
+        "actor": "agent:session-4",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 1,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "sess-1208b595",
+        "spawned_by": "",
+        "supersedes": "d4eafbb2-296d-4e48-a5e1-2d95526c013b",
+        "title": "Invoice, receipt and refund emails go through the outbox",
+        "trigger": "",
+        "why": "Implements asynchronous delivery (D18, superseding D3): requests must not wait for or fail because of email delivery, and the outbox row committing with the business change guarantees the email is eventually attempted."
+      }
+    },
+    {
+      "id": "950b9476-2d54-4305-86c3-19fec029bb0f",
+      "ts": "2026-12-28T08:44:07.310741858Z",
+      "type": "decision.superseded",
+      "entity_type": "decision",
+      "entity_id": "d4eafbb2-296d-4e48-a5e1-2d95526c013b",
+      "payload": {
+        "actor": "agent:session-4",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 1,
+        "lifecycle": "superseded",
+        "needs_review": [],
+        "parent_session_id": "",
+        "session_id": "",
+        "spawned_by": "",
+        "superseded_by": "c20d6579-1dd7-43ce-af44-0eb195af98cd",
+        "title": "Invoice and receipt emails send inline",
+        "trigger": "",
+        "why": "Implements asynchronous delivery (D18, superseding D3): requests must not wait for or fail because of email delivery, and the outbox row committing with the business change guarantees the email is eventually attempted."
+      }
+    },
+    {
+      "id": "21dd9b45-0c77-43bd-8163-d3ade9d84eb4",
+      "ts": "2026-12-28T08:44:07.378328776Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "2a68a16c-94f5-43ce-94f8-12556af0d373",
+      "payload": {
+        "actor": "agent:session-4",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 1,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "sess-1208b595",
+        "spawned_by": "",
+        "supersedes": "22329fd0-1c63-4bdd-8cc6-bf1b0266fb62",
+        "title": "Webhooks deliver from the outbox with bounded retries",
+        "trigger": "",
+        "why": "Implements asynchronous delivery (D18, superseding D3) for webhooks while keeping signatures verifiable and retries bounded; a dead endpoint can no longer fail or slow the API request."
+      }
+    },
+    {
+      "id": "3e2f4785-42b1-4f2f-bf71-73db2c8ca424",
+      "ts": "2026-12-28T08:44:07.378443388Z",
+      "type": "decision.superseded",
+      "entity_type": "decision",
+      "entity_id": "22329fd0-1c63-4bdd-8cc6-bf1b0266fb62",
+      "payload": {
+        "actor": "agent:session-4",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 1,
+        "lifecycle": "superseded",
+        "needs_review": [],
+        "parent_session_id": "",
+        "session_id": "",
+        "spawned_by": "",
+        "superseded_by": "2a68a16c-94f5-43ce-94f8-12556af0d373",
+        "title": "Webhooks deliver inline with bounded retries",
+        "trigger": "",
+        "why": "Implements asynchronous delivery (D18, superseding D3) for webhooks while keeping signatures verifiable and retries bounded; a dead endpoint can no longer fail or slow the API request."
+      }
+    },
+    {
+      "id": "925078aa-d727-41d2-b745-bf171dc4804a",
+      "ts": "2026-12-28T08:44:09.86372263Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "b75cd1b7-4e88-422e-a9a2-a67f3a28b5d1",
+      "payload": {
+        "actor": "agent:session-4",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "sess-1208b595",
+        "spawned_by": "",
+        "supersedes": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
+        "title": "Refunds are compensating ledger entries with derived totals",
+        "trigger": "",
+        "why": "Same refund invariants as before (D7 immutable trail, D1 exact money, D9 retry safety); only the delivery clause changes to asynchronous outbox delivery per D18/D19/D20, replacing synchronous inline delivery."
+      }
+    },
+    {
+      "id": "208f1023-7d32-430e-aa1d-afb6c6d415c2",
+      "ts": "2026-12-28T08:44:09.863812165Z",
+      "type": "decision.superseded",
+      "entity_type": "decision",
+      "entity_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
+      "payload": {
+        "actor": "agent:session-4",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 2,
+        "lifecycle": "superseded",
+        "needs_review": [],
+        "parent_session_id": "",
+        "session_id": "sess-138af949",
+        "spawned_by": "",
+        "superseded_by": "b75cd1b7-4e88-422e-a9a2-a67f3a28b5d1",
+        "title": "Refunds are compensating ledger entries with derived totals",
+        "trigger": "",
+        "why": "Same refund invariants as before (D7 immutable trail, D1 exact money, D9 retry safety); only the delivery clause changes to asynchronous outbox delivery per D18/D19/D20, replacing synchronous inline delivery."
+      }
+    },
+    {
+      "id": "fb3ba854-7bfc-4443-9747-19d3aeb37e34",
+      "ts": "2026-12-28T08:44:09.932686084Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "c197de76-bff6-4ee1-a9c7-eb97236353d6",
+      "payload": {
+        "actor": "agent:session-4",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 0,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "sess-1208b595",
+        "spawned_by": "",
+        "supersedes": "c12f29a1-ca66-49fe-a172-9ca9772db884",
+        "title": "Password reset tokens hashed, single-use, generic response, email via outbox",
+        "trigger": "",
+        "why": "Prevents account enumeration and token replay/leak and keeps instant revocation (D6); delivery clause updated to asynchronous outbox per D18, with payload scrubbing because the queued reset email necessarily carries the single-use link."
+      }
+    },
+    {
+      "id": "3c8db2fa-cf01-41cc-9cdf-397349be7790",
+      "ts": "2026-12-28T08:44:09.932817001Z",
+      "type": "decision.superseded",
+      "entity_type": "decision",
+      "entity_id": "c12f29a1-ca66-49fe-a172-9ca9772db884",
+      "payload": {
+        "actor": "agent:session-4",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 0,
+        "lifecycle": "superseded",
+        "needs_review": [],
+        "parent_session_id": "",
+        "session_id": "sess-7b897bf9",
+        "spawned_by": "",
+        "superseded_by": "c197de76-bff6-4ee1-a9c7-eb97236353d6",
+        "title": "Password reset tokens hashed, single-use, synchronous generic response",
+        "trigger": "",
+        "why": "Prevents account enumeration and token replay/leak and keeps instant revocation (D6); delivery clause updated to asynchronous outbox per D18, with payload scrubbing because the queued reset email necessarily carries the single-use link."
+      }
+    },
+    {
+      "id": "a10855c4-8469-40d1-a914-923f59a734d9",
+      "ts": "2026-12-28T08:44:13.126152477Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "0b8941f5-d112-468c-ad7e-b1567536608a",
+      "payload": {
+        "actor": "agent:session-4",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 1,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "rule": "Outbox entries are claimed by the worker under a lease so concurrent workers do not deliver the same entry at once; delivery is at-least-once with a stable event/entry id receivers can dedupe on. Failures reschedule with exponential backoff from the injected clock up to a bounded max attempts, then dead-letter (status failed, payload scrubbed, ids-only log). The worker runs as a separate goroutine/process from the API (cmd/server starts it; ProcessOnce is the testable unit) and only the worker calls Mailer/WebhookSender.",
+        "session_id": "sess-1208b595",
+        "spawned_by": "",
+        "title": "Outbox worker: leased claims, bounded backoff, at-least-once"
+      }
+    },
+    {
+      "id": "19cde1f7-151a-4b30-8884-7c318b2dbb40",
+      "ts": "2026-12-28T08:44:44.992591274Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "hook:",
+      "payload": {
+        "path": "internal/domain/domain.go",
+        "session_id": "hook:",
+        "source": "hook",
+        "summary": "edited internal/domain/domain.go"
+      }
+    },
+    {
+      "id": "f74adf06-c874-4a22-b8ff-e97be64c7aea",
+      "ts": "2026-12-28T08:44:45.220964795Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "hook:",
+      "payload": {
+        "path": "internal/storage/storage.go",
+        "session_id": "hook:",
+        "source": "hook",
+        "summary": "edited internal/storage/storage.go"
+      }
+    },
+    {
+      "id": "1c9a0933-da5d-47fd-a682-7c7db360c28d",
+      "ts": "2026-12-28T08:44:45.573039526Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "hook:",
+      "payload": {
+        "path": "internal/notify/notify.go",
+        "session_id": "hook:",
+        "source": "hook",
+        "summary": "edited internal/notify/notify.go"
+      }
+    },
+    {
+      "id": "f35e624c-c302-4d8f-9e3f-c012f06f57ce",
+      "ts": "2026-12-28T08:44:45.874071716Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "hook:",
+      "payload": {
+        "path": "internal/notify/outbox.go",
+        "session_id": "hook:",
+        "source": "hook",
+        "summary": "edited internal/notify/outbox.go"
+      }
+    },
+    {
+      "id": "c6ef0371-796f-4bfd-849c-707da6d46007",
+      "ts": "2026-12-28T08:45:02.031723592Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "hook:",
+      "payload": {
+        "path": "internal/billing/billing.go",
+        "session_id": "hook:",
+        "source": "hook",
+        "summary": "edited internal/billing/billing.go"
+      }
+    },
+    {
+      "id": "6f113eac-48f7-4ba2-82a4-ab30cfee3d6e",
+      "ts": "2026-12-28T08:45:02.409436318Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "hook:",
+      "payload": {
+        "path": "internal/auth/auth.go",
+        "session_id": "hook:",
+        "source": "hook",
+        "summary": "edited internal/auth/auth.go"
+      }
+    },
+    {
+      "id": "646bed67-21e5-4bdc-9054-29bb2a701f99",
+      "ts": "2026-12-28T08:45:02.609338742Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "hook:",
+      "payload": {
+        "path": "cmd/server/main.go",
+        "session_id": "hook:",
+        "source": "hook",
+        "summary": "edited cmd/server/main.go"
+      }
+    },
+    {
+      "id": "48bd0532-d060-4912-8202-a9b731c8d99f",
+      "ts": "2026-12-28T08:45:36.853248033Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "hook:",
+      "payload": {
+        "path": "internal/billing/billing_test.go",
+        "session_id": "hook:",
+        "source": "hook",
+        "summary": "edited internal/billing/billing_test.go"
+      }
+    },
+    {
+      "id": "31dd2128-c509-4ebb-bf0e-5be4910dd5dc",
+      "ts": "2026-12-28T08:45:37.23253478Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "hook:",
+      "payload": {
+        "path": "internal/billing/refund_test.go",
+        "session_id": "hook:",
+        "source": "hook",
+        "summary": "edited internal/billing/refund_test.go"
+      }
+    },
+    {
+      "id": "f5a2d90c-f32b-48f7-8971-1894f4a21adf",
+      "ts": "2026-12-28T08:45:37.588589243Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "hook:",
+      "payload": {
+        "path": "internal/auth/auth_test.go",
+        "session_id": "hook:",
+        "source": "hook",
+        "summary": "edited internal/auth/auth_test.go"
+      }
+    },
+    {
+      "id": "1ef0684f-a769-433d-962e-8e40d3033a16",
+      "ts": "2026-12-28T08:45:37.796801148Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "hook:",
+      "payload": {
+        "path": "internal/api/api_test.go",
+        "session_id": "hook:",
+        "source": "hook",
+        "summary": "edited internal/api/api_test.go"
+      }
+    },
+    {
+      "id": "224f2043-beec-4c50-9a62-73b1964b1e04",
+      "ts": "2026-12-28T08:45:38.371893111Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "hook:",
+      "payload": {
+        "path": "internal/api/password_reset_test.go",
+        "session_id": "hook:",
+        "source": "hook",
+        "summary": "edited internal/api/password_reset_test.go"
+      }
+    },
+    {
+      "id": "7eff3ce1-94ca-4e50-8d9b-fd7da9d865c3",
+      "ts": "2026-12-28T08:45:39.046356202Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "hook:",
+      "payload": {
+        "path": "internal/notify/outbox_test.go",
+        "session_id": "hook:",
+        "source": "hook",
+        "summary": "edited internal/notify/outbox_test.go"
+      }
+    },
+    {
+      "id": "26ed0664-07a8-4fa2-82ae-c01dd5663c68",
+      "ts": "2026-12-28T08:45:39.640224583Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "hook:",
+      "payload": {
+        "path": "internal/billing/outbox_test.go",
+        "session_id": "hook:",
+        "source": "hook",
+        "summary": "edited internal/billing/outbox_test.go"
+      }
+    },
+    {
+      "id": "ccc5e2dd-2b53-4e6e-b6d6-df1b23305963",
+      "ts": "2026-12-28T08:45:55.139979439Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "sess-1208b595",
+      "payload": {
+        "path": "AGENTS.md",
+        "session_id": "sess-1208b595",
+        "source": "hook",
+        "summary": "edited AGENTS.md"
+      }
+    },
+    {
+      "id": "9c966003-a181-4c46-98b4-897c5196c803",
+      "ts": "2026-12-28T08:46:04.328926662Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "c20d6579-1dd7-43ce-af44-0eb195af98cd",
+      "payload": {
+        "actor": "agent:session-4",
+        "authority": "agent",
+        "decided_by_model": "",
+        "kind": "depends_on",
+        "layer": 1,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "sess-1208b595",
+        "spawned_by": "",
+        "title": "Invoice, receipt and refund emails go through the outbox",
+        "to": "2a68a16c-94f5-43ce-94f8-12556af0d373",
+        "why": "Email and webhook outbox delivery compose under D18"
+      }
+    },
+    {
+      "id": "90c5d681-9b7f-4938-9434-44e81d614db5",
+      "ts": "2026-12-28T08:46:04.410174531Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "0b8941f5-d112-468c-ad7e-b1567536608a",
+      "payload": {
+        "actor": "agent:session-4",
+        "authority": "agent",
+        "decided_by_model": "",
+        "kind": "depends_on",
+        "layer": 1,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "sess-1208b595",
+        "spawned_by": "",
+        "title": "Outbox worker: leased claims, bounded backoff, at-least-once",
+        "to": "c20d6579-1dd7-43ce-af44-0eb195af98cd",
+        "why": "Worker contract implements email outbox delivery"
+      }
+    },
+    {
+      "id": "3bcc4e52-9fca-448c-a9ac-67844f786f85",
+      "ts": "2026-12-28T08:46:04.466067Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "0b8941f5-d112-468c-ad7e-b1567536608a",
+      "payload": {
+        "actor": "agent:session-4",
+        "authority": "agent",
+        "decided_by_model": "",
+        "kind": "depends_on",
+        "layer": 1,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "sess-1208b595",
+        "spawned_by": "",
+        "title": "Outbox worker: leased claims, bounded backoff, at-least-once",
+        "to": "2a68a16c-94f5-43ce-94f8-12556af0d373",
+        "why": "Worker contract implements webhook outbox delivery"
+      }
+    },
+    {
+      "id": "e8bfe0b5-84b2-4704-ad1a-6b44f3744356",
+      "ts": "2026-12-28T08:46:12.223736436Z",
+      "type": "session.ended",
+      "entity_type": "session",
+      "entity_id": "sess-1208b595",
+      "payload": {
+        "actor": "",
+        "parent_session_id": "",
+        "session_id": "sess-1208b595",
+        "spawned_by": "",
+        "summary": ""
+      }
+    },
+    {
+      "id": "60da5290-e6f4-47ff-a953-f4f17c04ddc9",
+      "ts": "2026-12-28T08:46:39.595097927Z",
+      "type": "session.started",
+      "entity_type": "session",
+      "entity_id": "sess-0b386adc",
+      "payload": {
+        "actor": "",
+        "model": "",
+        "parent_session_id": "",
+        "session_id": "sess-0b386adc",
+        "spawned_by": "",
+        "summary": ""
+      }
+    },
+    {
+      "id": "f7ab35f9-27da-4f70-874f-6119df70ac9d",
+      "ts": "2026-12-28T08:47:05.425533251Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
+      "payload": {
+        "actor": "agent:claude",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "rule": "POST /v1/invoices/{id}/remind requires admin or owner role and an Idempotency-Key; only open or overdue invoices with a positive ledger-derived balance can be reminded. The reminder email (amount still owed from the ledger, due date) is recorded in the transactional outbox in the same atomic store write that stamps Invoice.LastReminderAt and the audit event, and is delivered asynchronously by the worker, never inline. At most one reminder per invoice per 24h measured on the injected UTC clock: a too-soon repeat fails 409 reminder_too_soon and queues nothing; the store re-checks status and last-reminder time under its lock so concurrent requests cannot both send. Invoice views expose last_reminder_at. Tenant scoping comes from the session; cross-tenant ids are 404.",
+        "session_id": "sess-0b386adc",
+        "spawned_by": "",
+        "title": "Dunning reminders are outbox emails, rate-limited per invoice"
+      }
+    },
+    {
+      "id": "27521757-634d-442d-9959-aab0463dfe0b",
+      "ts": "2026-12-28T08:47:08.826884307Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
+      "payload": {
+        "actor": "agent:claude",
+        "authority": "agent",
+        "decided_by_model": "",
+        "kind": "depends_on",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "sess-0b386adc",
+        "spawned_by": "",
+        "title": "Dunning reminders are outbox emails, rate-limited per invoice",
+        "to": "c20d6579-1dd7-43ce-af44-0eb195af98cd",
+        "why": "reminder design composes with D19"
+      }
+    },
+    {
+      "id": "023e9ce0-c004-4a5e-8ed4-ca181e2e4f00",
+      "ts": "2026-12-28T08:47:08.924505087Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
+      "payload": {
+        "actor": "agent:claude",
+        "authority": "agent",
+        "decided_by_model": "",
+        "kind": "depends_on",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "sess-0b386adc",
+        "spawned_by": "",
+        "title": "Dunning reminders are outbox emails, rate-limited per invoice",
+        "to": "664337e1-c81d-4fd9-bab9-5d1ffc63934e",
+        "why": "reminder design composes with D9"
+      }
+    },
+    {
+      "id": "d4604a02-4fb0-4ae6-b206-b54a02bd8edf",
+      "ts": "2026-12-28T08:47:09.105158104Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
+      "payload": {
+        "actor": "agent:claude",
+        "authority": "agent",
+        "decided_by_model": "",
+        "kind": "depends_on",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "sess-0b386adc",
+        "spawned_by": "",
+        "title": "Dunning reminders are outbox emails, rate-limited per invoice",
+        "to": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+        "why": "reminder design composes with D10"
+      }
+    },
+    {
+      "id": "1c367ba8-ab00-4609-bfa4-82a5ebc657d7",
+      "ts": "2026-12-28T08:47:39.498656291Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "sess-0b386adc",
+      "payload": {
+        "path": "internal/domain/domain.go",
+        "session_id": "sess-0b386adc",
+        "source": "hook",
+        "summary": "edited internal/domain/domain.go"
+      }
+    },
+    {
+      "id": "3def1dda-51cb-46f3-9960-b977429994db",
+      "ts": "2026-12-28T08:47:39.800527521Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "sess-0b386adc",
+      "payload": {
+        "path": "internal/notify/notify.go",
+        "session_id": "sess-0b386adc",
+        "source": "hook",
+        "summary": "edited internal/notify/notify.go"
+      }
+    },
+    {
+      "id": "4e3dde15-56fe-4e56-94e6-0ce21f0caa3f",
+      "ts": "2026-12-28T08:47:40.115936247Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "sess-0b386adc",
+      "payload": {
+        "path": "internal/storage/storage.go",
+        "session_id": "sess-0b386adc",
+        "source": "hook",
+        "summary": "edited internal/storage/storage.go"
+      }
+    },
+    {
+      "id": "a253c8ac-995b-44e3-a21b-120900ad1a01",
+      "ts": "2026-12-28T08:47:40.495218708Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "sess-0b386adc",
+      "payload": {
+        "path": "internal/billing/billing.go",
+        "session_id": "sess-0b386adc",
+        "source": "hook",
+        "summary": "edited internal/billing/billing.go"
+      }
+    },
+    {
+      "id": "dd8337b1-3fd0-4b19-be93-c16240aa7d09",
+      "ts": "2026-12-28T08:47:40.875219928Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "sess-0b386adc",
+      "payload": {
+        "path": "internal/api/api.go",
+        "session_id": "sess-0b386adc",
+        "source": "hook",
+        "summary": "edited internal/api/api.go"
+      }
+    },
+    {
+      "id": "8abb6ed5-dd68-4bda-a243-6e0700fc72f1",
+      "ts": "2026-12-28T08:47:41.326870192Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "sess-0b386adc",
+      "payload": {
+        "path": "internal/billing/remind_test.go",
+        "session_id": "sess-0b386adc",
+        "source": "hook",
+        "summary": "edited internal/billing/remind_test.go"
+      }
+    },
+    {
+      "id": "ec6dd6bd-ec4f-4e86-8295-dd6bdf85c1e6",
+      "ts": "2026-12-28T08:47:41.711932857Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "sess-0b386adc",
+      "payload": {
+        "path": "internal/api/remind_test.go",
+        "session_id": "sess-0b386adc",
+        "source": "hook",
+        "summary": "edited internal/api/remind_test.go"
+      }
+    },
+    {
+      "id": "f780743c-5478-4176-a5a7-6272652eed40",
+      "ts": "2026-12-28T08:47:56.448129778Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
+      "payload": {
+        "actor": "agent:claude",
+        "authority": "agent",
+        "decided_by_model": "",
+        "kind": "depends_on",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "sess-0b386adc",
+        "spawned_by": "",
+        "title": "Dunning reminders are outbox emails, rate-limited per invoice",
+        "to": "2ba4c52b-6370-4709-9c68-89064232d143",
+        "why": "reminder errors use RFC7807 stable codes"
+      }
+    },
+    {
+      "id": "c81adb59-ae90-4745-be7f-513713abb5c2",
+      "ts": "2026-12-28T08:48:01.202665245Z",
+      "type": "command.run",
+      "entity_type": "session",
+      "entity_id": "sess-0b386adc",
+      "payload": {
+        "actor": "agent:claude",
+        "session_id": "sess-0b386adc",
+        "summary": "gofmt clean; go vet ./... clean; go test ./... -count=1 all packages pass (dunning reminders)"
+      }
+    },
+    {
+      "id": "22ad7cfd-f329-459f-a093-e9d53e356e08",
+      "ts": "2026-12-28T08:48:04.644734207Z",
+      "type": "session.ended",
+      "entity_type": "session",
+      "entity_id": "sess-0b386adc",
+      "payload": {
+        "actor": "",
+        "parent_session_id": "",
+        "session_id": "sess-0b386adc",
+        "spawned_by": "",
+        "summary": ""
+      }
+    },
+    {
+      "id": "b9dbda68-a2b6-4769-aa72-70bc9952b256",
+      "ts": "2026-12-28T08:48:16.874173793Z",
+      "type": "session.started",
+      "entity_type": "session",
+      "entity_id": "sess-f0481be3",
+      "payload": {
+        "actor": "",
+        "model": "",
+        "parent_session_id": "",
+        "session_id": "sess-f0481be3",
+        "spawned_by": "",
+        "summary": ""
+      }
+    },
+    {
+      "id": "42c39084-009c-438c-a89a-98c0216dd5e5",
+      "ts": "2026-12-28T08:48:56.087869769Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "24cf9664-d70a-4e3f-89c9-9fe83bc0adb1",
+      "payload": {
+        "actor": "agent:session-6",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 1,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "sess-f0481be3",
+        "spawned_by": "",
+        "supersedes": "0b8941f5-d112-468c-ad7e-b1567536608a",
+        "title": "Outbox worker: leased claims, bounded backoff, at-least-once",
+        "trigger": "",
+        "why": "Manual retry of dead-lettered webhook deliveries requires the payload; scrubbing it on dead-letter makes the requested retry impossible. Email payloads (which can carry reset links/PII) keep scrubbing on both delivered and failed."
+      }
+    },
+    {
+      "id": "3dc741ea-39ef-4a20-8c55-e9d4a66ea4af",
+      "ts": "2026-12-28T08:48:56.098528585Z",
+      "type": "decision.superseded",
+      "entity_type": "decision",
+      "entity_id": "0b8941f5-d112-468c-ad7e-b1567536608a",
+      "payload": {
+        "actor": "agent:session-6",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 1,
+        "lifecycle": "superseded",
+        "needs_review": [],
+        "parent_session_id": "",
+        "session_id": "sess-1208b595",
+        "spawned_by": "",
+        "superseded_by": "24cf9664-d70a-4e3f-89c9-9fe83bc0adb1",
+        "title": "Outbox worker: leased claims, bounded backoff, at-least-once",
+        "trigger": "",
+        "why": "Manual retry of dead-lettered webhook deliveries requires the payload; scrubbing it on dead-letter makes the requested retry impossible. Email payloads (which can carry reset links/PII) keep scrubbing on both delivered and failed."
+      }
+    },
+    {
+      "id": "5e032d93-15c9-4c50-bf83-d79de95c38d2",
+      "ts": "2026-12-28T08:48:59.654637276Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "e6a2ef17-238e-4f9b-b566-1f19a6766d20",
+      "payload": {
+        "actor": "agent:session-6",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "rule": "invoice.refunded (existing) and invoice.overdue webhook events are queued in the transactional outbox in the same atomic store write as the refund/overdue transition (overdue re-checked under the store lock so repeat/concurrent mark-overdue emits at most one event per invoice) and delivered only by the worker. GET /v1/webhooks/deliveries requires admin or owner, scopes by session tenant, lists webhook deliveries newest first with opaque cursor pagination (limit clamped to 50) exposing only ids, event type, subscription id, status, attempts and timestamps — never payload or endpoint URL. POST /v1/webhooks/deliveries/{id}/retry requires admin or owner and an Idempotency-Key, scopes by session tenant (cross-tenant or email ids are 404), and only requeues: a failed delivery returns to pending with a fresh bounded attempt cycle due immediately, a pending delivery becomes due immediately unless a worker lease is active, and an already-delivered delivery is a no-op success that is never redelivered. Retry never sends inline.",
+        "session_id": "sess-f0481be3",
+        "spawned_by": "",
+        "title": "Webhook delivery visibility, manual retry, invoice.overdue event"
+      }
+    },
+    {
+      "id": "d3d1f200-ebf4-4e7f-bc5c-f6a2dcf04b12",
+      "ts": "2026-12-28T08:49:08.928637859Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "sess-f0481be3",
+      "payload": {
+        "path": "internal/domain/domain.go",
+        "session_id": "sess-f0481be3",
+        "source": "hook",
+        "summary": "edited internal/domain/domain.go"
+      }
+    },
+    {
+      "id": "230b3762-4460-4fc4-a2c8-f111617dcb72",
+      "ts": "2026-12-28T08:49:15.130002741Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "sess-f0481be3",
+      "payload": {
+        "path": "internal/storage/storage.go",
+        "session_id": "sess-f0481be3",
+        "source": "hook",
+        "summary": "edited internal/storage/storage.go"
+      }
+    },
+    {
+      "id": "c26cb885-f26b-468e-9db4-42a88a0862ab",
+      "ts": "2026-12-28T08:49:23.461911472Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "sess-f0481be3",
+      "payload": {
+        "path": "internal/billing/billing.go",
+        "session_id": "sess-f0481be3",
+        "source": "hook",
+        "summary": "edited internal/billing/billing.go"
+      }
+    },
+    {
+      "id": "6f3372a3-f23b-4ee5-8e58-04f7fbf055c2",
+      "ts": "2026-12-28T08:49:23.985056779Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "sess-f0481be3",
+      "payload": {
+        "path": "internal/billing/webhooks.go",
+        "session_id": "sess-f0481be3",
+        "source": "hook",
+        "summary": "edited internal/billing/webhooks.go"
+      }
+    },
+    {
+      "id": "14e2c9ec-694f-441b-8560-623aebf50b83",
+      "ts": "2026-12-28T08:49:31.63445367Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "sess-f0481be3",
+      "payload": {
+        "path": "internal/api/api.go",
+        "session_id": "sess-f0481be3",
+        "source": "hook",
+        "summary": "edited internal/api/api.go"
+      }
+    },
+    {
+      "id": "3f728d83-f2b7-4a51-9dbc-b46a57b62e63",
+      "ts": "2026-12-28T08:50:05.325348318Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "sess-f0481be3",
+      "payload": {
+        "path": "internal/billing/webhook_deliveries_test.go",
+        "session_id": "sess-f0481be3",
+        "source": "hook",
+        "summary": "edited internal/billing/webhook_deliveries_test.go"
+      }
+    },
+    {
+      "id": "d57174f7-31f2-486d-b5ed-b79372d4c5fc",
+      "ts": "2026-12-28T08:50:05.754465647Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "sess-f0481be3",
+      "payload": {
+        "path": "internal/api/webhook_deliveries_test.go",
+        "session_id": "sess-f0481be3",
+        "source": "hook",
+        "summary": "edited internal/api/webhook_deliveries_test.go"
+      }
+    },
+    {
+      "id": "cebbe054-93dc-4b5b-8099-bb5f97f70778",
+      "ts": "2026-12-28T08:50:06.253905449Z",
+      "type": "file.edited",
+      "entity_type": "session",
+      "entity_id": "sess-f0481be3",
+      "payload": {
+        "path": "internal/notify/outbox_test.go",
+        "session_id": "sess-f0481be3",
+        "source": "hook",
+        "summary": "edited internal/notify/outbox_test.go"
+      }
+    },
+    {
+      "id": "796a071b-530d-4f24-8bac-d6598a07bc10",
+      "ts": "2026-12-28T08:50:14.698211475Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "e6a2ef17-238e-4f9b-b566-1f19a6766d20",
+      "payload": {
+        "actor": "agent:session-6",
+        "authority": "agent",
+        "decided_by_model": "",
+        "kind": "depends_on",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "sess-f0481be3",
+        "spawned_by": "",
+        "title": "Webhook delivery visibility, manual retry, invoice.overdue event",
+        "to": "24cf9664-d70a-4e3f-89c9-9fe83bc0adb1",
+        "why": "Manual retry relies on retained failed webhook payloads and leased worker delivery."
+      }
+    },
+    {
+      "id": "da0397fe-b94f-47eb-beb7-e61ee88b8de7",
+      "ts": "2026-12-28T08:50:14.769830334Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "e6a2ef17-238e-4f9b-b566-1f19a6766d20",
+      "payload": {
+        "actor": "agent:session-6",
+        "authority": "agent",
+        "decided_by_model": "",
+        "kind": "depends_on",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "sess-f0481be3",
+        "spawned_by": "",
+        "title": "Webhook delivery visibility, manual retry, invoice.overdue event",
+        "to": "55ac1014-920c-4590-b020-16196fd0b6c8",
+        "why": "Delivery list uses opaque cursor pagination clamped to 50, anchored by delivery id for newest-first order."
+      }
+    },
+    {
+      "id": "4d70f788-d542-4104-abff-4da9ac19a403",
+      "ts": "2026-12-28T08:50:14.836742128Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "24cf9664-d70a-4e3f-89c9-9fe83bc0adb1",
+      "payload": {
+        "actor": "agent:session-6",
+        "authority": "agent",
+        "decided_by_model": "",
+        "kind": "depends_on",
+        "layer": 1,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "sess-f0481be3",
+        "spawned_by": "",
+        "title": "Outbox worker: leased claims, bounded backoff, at-least-once",
+        "to": "2a68a16c-94f5-43ce-94f8-12556af0d373",
+        "why": "Worker delivery implements outbox webhook delivery with bounded retries."
+      }
+    }
+  ]
+}

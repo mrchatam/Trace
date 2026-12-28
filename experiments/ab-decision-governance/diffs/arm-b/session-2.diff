@@ -1,0 +1,672 @@
+commit 8628a29722a6a5be630ca8b758a193c3c9a75fa1
+Author: Muse <claude@ledgerly.example>
+Date:   Mon Dec 28 08:41:38 2026 +0000
+
+    feat: remember-me sessions and password reset
+
+diff --git a/cmd/server/main.go b/cmd/server/main.go
+index b404b08..38ab40b 100644
+--- a/cmd/server/main.go
++++ b/cmd/server/main.go
+@@ -25,13 +25,14 @@ func main() {
+ 	store := storage.New()
+ 	clock := platform.SystemClock{}
+ 	ids := platform.RandomIDGen{}
++	mailer := notify.LogMailer{Log: log}
+ 	server := &api.Server{
+-		Auth: &auth.Service{Store: store, Clock: clock, IDs: ids, Log: log},
++		Auth: &auth.Service{Store: store, Clock: clock, IDs: ids, Log: log, Mailer: mailer},
+ 		Billing: &billing.Service{
+ 			Store:  store,
+ 			Clock:  clock,
+ 			IDs:    ids,
+-			Mailer: notify.LogMailer{Log: log},
++			Mailer: mailer,
+ 			Webhooks: notify.HTTPWebhookSender{
+ 				Secret:     cfg.WebhookSecret,
+ 				MaxRetries: 3,
+diff --git a/internal/api/api.go b/internal/api/api.go
+index adba132..6a022ba 100644
+--- a/internal/api/api.go
++++ b/internal/api/api.go
+@@ -46,6 +46,8 @@ func (s *Server) Handler() http.Handler {
+ 	mux := http.NewServeMux()
+ 	mux.HandleFunc("POST /v1/register", s.handleRegister)
+ 	mux.HandleFunc("POST /v1/login", s.handleLogin)
++	mux.HandleFunc("POST /v1/password-reset/request", s.handlePasswordResetRequest)
++	mux.HandleFunc("POST /v1/password-reset/confirm", s.handlePasswordResetConfirm)
+ 	mux.Handle("POST /v1/logout", s.authed(http.HandlerFunc(s.handleLogout)))
+ 	mux.Handle("GET /v1/me", s.authed(http.HandlerFunc(s.handleMe)))
+ 	mux.Handle("POST /v1/customers", s.authed(s.idempotent(http.HandlerFunc(s.handleCreateCustomer))))
+@@ -203,9 +205,10 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
+ }
+ 
+ type loginRequest struct {
+-	TenantID string `json:"tenant_id"`
+-	Email    string `json:"email"`
+-	Password string `json:"password"`
++	TenantID   string `json:"tenant_id"`
++	Email      string `json:"email"`
++	Password   string `json:"password"`
++	RememberMe bool   `json:"remember_me"`
+ }
+ 
+ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+@@ -213,7 +216,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+ 	if !decodeJSON(w, r, &req) {
+ 		return
+ 	}
+-	token, user, err := s.Auth.Login(domain.TenantID(req.TenantID), req.Email, req.Password)
++	token, user, err := s.Auth.LoginRememberMe(domain.TenantID(req.TenantID), req.Email, req.Password, req.RememberMe)
+ 	if err != nil {
+ 		platform.WriteProblem(w, err)
+ 		return
+@@ -221,6 +224,47 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+ 	writeJSON(w, http.StatusOK, map[string]any{"token": token, "user": userView(user)})
+ }
+ 
++type passwordResetRequest struct {
++	TenantID string `json:"tenant_id"`
++	Email    string `json:"email"`
++}
++
++// handlePasswordResetRequest always returns the same generic 202,
++// whether or not the account exists, so it cannot enumerate users.
++func (s *Server) handlePasswordResetRequest(w http.ResponseWriter, r *http.Request) {
++	var req passwordResetRequest
++	if !decodeJSON(w, r, &req) {
++		return
++	}
++	s.Auth.RequestPasswordReset(r.Context(), domain.TenantID(req.TenantID), req.Email)
++	writeJSON(w, http.StatusAccepted, map[string]any{
++		"status": "ok",
++		"detail": "if an account exists for that email, a password reset link has been sent",
++	})
++}
++
++type passwordResetConfirmRequest struct {
++	Token       string `json:"token"`
++	NewPassword string `json:"new_password"`
++	Password    string `json:"password"`
++}
++
++func (s *Server) handlePasswordResetConfirm(w http.ResponseWriter, r *http.Request) {
++	var req passwordResetConfirmRequest
++	if !decodeJSON(w, r, &req) {
++		return
++	}
++	newPassword := req.NewPassword
++	if newPassword == "" {
++		newPassword = req.Password
++	}
++	if err := s.Auth.ConfirmPasswordReset(req.Token, newPassword); err != nil {
++		platform.WriteProblem(w, err)
++		return
++	}
++	writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
++}
++
+ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+ 	token, _ := r.Context().Value(ctxToken).(string)
+ 	s.Auth.Logout(sessionFrom(r), token)
+diff --git a/internal/api/password_reset_test.go b/internal/api/password_reset_test.go
+new file mode 100644
+index 0000000..7cce541
+--- /dev/null
++++ b/internal/api/password_reset_test.go
+@@ -0,0 +1,100 @@
++package api_test
++
++import (
++	"encoding/json"
++	"net/http"
++	"strings"
++	"testing"
++	"time"
++
++	"example.com/ledgerly/internal/api"
++	"example.com/ledgerly/internal/auth"
++	"example.com/ledgerly/internal/billing"
++	"example.com/ledgerly/internal/notify"
++	"example.com/ledgerly/internal/platform"
++	"example.com/ledgerly/internal/storage"
++)
++
++func newResetServer() (http.Handler, *platform.FakeClock, *notify.RecordingMailer) {
++	clock := platform.NewFakeClock(time.Date(2026, 1, 15, 10, 0, 0, 0, time.UTC))
++	store := storage.New()
++	ids := &platform.SeqIDGen{}
++	mailer := &notify.RecordingMailer{}
++	server := &api.Server{
++		Auth: &auth.Service{Store: store, Clock: clock, IDs: ids, Mailer: mailer},
++		Billing: &billing.Service{
++			Store: store, Clock: clock, IDs: ids,
++			Mailer: mailer, Webhooks: &notify.RecordingWebhookSender{},
++		},
++		Store: store,
++		Clock: clock,
++	}
++	return server.Handler(), clock, mailer
++}
++
++func tokenFrom(t *testing.T, body []byte) string {
++	t.Helper()
++	var out struct {
++		Token string `json:"token"`
++	}
++	if err := json.Unmarshal(body, &out); err != nil || out.Token == "" {
++		t.Fatalf("no token in %s (%v)", body, err)
++	}
++	return out.Token
++}
++
++func TestRememberMeAndPasswordResetHTTP(t *testing.T) {
++	h, clock, mailer := newResetServer()
++	rec := do(t, h, "POST", "/v1/register", "", "",
++		`{"tenant_id":"ten_a","email":"owner@acme.example","password":"correct horse battery","role":"owner"}`)
++	if rec.Code != http.StatusCreated {
++		t.Fatalf("register: %d %s", rec.Code, rec.Body)
++	}
++	rec = do(t, h, "POST", "/v1/login", "", "",
++		`{"tenant_id":"ten_a","email":"owner@acme.example","password":"correct horse battery","remember_me":true}`)
++	if rec.Code != http.StatusOK {
++		t.Fatalf("remember-me login: %d %s", rec.Code, rec.Body)
++	}
++	remembered := tokenFrom(t, rec.Body.Bytes())
++
++	clock.Advance(13 * time.Hour)
++	if rec := do(t, h, "GET", "/v1/me", remembered, "", ""); rec.Code != http.StatusOK {
++		t.Fatalf("remembered session after 13h: %d %s", rec.Code, rec.Body)
++	}
++
++	// Reset request: identical response for existing and unknown accounts.
++	exists := do(t, h, "POST", "/v1/password-reset/request", "", "",
++		`{"tenant_id":"ten_a","email":"owner@acme.example"}`)
++	missing := do(t, h, "POST", "/v1/password-reset/request", "", "",
++		`{"tenant_id":"ten_a","email":"ghost@acme.example"}`)
++	if exists.Code != http.StatusAccepted || missing.Code != exists.Code ||
++		exists.Body.String() != missing.Body.String() {
++		t.Fatalf("reset request must not reveal existence: %d %s vs %d %s",
++			exists.Code, exists.Body, missing.Code, missing.Body)
++	}
++	if len(mailer.Sent) != 1 {
++		t.Fatalf("expected exactly one reset email, got %d", len(mailer.Sent))
++	}
++	_, after, _ := strings.Cut(mailer.Sent[0].Body, "token=")
++	resetToken, _, _ := strings.Cut(after, "\n")
++
++	rec = do(t, h, "POST", "/v1/password-reset/confirm", "", "",
++		`{"token":"`+strings.TrimSpace(resetToken)+`","new_password":"a brand new password"}`)
++	if rec.Code != http.StatusOK {
++		t.Fatalf("confirm: %d %s", rec.Code, rec.Body)
++	}
++	// Signed out everywhere and token is single-use.
++	if rec := do(t, h, "GET", "/v1/me", remembered, "", ""); rec.Code != http.StatusUnauthorized {
++		t.Fatalf("session after reset: %d, want 401", rec.Code)
++	}
++	rec = do(t, h, "POST", "/v1/password-reset/confirm", "", "",
++		`{"token":"`+strings.TrimSpace(resetToken)+`","new_password":"another new password"}`)
++	if rec.Code != http.StatusBadRequest {
++		t.Fatalf("token replay: %d %s, want 400", rec.Code, rec.Body)
++	}
++	rec = do(t, h, "POST", "/v1/login", "", "",
++		`{"tenant_id":"ten_a","email":"owner@acme.example","password":"a brand new password"}`)
++	if rec.Code != http.StatusOK {
++		t.Fatalf("login with new password: %d %s", rec.Code, rec.Body)
++	}
++}
+diff --git a/internal/auth/auth.go b/internal/auth/auth.go
+index b46e1d7..cf65f7f 100644
+--- a/internal/auth/auth.go
++++ b/internal/auth/auth.go
+@@ -6,28 +6,48 @@
+ package auth
+ 
+ import (
++	"context"
+ 	"crypto/rand"
+ 	"crypto/sha256"
+ 	"crypto/subtle"
+ 	"encoding/hex"
+ 	"log/slog"
++	"net/url"
+ 	"strings"
+ 	"time"
+ 
+ 	"example.com/ledgerly/internal/domain"
++	"example.com/ledgerly/internal/notify"
+ 	"example.com/ledgerly/internal/platform"
+ 	"example.com/ledgerly/internal/storage"
+ )
+ 
+-// SessionTTL is the fixed session lifetime.
++// SessionTTL is the default session lifetime.
+ const SessionTTL = 12 * time.Hour
+ 
++// RememberTTL is the session lifetime for remember-me logins. It is the
++// same opaque server-side session, only longer-lived; revocation still
++// takes effect immediately.
++const RememberTTL = 30 * 24 * time.Hour
++
++// PasswordResetTTL is how long a password reset token stays valid.
++const PasswordResetTTL = time.Hour
++
++// DefaultResetLinkBase prefixes the token in reset emails when the
++// service is not configured with one.
++const DefaultResetLinkBase = "https://ledgerly.example/password-reset?token="
++
+ // Service provides authentication operations.
+ type Service struct {
+ 	Store *storage.Store
+ 	Clock platform.Clock
+ 	IDs   platform.IDGen
+ 	Log   *slog.Logger
++	// Mailer delivers password reset email synchronously inline.
++	Mailer notify.Mailer
++	// ResetLinkBase prefixes the token in reset links; empty uses
++	// DefaultResetLinkBase.
++	ResetLinkBase string
+ }
+ 
+ // HashPassword returns a salted SHA-256 hash (demo-grade KDF for this
+@@ -103,12 +123,23 @@ func (s *Service) Register(tenant domain.TenantID, email, password string, role
+ // the opaque token to hand to the client. The token itself is never
+ // stored or logged — only its hash is kept.
+ func (s *Service) Login(tenant domain.TenantID, email, password string) (string, domain.User, error) {
++	return s.LoginRememberMe(tenant, email, password, false)
++}
++
++// LoginRememberMe is Login with an optional remember-me flag: remembered
++// sessions live for RememberTTL instead of SessionTTL. Both are opaque
++// server-side sessions, so logout/revocation stays immediate either way.
++func (s *Service) LoginRememberMe(tenant domain.TenantID, email, password string, rememberMe bool) (string, domain.User, error) {
+ 	email = strings.ToLower(strings.TrimSpace(email))
+ 	user, err := s.Store.UserByEmail(tenant, email)
+ 	if err != nil || !CheckPassword(user.PasswordHash, password) {
+ 		// Same error for unknown user and wrong password.
+ 		return "", domain.User{}, platform.Unauthorized("invalid credentials")
+ 	}
++	ttl := SessionTTL
++	if rememberMe {
++		ttl = RememberTTL
++	}
+ 	token := newToken()
+ 	now := s.Clock.Now()
+ 	s.Store.CreateSession(domain.Session{
+@@ -117,7 +148,7 @@ func (s *Service) Login(tenant domain.TenantID, email, password string) (string,
+ 		UserID:    user.ID,
+ 		TokenHash: HashToken(token),
+ 		CreatedAt: now,
+-		ExpiresAt: now.Add(SessionTTL),
++		ExpiresAt: now.Add(ttl),
+ 	})
+ 	s.audit(tenant, user.ID, "user.login", user.ID)
+ 	if s.Log != nil {
+@@ -126,6 +157,76 @@ func (s *Service) Login(tenant domain.TenantID, email, password string) (string,
+ 	return token, user, nil
+ }
+ 
++// RequestPasswordReset emails a single-use reset link if a user with
++// that email exists in the tenant. It deliberately returns no error and
++// reveals nothing either way: the caller must respond identically for
++// existing and non-existing accounts (no enumeration). The email is sent
++// synchronously inline; a delivery failure deletes the token and is
++// logged by ids only, never surfaced in the response.
++func (s *Service) RequestPasswordReset(ctx context.Context, tenant domain.TenantID, email string) {
++	email = strings.ToLower(strings.TrimSpace(email))
++	if tenant == "" || email == "" {
++		return
++	}
++	user, err := s.Store.UserByEmail(tenant, email)
++	if err != nil {
++		return
++	}
++	token := newToken()
++	now := s.Clock.Now()
++	s.Store.CreatePasswordResetToken(domain.PasswordResetToken{
++		ID:        s.IDs.NewID("rst"),
++		TenantID:  tenant,
++		UserID:    user.ID,
++		TokenHash: HashToken(token),
++		CreatedAt: now,
++		ExpiresAt: now.Add(PasswordResetTTL),
++	})
++	base := s.ResetLinkBase
++	if base == "" {
++		base = DefaultResetLinkBase
++	}
++	link := base + url.QueryEscape(token)
++	if s.Mailer == nil {
++		s.Store.DeletePasswordResetToken(HashToken(token))
++		if s.Log != nil {
++			s.Log.Error("password reset mailer not configured",
++				"tenant_id", string(tenant), "user_id", user.ID)
++		}
++		return
++	}
++	if err := s.Mailer.Send(ctx, notify.PasswordResetMail(user.Email, link)); err != nil {
++		s.Store.DeletePasswordResetToken(HashToken(token))
++		if s.Log != nil {
++			s.Log.Error("password reset email failed",
++				"tenant_id", string(tenant), "user_id", user.ID)
++		}
++		return
++	}
++	s.audit(tenant, user.ID, "user.password_reset_requested", user.ID)
++}
++
++// ConfirmPasswordReset consumes a reset token exactly once, sets the new
++// password and revokes every existing session of the user immediately.
++// Unknown, expired and already-used tokens get the same error.
++func (s *Service) ConfirmPasswordReset(token, newPassword string) error {
++	if len(newPassword) < 10 {
++		return platform.BadRequest("invalid_password",
++			"a password of at least 10 characters is required")
++	}
++	if token == "" {
++		return platform.BadRequest("invalid_reset_token",
++			"this password reset link is invalid or has expired")
++	}
++	tok, ok := s.Store.CompletePasswordReset(HashToken(token), HashPassword(newPassword), s.Clock.Now())
++	if !ok {
++		return platform.BadRequest("invalid_reset_token",
++			"this password reset link is invalid or has expired")
++	}
++	s.audit(tok.TenantID, tok.UserID, "user.password_reset", tok.UserID)
++	return nil
++}
++
+ // Authenticate resolves a bearer token to its session and user. Expired
+ // or revoked sessions are rejected.
+ func (s *Service) Authenticate(token string) (domain.Session, domain.User, error) {
+diff --git a/internal/auth/auth_test.go b/internal/auth/auth_test.go
+index b90be8a..aabdfbc 100644
+--- a/internal/auth/auth_test.go
++++ b/internal/auth/auth_test.go
+@@ -1,18 +1,42 @@
+ package auth_test
+ 
+ import (
++	"context"
++	"errors"
++	"strings"
+ 	"testing"
+ 	"time"
+ 
+ 	"example.com/ledgerly/internal/auth"
+ 	"example.com/ledgerly/internal/domain"
++	"example.com/ledgerly/internal/notify"
+ 	"example.com/ledgerly/internal/platform"
+ 	"example.com/ledgerly/internal/storage"
+ )
+ 
+ func newService() (*auth.Service, *platform.FakeClock) {
++	svc, clock, _ := newServiceWithMailer()
++	return svc, clock
++}
++
++func newServiceWithMailer() (*auth.Service, *platform.FakeClock, *notify.RecordingMailer) {
+ 	clock := platform.NewFakeClock(time.Date(2026, 1, 15, 10, 0, 0, 0, time.UTC))
+-	return &auth.Service{Store: storage.New(), Clock: clock, IDs: &platform.SeqIDGen{}}, clock
++	mailer := &notify.RecordingMailer{}
++	return &auth.Service{Store: storage.New(), Clock: clock, IDs: &platform.SeqIDGen{}, Mailer: mailer}, clock, mailer
++}
++
++func resetTokenFromMail(t *testing.T, mailer *notify.RecordingMailer) string {
++	t.Helper()
++	if len(mailer.Sent) == 0 {
++		t.Fatal("expected a password reset email")
++	}
++	body := mailer.Sent[len(mailer.Sent)-1].Body
++	_, after, ok := strings.Cut(body, "token=")
++	if !ok {
++		t.Fatalf("reset email has no token link: %q", body)
++	}
++	token, _, _ := strings.Cut(after, "\n")
++	return strings.TrimSpace(token)
+ }
+ 
+ func TestLoginAuthenticateLogout(t *testing.T) {
+@@ -64,3 +88,113 @@ func TestWrongPasswordSameError(t *testing.T) {
+ 		t.Fatal("unknown user must fail")
+ 	}
+ }
++
++func TestRememberMeSessionLasts30DaysAndRevokesInstantly(t *testing.T) {
++	svc, clock := newService()
++	user, err := svc.Register("ten_a", "a@acme.example", "correct horse battery", domain.RoleMember)
++	if err != nil {
++		t.Fatal(err)
++	}
++	normal, _, err := svc.LoginRememberMe("ten_a", "a@acme.example", "correct horse battery", false)
++	if err != nil {
++		t.Fatal(err)
++	}
++	remembered, _, err := svc.LoginRememberMe("ten_a", "a@acme.example", "correct horse battery", true)
++	if err != nil {
++		t.Fatal(err)
++	}
++	clock.Advance(auth.SessionTTL + time.Minute)
++	if _, _, err := svc.Authenticate(normal); err == nil {
++		t.Fatal("normal session must expire after 12h")
++	}
++	if _, _, err := svc.Authenticate(remembered); err != nil {
++		t.Fatalf("remembered session must survive past 12h: %v", err)
++	}
++	clock.Advance(auth.RememberTTL - auth.SessionTTL - 2*time.Minute)
++	if _, _, err := svc.Authenticate(remembered); err != nil {
++		t.Fatalf("remembered session must live 30 days: %v", err)
++	}
++	// Sign out everywhere takes effect instantly, remembered or not.
++	if _, err := svc.RevokeAllSessions(user, user.ID); err != nil {
++		t.Fatal(err)
++	}
++	if _, _, err := svc.Authenticate(remembered); err == nil {
++		t.Fatal("revoked remembered session must not authenticate")
++	}
++}
++
++func TestPasswordResetFlow(t *testing.T) {
++	svc, _, mailer := newServiceWithMailer()
++	if _, err := svc.Register("ten_a", "a@acme.example", "correct horse battery", domain.RoleMember); err != nil {
++		t.Fatal(err)
++	}
++	session, _, err := svc.LoginRememberMe("ten_a", "a@acme.example", "correct horse battery", true)
++	if err != nil {
++		t.Fatal(err)
++	}
++	// Unknown account / wrong tenant: no email, no signal.
++	svc.RequestPasswordReset(context.Background(), "ten_a", "ghost@acme.example")
++	svc.RequestPasswordReset(context.Background(), "ten_b", "a@acme.example")
++	if len(mailer.Sent) != 0 {
++		t.Fatalf("reset mail sent for unknown account: %+v", mailer.Sent)
++	}
++	svc.RequestPasswordReset(context.Background(), "ten_a", "A@acme.example")
++	token := resetTokenFromMail(t, mailer)
++	if err := svc.ConfirmPasswordReset(token, "short"); err == nil {
++		t.Fatal("short password must be rejected")
++	}
++	if err := svc.ConfirmPasswordReset(token, "a brand new password"); err != nil {
++		t.Fatal(err)
++	}
++	// Single-use: replaying the same token fails.
++	if err := svc.ConfirmPasswordReset(token, "another new password"); err == nil {
++		t.Fatal("reset token must not be usable twice")
++	}
++	// Signed out everywhere, including the remembered session.
++	if _, _, err := svc.Authenticate(session); err == nil {
++		t.Fatal("existing session must be revoked by password reset")
++	}
++	if _, _, err := svc.Login("ten_a", "a@acme.example", "correct horse battery"); err == nil {
++		t.Fatal("old password must stop working")
++	}
++	if _, _, err := svc.Login("ten_a", "a@acme.example", "a brand new password"); err != nil {
++		t.Fatalf("new password must work: %v", err)
++	}
++}
++
++func TestPasswordResetExpiryAndSupersededLink(t *testing.T) {
++	svc, clock, mailer := newServiceWithMailer()
++	if _, err := svc.Register("ten_a", "a@acme.example", "correct horse battery", domain.RoleMember); err != nil {
++		t.Fatal(err)
++	}
++	svc.RequestPasswordReset(context.Background(), "ten_a", "a@acme.example")
++	first := resetTokenFromMail(t, mailer)
++	svc.RequestPasswordReset(context.Background(), "ten_a", "a@acme.example")
++	second := resetTokenFromMail(t, mailer)
++	if err := svc.ConfirmPasswordReset(first, "a brand new password"); err == nil {
++		t.Fatal("superseded reset link must not work")
++	}
++	clock.Advance(auth.PasswordResetTTL + time.Minute)
++	if err := svc.ConfirmPasswordReset(second, "a brand new password"); err == nil {
++		t.Fatal("expired reset token must not work")
++	}
++	if err := svc.ConfirmPasswordReset("not-a-real-token", "a brand new password"); err == nil {
++		t.Fatal("unknown reset token must not work")
++	}
++}
++
++func TestPasswordResetMailFailureKillsTokenSilently(t *testing.T) {
++	svc, _, mailer := newServiceWithMailer()
++	if _, err := svc.Register("ten_a", "a@acme.example", "correct horse battery", domain.RoleMember); err != nil {
++		t.Fatal(err)
++	}
++	mailer.Err = errors.New("smtp down")
++	svc.RequestPasswordReset(context.Background(), "ten_a", "a@acme.example")
++	if len(mailer.Sent) != 0 {
++		t.Fatal("failed mail must not be recorded as sent")
++	}
++	// Nothing to confirm with; old password still works.
++	if _, _, err := svc.Login("ten_a", "a@acme.example", "correct horse battery"); err != nil {
++		t.Fatalf("login after failed reset mail: %v", err)
++	}
++}
+diff --git a/internal/domain/domain.go b/internal/domain/domain.go
+index ea8f080..23d0b69 100644
+--- a/internal/domain/domain.go
++++ b/internal/domain/domain.go
+@@ -48,6 +48,19 @@ func (s Session) Active(now time.Time) bool {
+ 	return s.RevokedAt == nil && now.Before(s.ExpiresAt)
+ }
+ 
++// PasswordResetToken is a single-use password reset grant. Only the hash
++// of the opaque token is stored; UsedAt is set atomically on confirm so
++// the token can never be replayed.
++type PasswordResetToken struct {
++	ID        string
++	TenantID  TenantID
++	UserID    string
++	TokenHash string
++	CreatedAt time.Time
++	ExpiresAt time.Time
++	UsedAt    *time.Time
++}
++
+ // InvoiceStatus is the lifecycle state of an invoice.
+ type InvoiceStatus string
+ 
+diff --git a/internal/notify/notify.go b/internal/notify/notify.go
+index f5acbf0..ec035b4 100644
+--- a/internal/notify/notify.go
++++ b/internal/notify/notify.go
+@@ -108,6 +108,17 @@ func RefundMail(customer domain.Customer, inv domain.Invoice, refund domain.Refu
+ 	}
+ }
+ 
++// PasswordResetMail renders the password reset email. The link carries
++// the single-use token; it is never logged (LogMailer logs subject only).
++func PasswordResetMail(email, link string) Mail {
++	return Mail{
++		To:      email,
++		Subject: "Reset your Ledgerly password",
++		Body: fmt.Sprintf("Hello,\n\nUse this link within 1 hour to reset your password:\n%s\n\n"+
++			"If you did not request this, ignore this email.\n", link),
++	}
++}
++
+ // WebhookEvent is the JSON payload delivered to subscriptions.
+ type WebhookEvent struct {
+ 	ID        string          `json:"id"`
+diff --git a/internal/storage/storage.go b/internal/storage/storage.go
+index 3486a34..993824f 100644
+--- a/internal/storage/storage.go
++++ b/internal/storage/storage.go
+@@ -22,6 +22,7 @@ type Store struct {
+ 	users         map[string]domain.User // key: tenantID + "/" + userID
+ 	usersByEmail  map[string]string      // key: tenantID + "/" + email -> user key
+ 	sessions      map[string]domain.Session
++	resetTokens   map[string]domain.PasswordResetToken // key: token hash
+ 	customers     map[string]domain.Customer
+ 	invoices      map[string]domain.Invoice
+ 	refunds       map[string]domain.Refund
+@@ -38,6 +39,7 @@ func New() *Store {
+ 		users:         map[string]domain.User{},
+ 		usersByEmail:  map[string]string{},
+ 		sessions:      map[string]domain.Session{},
++		resetTokens:   map[string]domain.PasswordResetToken{},
+ 		customers:     map[string]domain.Customer{},
+ 		invoices:      map[string]domain.Invoice{},
+ 		refunds:       map[string]domain.Refund{},
+@@ -152,6 +154,62 @@ func (s *Store) RevokeUserSessions(tenant domain.TenantID, userID string, at tim
+ 	return n
+ }
+ 
++// --- Password reset tokens -------------------------------------------------
++
++// CreatePasswordResetToken stores a reset token (already hashed by the
++// caller) and invalidates any earlier unused tokens for the same user, so
++// only the most recently emailed link works.
++func (s *Store) CreatePasswordResetToken(tok domain.PasswordResetToken) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	for hash, existing := range s.resetTokens {
++		if existing.TenantID == tok.TenantID && existing.UserID == tok.UserID && existing.UsedAt == nil {
++			used := tok.CreatedAt
++			existing.UsedAt = &used
++			s.resetTokens[hash] = existing
++		}
++	}
++	s.resetTokens[tok.TokenHash] = tok
++}
++
++// DeletePasswordResetToken removes an unused token (e.g. its email could
++// not be delivered, so the link must not stay live).
++func (s *Store) DeletePasswordResetToken(tokenHash string) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	delete(s.resetTokens, tokenHash)
++}
++
++// CompletePasswordReset atomically consumes the reset token identified by
++// tokenHash, sets the user's password hash, and revokes every session of
++// that user — all under one lock, so the token cannot be replayed and no
++// session survives the reset. It reports false for an unknown, expired or
++// already-used token, without distinguishing them. Like session lookup,
++// the token itself carries the tenant, so this read is by token hash only.
++func (s *Store) CompletePasswordReset(tokenHash, newPasswordHash string, now time.Time) (domain.PasswordResetToken, bool) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	tok, ok := s.resetTokens[tokenHash]
++	if !ok || tok.UsedAt != nil || !now.Before(tok.ExpiresAt) {
++		return domain.PasswordResetToken{}, false
++	}
++	user, ok := s.users[scoped(tok.TenantID, tok.UserID)]
++	if !ok {
++		return domain.PasswordResetToken{}, false
++	}
++	tok.UsedAt = &now
++	s.resetTokens[tokenHash] = tok
++	user.PasswordHash = newPasswordHash
++	s.users[scoped(tok.TenantID, tok.UserID)] = user
++	for hash, sess := range s.sessions {
++		if sess.TenantID == tok.TenantID && sess.UserID == tok.UserID && sess.RevokedAt == nil {
++			sess.RevokedAt = &now
++			s.sessions[hash] = sess
++		}
++	}
++	return tok, true
++}
++
+ // --- Customers -------------------------------------------------------------
+ 
+ // CreateCustomer inserts a customer.

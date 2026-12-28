@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "trace": {
+      "type": "stdio",
+      "command": "/home/hatch/workspace/trace-benchmark/bin/trace",
+      "args": [
+        "-C",
+        "${workspaceFolder}"
+      ]
+    }
+  }
+}

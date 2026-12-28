@@ -861,6 +861,22 @@
       "updated_at": "2026-12-28T08:18:42Z"
     },
     {
+      "id": "60cfaa19-f2e0-4093-aaf0-184cb63c6815",
+      "short_id": "D43",
+      "title": "Phase 5 A/B benchmark verdict: NO-GO, static baseline matched Trace",
+      "body": "Ali set Phase 5 as the hard stop-or-continue gate. Honest scoring against the sealed rubric (sha256 ca2136a1) shows static best practice sufficient at this scale; continuing without fixing the diagnosed mechanics would repeat the pre-refocus drift.",
+      "layer": 2,
+      "rule": "Further Trace investment is gated on evidence Trace beats well-crafted static AGENTS.md + .cursor/rules + ADRs. Phase 5 benchmark (experiments/ab-decision-governance/RESULTS.md): both arms 0 silent violations, 4/4 S4 propagation, 2/2 catches, capture A 10/10 vs B 9/10, B overhead \u003e1.5x A and ended with unresolved D6-vs-code contradiction (proposals D14/D16 pending since S2). Pre-registered criteria (a) and (c) failed: NO-GO. Resume only by fixing ranked failure points (pending-proposal limbo, duplicated/unbudgeted hook packet, layer-0 decide default, relate-to-user refusal, warning noise, strict-export task-link requirement) and re-benchmarking harder; no new subsystems on this evidence.",
+      "decided_by": "agent:phase5-scorer",
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "experiments/**"
+      ],
+      "created_at": "2026-12-28T08:54:36Z",
+      "updated_at": "2026-12-28T08:54:36Z"
+    },
+    {
       "id": "7a90df07-4763-467d-a235-c4bf146a9367",
       "short_id": "D20",
       "title": "Capture extraction proposes, never writes",
@@ -1486,6 +1502,12 @@
       "to_id": "e3ed2d67-ca7a-41dd-95ca-e9e1681ce9ef",
       "kind": "depends_on",
       "created_at": "2026-12-28T08:18:45Z"
+    },
+    {
+      "from_id": "60cfaa19-f2e0-4093-aaf0-184cb63c6815",
+      "to_id": "c6bfd249-13c0-4679-a18d-0fe369dbf543",
+      "kind": "depends_on",
+      "created_at": "2026-12-28T08:54:36Z"
     }
   ],
   "decision_observed_files": [
@@ -3501,7 +3523,7 @@
       "started_at": "2026-12-28T06:05:49Z"
     }
   ],
-  "exported_at_commit": "bf7e051792df3f0a526fb73013749e5015c82a1d",
+  "exported_at_commit": "feac278d12727e0e9f8421d2d3be29a7b0876994",
   "events": [
     {
       "id": "df9f8743-b6e7-45a9-8712-6dde6ff331af",
@@ -7231,6 +7253,25 @@
         "title": "Phase 4 automatic governance: hooks, task-optional gate, CI check",
         "to": "da2f45c7-0355-4993-b553-be313e0a39d1",
         "why": ""
+      }
+    },
+    {
+      "id": "cdc3512e-b983-4892-b5b9-c338282832f0",
+      "ts": "2026-12-28T08:54:36.377227652Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "60cfaa19-f2e0-4093-aaf0-184cb63c6815",
+      "payload": {
+        "actor": "agent:phase5-scorer",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "rule": "Further Trace investment is gated on evidence Trace beats well-crafted static AGENTS.md + .cursor/rules + ADRs. Phase 5 benchmark (experiments/ab-decision-governance/RESULTS.md): both arms 0 silent violations, 4/4 S4 propagation, 2/2 catches, capture A 10/10 vs B 9/10, B overhead \u003e1.5x A and ended with unresolved D6-vs-code contradiction (proposals D14/D16 pending since S2). Pre-registered criteria (a) and (c) failed: NO-GO. Resume only by fixing ranked failure points (pending-proposal limbo, duplicated/unbudgeted hook packet, layer-0 decide default, relate-to-user refusal, warning noise, strict-export task-link requirement) and re-benchmarking harder; no new subsystems on this evidence.",
+        "session_id": "",
+        "spawned_by": "",
+        "title": "Phase 5 A/B benchmark verdict: NO-GO, static baseline matched Trace"
       }
     }
   ]

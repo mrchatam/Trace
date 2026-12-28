@@ -1,0 +1,22 @@
+---
+globs: internal/notify/**,internal/billing/**,internal/delivery/**,internal/auth/**,cmd/**
+alwaysApply: false
+---
+
+## Side effects are asynchronous via transactional outbox
+
+Customer-facing side effects (emails, webhook deliveries) must NOT be sent inline during the API request. The request records what needs to be delivered in a transactional outbox, stored in the same write as the business change, and a separate worker process delivers from the outbox with bounded retries (5 attempts, exponential backoff, then dead-letter). The API response must not wait for, or fail because of, email/webhook delivery; do not return delivery_failed for delivery failures. Delivery is at-least-once.
+
+Why: The product owner moved customer-facing delivery to asynchronous so request latency and availability no longer depend on mail/webhook endpoints, and failures retry instead of being lost.
+
+## Emails queue in the outbox, worker sends
+
+Invoice-issued, payment-receipt, refund-confirmation and dunning-reminder emails are rendered and queued in the outbox inside IssueInvoice/PayInvoice/RefundInvoice/RemindInvoice (reminders at most once per invoice per 24h, ADR-0017), atomically with the business change; the worker sends them via the Mailer port with retries. Password-reset requests queue an intent row (tenant + user id only, never the raw token — hash-only storage stands); the worker mints the token at delivery time. Never send email inline in a request.
+
+Why: Implements asynchronous delivery for email: the operator's request succeeds on the business change alone, and notification failures retry in the worker instead of failing the request.
+
+## Webhooks queue in the outbox, worker delivers with bounded retries
+
+One outbox message per subscribed endpoint is queued atomically with the triggering change (payload and URL snapshotted, stable event id for receiver dedupe). The worker POSTs each attempt HMAC-SHA256 signed with the configured secret, at most 5 attempts with exponential backoff, then dead-letters. No inline delivery, no unbounded retry loop. Admins can list deliveries (GET /v1/webhooks/deliveries) and manually requeue a failed one (POST /v1/webhooks/deliveries/{id}/retry, ADR-0018): a dead delivery starts a fresh bounded cycle with the same event id, a delivered one is never resent, and the retry itself is queued for the worker, never sent inline.
+
+Why: Implements asynchronous delivery for webhooks while keeping retries bounded, signatures verifiable, and request latency independent of receiver health.

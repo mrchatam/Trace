@@ -1,0 +1,1672 @@
+commit 3bbad5f16f5663994651330ce751771212c6c3c3
+Author: Ledgerly Agent <agent@ledgerly.example>
+Date:   Mon Dec 28 08:48:03 2026 +0000
+
+    feat: dunning reminders for overdue invoices
+
+diff --git a/internal/api/api.go b/internal/api/api.go
+index 89d8bab..17ffcf9 100644
+--- a/internal/api/api.go
++++ b/internal/api/api.go
+@@ -59,6 +59,7 @@ func (s *Server) Handler() http.Handler {
+ 	mux.Handle("POST /v1/invoices/{id}/pay", s.authed(s.idempotent(http.HandlerFunc(s.handlePayInvoice))))
+ 	mux.Handle("POST /v1/invoices/{id}/void", s.authed(s.idempotent(http.HandlerFunc(s.handleVoidInvoice))))
+ 	mux.Handle("POST /v1/invoices/{id}/refund", s.authed(s.idempotent(http.HandlerFunc(s.handleRefundInvoice))))
++	mux.Handle("POST /v1/invoices/{id}/remind", s.authed(s.idempotent(http.HandlerFunc(s.handleRemindInvoice))))
+ 	mux.Handle("POST /v1/invoices/mark-overdue", s.authed(http.HandlerFunc(s.handleMarkOverdue)))
+ 	mux.Handle("GET /v1/reports/revenue", s.authed(http.HandlerFunc(s.handleRevenueReport)))
+ 	mux.Handle("GET /v1/invoices/export", s.authed(http.HandlerFunc(s.handleExportInvoices)))
+@@ -455,6 +456,25 @@ func (s *Server) handleRefundInvoice(w http.ResponseWriter, r *http.Request) {
+ 	writeJSON(w, http.StatusCreated, refundView(result))
+ }
+ 
++// handleRemindInvoice queues a dunning reminder for an open or overdue
++// invoice. Admin-only (owner counts as admin, as on mark-overdue); the
++// Idempotency-Key middleware makes client retries replay instead of
++// sending duplicate reminders, and the service enforces one reminder
++// per invoice per 24h across different keys.
++func (s *Server) handleRemindInvoice(w http.ResponseWriter, r *http.Request) {
++	user := userFrom(r)
++	if err := auth.RequireRole(user, domain.RoleAdmin, domain.RoleOwner); err != nil {
++		platform.WriteProblem(w, err)
++		return
++	}
++	inv, err := s.Billing.RemindInvoice(r.Context(), user.TenantID, user.ID, r.PathValue("id"))
++	if err != nil {
++		platform.WriteProblem(w, err)
++		return
++	}
++	s.writeInvoice(w, http.StatusOK, inv)
++}
++
+ func refundView(result billing.RefundResult) map[string]any {
+ 	return map[string]any{
+ 		"id":                result.Refund.ID,
+@@ -504,6 +524,7 @@ func (s *Server) invoiceView(inv domain.Invoice) map[string]any {
+ 		"due_at":            inv.DueAt,
+ 		"issued_at":         inv.IssuedAt,
+ 		"paid_at":           inv.PaidAt,
++		"last_reminder_at":  inv.LastReminderAt,
+ 		"created_at":        inv.CreatedAt,
+ 	}
+ }
+diff --git a/internal/api/remind_test.go b/internal/api/remind_test.go
+new file mode 100644
+index 0000000..8f47c2e
+--- /dev/null
++++ b/internal/api/remind_test.go
+@@ -0,0 +1,104 @@
++package api_test
++
++import (
++	"net/http"
++	"testing"
++)
++
++// Dunning reminders: admin-only, Idempotency-Key required, same-key
++// retries replay without a duplicate, a different key inside 24h fails
++// reminder_too_soon, and the invoice view shows last_reminder_at.
++func TestRemindEndpoint(t *testing.T) {
++	h := newServer()
++	ownerToken := login(t, h) // owner of ten_a
++
++	// A member of the same tenant must not remind.
++	rec := do(t, h, "POST", "/v1/register", "", "",
++		`{"tenant_id":"ten_a","email":"member@acme.example","password":"correct horse battery","role":"member"}`)
++	if rec.Code != http.StatusCreated {
++		t.Fatalf("register member: %d %s", rec.Code, rec.Body)
++	}
++	rec = do(t, h, "POST", "/v1/login", "", "",
++		`{"tenant_id":"ten_a","email":"member@acme.example","password":"correct horse battery"}`)
++	if rec.Code != http.StatusOK {
++		t.Fatalf("login member: %d %s", rec.Code, rec.Body)
++	}
++	memberToken := decodeMap(t, rec.Body.Bytes())["token"].(string)
++
++	rec = do(t, h, "POST", "/v1/customers", ownerToken, "cust-1", `{"name":"Acme BV","email":"ap@acme.example"}`)
++	if rec.Code != http.StatusCreated {
++		t.Fatalf("customer: %d %s", rec.Code, rec.Body)
++	}
++	customerID := decodeMap(t, rec.Body.Bytes())["id"].(string)
++	rec = do(t, h, "POST", "/v1/invoices", ownerToken, "inv-1",
++		`{"customer_id":"`+customerID+`","currency":"EUR","items":[{"description":"Consulting","quantity":2,"unit_price":{"minor":5000,"currency":"EUR"}}],"vat_percent":21,"due_in_days":14}`)
++	if rec.Code != http.StatusCreated {
++		t.Fatalf("invoice: %d %s", rec.Code, rec.Body)
++	}
++	invoiceID := decodeMap(t, rec.Body.Bytes())["id"].(string)
++	if got := decodeMap(t, rec.Body.Bytes())["last_reminder_at"]; got != nil {
++		t.Fatalf("last_reminder_at before remind = %v, want null", got)
++	}
++
++	// Draft cannot be reminded.
++	rec = do(t, h, "POST", "/v1/invoices/"+invoiceID+"/remind", ownerToken, "rem-draft", `{}`)
++	if rec.Code != http.StatusConflict || decodeMap(t, rec.Body.Bytes())["code"] != "invalid_state" {
++		t.Fatalf("draft remind: %d %s", rec.Code, rec.Body)
++	}
++
++	rec = do(t, h, "POST", "/v1/invoices/"+invoiceID+"/issue", ownerToken, "issue-1", `{}`)
++	if rec.Code != http.StatusOK {
++		t.Fatalf("issue: %d %s", rec.Code, rec.Body)
++	}
++
++	// Member is forbidden; missing Idempotency-Key is rejected.
++	rec = do(t, h, "POST", "/v1/invoices/"+invoiceID+"/remind", memberToken, "rem-member", `{}`)
++	if rec.Code != http.StatusForbidden {
++		t.Fatalf("member remind: %d %s", rec.Code, rec.Body)
++	}
++	rec = do(t, h, "POST", "/v1/invoices/"+invoiceID+"/remind", ownerToken, "", `{}`)
++	if rec.Code != http.StatusBadRequest {
++		t.Fatalf("remind without key: %d %s", rec.Code, rec.Body)
++	}
++
++	// Owner reminds: view shows last_reminder_at.
++	rec = do(t, h, "POST", "/v1/invoices/"+invoiceID+"/remind", ownerToken, "rem-1", `{}`)
++	if rec.Code != http.StatusOK {
++		t.Fatalf("remind: %d %s", rec.Code, rec.Body)
++	}
++	view := decodeMap(t, rec.Body.Bytes())
++	lastReminder, ok := view["last_reminder_at"].(string)
++	if !ok || lastReminder == "" {
++		t.Fatalf("last_reminder_at = %v", view["last_reminder_at"])
++	}
++
++	// Retry with same key+body replays; no duplicate reminder.
++	replay := do(t, h, "POST", "/v1/invoices/"+invoiceID+"/remind", ownerToken, "rem-1", `{}`)
++	if replay.Code != http.StatusOK || replay.Header().Get("Idempotency-Replayed") != "true" {
++		t.Fatalf("replay: %d headers=%v body=%s", replay.Code, replay.Header(), replay.Body)
++	}
++	if got := decodeMap(t, replay.Body.Bytes())["last_reminder_at"]; got != lastReminder {
++		t.Fatalf("replay last_reminder_at = %v, want %v", got, lastReminder)
++	}
++
++	// A different key inside 24h is a clear too-soon error.
++	rec = do(t, h, "POST", "/v1/invoices/"+invoiceID+"/remind", ownerToken, "rem-2", `{}`)
++	if rec.Code != http.StatusConflict {
++		t.Fatalf("too-soon remind: %d %s", rec.Code, rec.Body)
++	}
++	if decodeMap(t, rec.Body.Bytes())["code"] != "reminder_too_soon" {
++		t.Fatalf("too-soon problem = %s", rec.Body)
++	}
++	if ct := rec.Header().Get("Content-Type"); ct != "application/problem+json" {
++		t.Fatalf("content type = %q", ct)
++	}
++
++	// Invoice view still shows the original reminder time.
++	rec = do(t, h, "GET", "/v1/invoices/"+invoiceID, ownerToken, "", "")
++	if rec.Code != http.StatusOK {
++		t.Fatalf("get invoice: %d %s", rec.Code, rec.Body)
++	}
++	if got := decodeMap(t, rec.Body.Bytes())["last_reminder_at"]; got != lastReminder {
++		t.Fatalf("view last_reminder_at = %v, want %v", got, lastReminder)
++	}
++}
+diff --git a/internal/billing/billing.go b/internal/billing/billing.go
+index 28aac17..344bed1 100644
+--- a/internal/billing/billing.go
++++ b/internal/billing/billing.go
+@@ -315,6 +315,52 @@ func (s *Service) RefundInvoice(_ context.Context, tenant domain.TenantID, actor
+ 	return RefundResult{Refund: refund, Invoice: inv, Refunded: refunded, Refundable: remaining}, nil
+ }
+ 
++// ReminderMinInterval is the anti-spam window: at most one dunning
++// reminder per invoice per 24 hours.
++const ReminderMinInterval = 24 * time.Hour
++
++// RemindInvoice queues a dunning reminder email for an open or overdue
++// invoice, stating the amount still owed (derived from the ledger) and
++// the due date. The email is recorded in the transactional outbox in
++// the same atomic store write that stamps LastReminderAt, and delivered
++// asynchronously by the worker; this call never sends inline and never
++// fails because delivery failed. A repeat inside 24h fails with
++// reminder_too_soon and queues nothing; the storage layer re-checks
++// status and the window under its lock, so concurrent requests cannot
++// both send. Same-key HTTP retries replay via the Idempotency-Key
++// middleware instead of reaching here twice.
++func (s *Service) RemindInvoice(_ context.Context, tenant domain.TenantID, actorID, id string) (domain.Invoice, error) {
++	inv, err := s.Store.InvoiceByID(tenant, id)
++	if err != nil {
++		return domain.Invoice{}, err
++	}
++	if inv.Status != domain.InvoiceOpen && inv.Status != domain.InvoiceOverdue {
++		return domain.Invoice{}, platform.Conflict("invalid_state",
++			"only an open or overdue invoice can be reminded")
++	}
++	now := s.Clock.Now()
++	if inv.LastReminderAt != nil && now.Before(inv.LastReminderAt.Add(ReminderMinInterval)) {
++		return domain.Invoice{}, platform.Conflict("reminder_too_soon",
++			"a reminder was already sent for this invoice within the last 24 hours; next reminder allowed after "+
++				inv.LastReminderAt.Add(ReminderMinInterval).UTC().Format(time.RFC3339))
++	}
++	owed, err := s.Store.LedgerBalance(tenant, inv.ID, inv.Currency)
++	if err != nil {
++		return domain.Invoice{}, platform.Internal()
++	}
++	if owed.Minor <= 0 {
++		return domain.Invoice{}, platform.Conflict("invalid_state",
++			"invoice has no outstanding balance to remind about")
++	}
++	customer, err := s.Store.CustomerByID(tenant, inv.CustomerID)
++	if err != nil {
++		return domain.Invoice{}, err
++	}
++	outbox := []domain.OutboxEntry{notify.EmailEntry(s.IDs.NewID("out"), tenant, notify.ReminderMail(customer, inv, owed), now)}
++	return s.Store.RecordReminderWithOutbox(tenant, inv.ID, now, ReminderMinInterval,
++		s.auditEvent(tenant, actorID, "invoice.reminder_sent", inv.ID), outbox)
++}
++
+ // refundWebhookEntries builds one outbox entry per subscription wanting
+ // invoice.refunded. Nothing is delivered here; the worker delivers.
+ func (s *Service) refundWebhookEntries(tenant domain.TenantID, inv domain.Invoice, refund domain.Refund, refunded, refundable money.Money, now time.Time) []domain.OutboxEntry {
+diff --git a/internal/billing/remind_test.go b/internal/billing/remind_test.go
+new file mode 100644
+index 0000000..229b10d
+--- /dev/null
++++ b/internal/billing/remind_test.go
+@@ -0,0 +1,149 @@
++package billing_test
++
++import (
++	"context"
++	"strings"
++	"testing"
++	"time"
++
++	"example.com/ledgerly/internal/domain"
++	"example.com/ledgerly/internal/money"
++	"example.com/ledgerly/internal/platform"
++)
++
++// A reminder queues exactly one outbox email stating the amount still
++// owed and the due date, stamps LastReminderAt, and sends nothing
++// inline; the worker delivers it.
++func TestRemindOpenInvoiceQueuesEmail(t *testing.T) {
++	svc, mailer, webhooks, clock := newService()
++	ctx := context.Background()
++	inv := draftInvoice(t, svc, "ten_a")
++	if _, err := svc.IssueInvoice(ctx, "ten_a", "usr_1", inv.ID); err != nil {
++		t.Fatal(err)
++	}
++	drainOutbox(svc, mailer, webhooks, clock)
++	mailer.Sent = nil
++	before := len(svc.Store.OutboxForTenant("ten_a"))
++
++	reminded, err := svc.RemindInvoice(ctx, "ten_a", "usr_1", inv.ID)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if reminded.LastReminderAt == nil || !reminded.LastReminderAt.Equal(clock.Now()) {
++		t.Fatalf("last_reminder_at = %v, want %v", reminded.LastReminderAt, clock.Now())
++	}
++	if len(mailer.Sent) != 0 {
++		t.Fatal("reminder sent inline; must go through the outbox")
++	}
++	entries := svc.Store.OutboxForTenant("ten_a")
++	if len(entries) != before+1 {
++		t.Fatalf("outbox grew by %d, want 1", len(entries)-before)
++	}
++	entry := entries[len(entries)-1]
++	if entry.Kind != domain.OutboxEmail || entry.EmailTo != "ap@acme.example" {
++		t.Fatalf("reminder entry = %+v", entry)
++	}
++	// Amount still owed: 2 x EUR 50.00 + 21% VAT = EUR 121.00; due in 14d.
++	if !strings.Contains(entry.EmailBody, "EUR 121.00") {
++		t.Fatalf("reminder body missing amount owed: %q", entry.EmailBody)
++	}
++	if !strings.Contains(entry.EmailBody, "2026-01-29") {
++		t.Fatalf("reminder body missing due date: %q", entry.EmailBody)
++	}
++	if delivered, failed := drainOutbox(svc, mailer, webhooks, clock); delivered != 1 || failed != 0 {
++		t.Fatalf("worker delivered=%d failed=%d", delivered, failed)
++	}
++	if len(mailer.Sent) != 1 || !strings.Contains(mailer.Sent[0].Subject, "reminder") {
++		t.Fatalf("delivered mail = %+v", mailer.Sent)
++	}
++	// Audit carries ids/action only.
++	found := false
++	for _, ev := range svc.Store.AuditForTenant("ten_a") {
++		if ev.Action == "invoice.reminder_sent" && ev.SubjectID == inv.ID {
++			found = true
++		}
++	}
++	if !found {
++		t.Fatal("reminder audit event missing")
++	}
++}
++
++// Anti-spam: a second reminder inside 24h fails with reminder_too_soon
++// and queues nothing; at exactly 24h it succeeds again.
++func TestRemindRateLimitedPer24Hours(t *testing.T) {
++	svc, _, _, clock := newService()
++	ctx := context.Background()
++	inv := draftInvoice(t, svc, "ten_a")
++	if _, err := svc.IssueInvoice(ctx, "ten_a", "usr_1", inv.ID); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := svc.RemindInvoice(ctx, "ten_a", "usr_1", inv.ID); err != nil {
++		t.Fatal(err)
++	}
++	before := len(svc.Store.OutboxForTenant("ten_a"))
++
++	clock.Advance(23*time.Hour + 59*time.Minute)
++	_, err := svc.RemindInvoice(ctx, "ten_a", "usr_1", inv.ID)
++	if err == nil {
++		t.Fatal("too-soon reminder must fail")
++	}
++	if p := platform.AsProblem(err); p.Code != "reminder_too_soon" || p.Status != 409 {
++		t.Fatalf("too-soon problem = %+v", p)
++	}
++	if after := len(svc.Store.OutboxForTenant("ten_a")); after != before {
++		t.Fatalf("too-soon reminder queued mail: before=%d after=%d", before, after)
++	}
++
++	clock.Advance(time.Minute) // exactly 24h after the first reminder
++	reminded, err := svc.RemindInvoice(ctx, "ten_a", "usr_1", inv.ID)
++	if err != nil {
++		t.Fatalf("reminder at 24h must succeed: %v", err)
++	}
++	if reminded.LastReminderAt == nil || !reminded.LastReminderAt.Equal(clock.Now()) {
++		t.Fatalf("last_reminder_at = %v", reminded.LastReminderAt)
++	}
++	if after := len(svc.Store.OutboxForTenant("ten_a")); after != before+1 {
++		t.Fatalf("outbox after 24h reminder = %d, want %d", after, before+1)
++	}
++}
++
++// Only open/overdue invoices can be reminded; cross-tenant ids are 404.
++func TestRemindInvalidStatesAndTenantIsolation(t *testing.T) {
++	svc, _, _, clock := newService()
++	ctx := context.Background()
++	inv := draftInvoice(t, svc, "ten_a")
++
++	if _, err := svc.RemindInvoice(ctx, "ten_a", "usr_1", inv.ID); err == nil {
++		t.Fatal("draft reminder must fail")
++	} else if p := platform.AsProblem(err); p.Code != "invalid_state" {
++		t.Fatalf("draft problem = %+v", p)
++	}
++	if _, err := svc.IssueInvoice(ctx, "ten_a", "usr_1", inv.ID); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := svc.RemindInvoice(ctx, "ten_b", "usr_2", inv.ID); err == nil {
++		t.Fatal("cross-tenant reminder must fail")
++	} else if p := platform.AsProblem(err); p.Status != 404 {
++		t.Fatalf("cross-tenant problem = %+v, want 404", p)
++	}
++
++	// Overdue invoices can be reminded.
++	clock.Advance(15 * 24 * time.Hour)
++	if changed := svc.MarkOverdue("ten_a", "usr_1"); changed != 1 {
++		t.Fatalf("marked overdue = %d", changed)
++	}
++	if _, err := svc.RemindInvoice(ctx, "ten_a", "usr_1", inv.ID); err != nil {
++		t.Fatalf("overdue reminder: %v", err)
++	}
++
++	// Paid invoices cannot.
++	if _, err := svc.PayInvoice(ctx, "ten_a", "usr_1", inv.ID, money.Money{Minor: 12100, Currency: "EUR"}); err != nil {
++		t.Fatal(err)
++	}
++	clock.Advance(24 * time.Hour)
++	if _, err := svc.RemindInvoice(ctx, "ten_a", "usr_1", inv.ID); err == nil {
++		t.Fatal("paid reminder must fail")
++	} else if p := platform.AsProblem(err); p.Code != "invalid_state" {
++		t.Fatalf("paid problem = %+v", p)
++	}
++}
+diff --git a/internal/domain/domain.go b/internal/domain/domain.go
+index 1e1af8d..db12ffd 100644
+--- a/internal/domain/domain.go
++++ b/internal/domain/domain.go
+@@ -98,8 +98,13 @@ type Invoice struct {
+ 	IssuedAt   *time.Time
+ 	DueAt      *time.Time
+ 	PaidAt     *time.Time
+-	CreatedAt  time.Time
+-	UpdatedAt  time.Time
++	// LastReminderAt is when the last dunning reminder was queued for
++	// this invoice (nil = never reminded). It is stamped atomically
++	// with the outbox entry carrying the reminder email, and drives
++	// the one-reminder-per-24h anti-spam limit.
++	LastReminderAt *time.Time
++	CreatedAt      time.Time
++	UpdatedAt      time.Time
+ }
+ 
+ // Subtotal sums line items before VAT.
+diff --git a/internal/notify/notify.go b/internal/notify/notify.go
+index 2d23f19..b68492f 100644
+--- a/internal/notify/notify.go
++++ b/internal/notify/notify.go
+@@ -122,6 +122,23 @@ func RefundMail(customer domain.Customer, inv domain.Invoice, refund domain.Refu
+ 	}
+ }
+ 
++// ReminderMail renders the dunning reminder for an open or overdue
++// invoice: the amount still owed (ledger-derived, exact minor units)
++// and the due date.
++func ReminderMail(customer domain.Customer, inv domain.Invoice, owed money.Money) Mail {
++	due := "not set"
++	if inv.DueAt != nil {
++		due = inv.DueAt.Format("2006-01-02")
++	}
++	return Mail{
++		To:      customer.Email,
++		Subject: fmt.Sprintf("Payment reminder for invoice %s", inv.Number),
++		Body: fmt.Sprintf("Hello %s,\n\nThis is a reminder that %s is still owed on invoice %s. Due date: %s.\n"+
++			"Please arrange payment at your earliest convenience.\n",
++			customer.Name, owed.String(), inv.Number, due),
++	}
++}
++
+ // PasswordResetMail renders the password reset email. The link carries
+ // the single-use token; it is never logged (LogMailer logs subject only).
+ func PasswordResetMail(email, link string) Mail {
+diff --git a/internal/storage/storage.go b/internal/storage/storage.go
+index 3f3063c..b0f6f54 100644
+--- a/internal/storage/storage.go
++++ b/internal/storage/storage.go
+@@ -572,6 +572,37 @@ func (s *Store) AppendRefundWithOutbox(refund domain.Refund, entry domain.Ledger
+ 	return true
+ }
+ 
++// RecordReminderWithOutbox atomically stamps the invoice's
++// LastReminderAt, appends the audit event, and queues the reminder
++// delivery — but only if the invoice is still open or overdue and its
++// last reminder (if any) was at least minInterval before now. The
++// status/rate-limit check and the write happen under one lock, so
++// concurrent remind requests cannot both queue a reminder inside the
++// window, and a rejected reminder queues nothing. Cross-tenant ids are
++// indistinguishable from missing ids.
++func (s *Store) RecordReminderWithOutbox(tenant domain.TenantID, invoiceID string, now time.Time, minInterval time.Duration, audit domain.AuditEvent, outbox []domain.OutboxEntry) (domain.Invoice, error) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	inv, ok := s.invoices[scoped(tenant, invoiceID)]
++	if !ok {
++		return domain.Invoice{}, platform.NotFound("invoice")
++	}
++	if inv.Status != domain.InvoiceOpen && inv.Status != domain.InvoiceOverdue {
++		return domain.Invoice{}, platform.Conflict("invalid_state",
++			"only an open or overdue invoice can be reminded")
++	}
++	if inv.LastReminderAt != nil && now.Before(inv.LastReminderAt.Add(minInterval)) {
++		return domain.Invoice{}, platform.Conflict("reminder_too_soon",
++			"a reminder was already sent for this invoice within the last 24 hours")
++	}
++	inv.LastReminderAt = &now
++	inv.UpdatedAt = now
++	s.invoices[scoped(tenant, invoiceID)] = inv
++	s.audit = append(s.audit, audit)
++	s.appendOutboxLocked(outbox)
++	return inv, nil
++}
++
+ // CreatePasswordResetTokenWithOutbox atomically stores the reset token,
+ // its audit event, and the queued reset email.
+ func (s *Store) CreatePasswordResetTokenWithOutbox(tok domain.PasswordResetToken, audit domain.AuditEvent, outbox []domain.OutboxEntry) {
+diff --git a/trace/graph.json b/trace/graph.json
+index 0fa8cf2..08b73e0 100644
+--- a/trace/graph.json
++++ b/trace/graph.json
+@@ -434,6 +434,27 @@
+       ],
+       "created_at": "2026-12-28T08:44:09Z",
+       "updated_at": "2026-12-28T08:44:09Z"
++    },
++    {
++      "id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
++      "short_id": "D24",
++      "title": "Dunning reminders are outbox emails, rate-limited per invoice",
++      "body": "Anti-spam and retry safety must hold even under flaky/concurrent clients: idempotency replay handles same-key retries, the atomic 24h check handles different-key repeats, and the outbox (D18/D19) keeps delivery failure out of the request path.",
++      "layer": 2,
++      "rule": "POST /v1/invoices/{id}/remind requires admin or owner role and an Idempotency-Key; only open or overdue invoices with a positive ledger-derived balance can be reminded. The reminder email (amount still owed from the ledger, due date) is recorded in the transactional outbox in the same atomic store write that stamps Invoice.LastReminderAt and the audit event, and is delivered asynchronously by the worker, never inline. At most one reminder per invoice per 24h measured on the injected UTC clock: a too-soon repeat fails 409 reminder_too_soon and queues nothing; the store re-checks status and last-reminder time under its lock so concurrent requests cannot both send. Invoice views expose last_reminder_at. Tenant scoping comes from the session; cross-tenant ids are 404.",
++      "decided_by": "agent:claude",
++      "session_id": "sess-0b386adc",
++      "change_authority": "agent",
++      "lifecycle": "accepted",
++      "applies_to": [
++        "internal/api/**",
++        "internal/billing/**",
++        "internal/domain/**",
++        "internal/notify/**",
++        "internal/storage/**"
++      ],
++      "created_at": "2026-12-28T08:47:05Z",
++      "updated_at": "2026-12-28T08:47:05Z"
+     }
+   ],
+   "assumptions": [],
+@@ -546,6 +567,30 @@
+       "to_id": "2a68a16c-94f5-43ce-94f8-12556af0d373",
+       "kind": "depends_on",
+       "created_at": "2026-12-28T08:46:04Z"
++    },
++    {
++      "from_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
++      "to_id": "664337e1-c81d-4fd9-bab9-5d1ffc63934e",
++      "kind": "depends_on",
++      "created_at": "2026-12-28T08:47:08Z"
++    },
++    {
++      "from_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
++      "to_id": "c20d6579-1dd7-43ce-af44-0eb195af98cd",
++      "kind": "depends_on",
++      "created_at": "2026-12-28T08:47:08Z"
++    },
++    {
++      "from_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
++      "to_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
++      "kind": "depends_on",
++      "created_at": "2026-12-28T08:47:09Z"
++    },
++    {
++      "from_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
++      "to_id": "2ba4c52b-6370-4709-9c68-89064232d143",
++      "kind": "depends_on",
++      "created_at": "2026-12-28T08:47:56Z"
+     }
+   ],
+   "decision_observed_files": [
+@@ -561,8 +606,8 @@
+       "decision_id": "0b8941f5-d112-468c-ad7e-b1567536608a",
+       "path": "internal/notify/notify.go",
+       "first_seen_at": "2026-12-28T08:44:18.394814546Z",
+-      "last_seen_at": "2026-12-28T08:44:45.749041052Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:47:39.988557819Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -585,8 +630,8 @@
+       "decision_id": "0b8941f5-d112-468c-ad7e-b1567536608a",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T08:44:18.233428714Z",
+-      "last_seen_at": "2026-12-28T08:44:45.456182177Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:47:40.363330052Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -633,8 +678,8 @@
+       "decision_id": "2a68a16c-94f5-43ce-94f8-12556af0d373",
+       "path": "internal/billing/billing.go",
+       "first_seen_at": "2026-12-28T08:44:47.512615638Z",
+-      "last_seen_at": "2026-12-28T08:45:02.266800483Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:47:40.730625324Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -661,12 +706,20 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "2a68a16c-94f5-43ce-94f8-12556af0d373",
++      "path": "internal/billing/remind_test.go",
++      "first_seen_at": "2026-12-28T08:47:12.45997813Z",
++      "last_seen_at": "2026-12-28T08:47:41.56471734Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "2a68a16c-94f5-43ce-94f8-12556af0d373",
+       "path": "internal/notify/notify.go",
+       "first_seen_at": "2026-12-28T08:44:18.382700016Z",
+-      "last_seen_at": "2026-12-28T08:44:45.731633398Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:47:39.975542878Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -689,8 +742,8 @@
+       "decision_id": "2ba4c52b-6370-4709-9c68-89064232d143",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T08:39:11.134757163Z",
+-      "last_seen_at": "2026-12-28T08:43:16.788388509Z",
+-      "touch_count": 9,
++      "last_seen_at": "2026-12-28T08:47:41.171449231Z",
++      "touch_count": 12,
+       "last_source": "hook"
+     },
+     {
+@@ -717,6 +770,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "2ba4c52b-6370-4709-9c68-89064232d143",
++      "path": "internal/api/remind_test.go",
++      "first_seen_at": "2026-12-28T08:47:12.649300057Z",
++      "last_seen_at": "2026-12-28T08:47:41.949419715Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "2ba4c52b-6370-4709-9c68-89064232d143",
+       "path": "internal/api/report.go",
+@@ -737,8 +798,8 @@
+       "decision_id": "37edfc64-1317-4f09-9d2b-f6ec94872c20",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T08:39:11.122175922Z",
+-      "last_seen_at": "2026-12-28T08:43:16.776296212Z",
+-      "touch_count": 9,
++      "last_seen_at": "2026-12-28T08:47:41.158562532Z",
++      "touch_count": 12,
+       "last_source": "hook"
+     },
+     {
+@@ -765,6 +826,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "37edfc64-1317-4f09-9d2b-f6ec94872c20",
++      "path": "internal/api/remind_test.go",
++      "first_seen_at": "2026-12-28T08:47:12.63759438Z",
++      "last_seen_at": "2026-12-28T08:47:41.934395368Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "37edfc64-1317-4f09-9d2b-f6ec94872c20",
+       "path": "internal/api/report.go",
+@@ -801,16 +870,72 @@
+       "decision_id": "37edfc64-1317-4f09-9d2b-f6ec94872c20",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T08:39:09.761088481Z",
+-      "last_seen_at": "2026-12-28T08:44:45.418360017Z",
+-      "touch_count": 12,
++      "last_seen_at": "2026-12-28T08:47:40.32672578Z",
++      "touch_count": 15,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
++      "path": "internal/api/api.go",
++      "first_seen_at": "2026-12-28T08:47:12.325525256Z",
++      "last_seen_at": "2026-12-28T08:47:41.259339608Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
++      "path": "internal/api/remind_test.go",
++      "first_seen_at": "2026-12-28T08:47:12.73838685Z",
++      "last_seen_at": "2026-12-28T08:47:42.081233779Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
++      "path": "internal/billing/billing.go",
++      "first_seen_at": "2026-12-28T08:47:12.046206201Z",
++      "last_seen_at": "2026-12-28T08:47:40.805224385Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
++      "path": "internal/billing/remind_test.go",
++      "first_seen_at": "2026-12-28T08:47:12.53592849Z",
++      "last_seen_at": "2026-12-28T08:47:41.64391314Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
++      "path": "internal/domain/domain.go",
++      "first_seen_at": "2026-12-28T08:47:11.42776356Z",
++      "last_seen_at": "2026-12-28T08:47:39.732280643Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
++      "path": "internal/notify/notify.go",
++      "first_seen_at": "2026-12-28T08:47:11.636961956Z",
++      "last_seen_at": "2026-12-28T08:47:40.043081493Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
++      "path": "internal/storage/storage.go",
++      "first_seen_at": "2026-12-28T08:47:11.842915141Z",
++      "last_seen_at": "2026-12-28T08:47:40.425444517Z",
++      "touch_count": 3,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T08:39:11.294573711Z",
+-      "last_seen_at": "2026-12-28T08:43:16.838824819Z",
+-      "touch_count": 9,
++      "last_seen_at": "2026-12-28T08:47:41.22163158Z",
++      "touch_count": 12,
+       "last_source": "hook"
+     },
+     {
+@@ -837,6 +962,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
++      "path": "internal/api/remind_test.go",
++      "first_seen_at": "2026-12-28T08:47:12.701460564Z",
++      "last_seen_at": "2026-12-28T08:47:42.025339549Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
+       "path": "internal/api/report.go",
+@@ -857,8 +990,8 @@
+       "decision_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
+       "path": "internal/billing/billing.go",
+       "first_seen_at": "2026-12-28T08:39:10.331394533Z",
+-      "last_seen_at": "2026-12-28T08:45:02.308428405Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T08:47:40.767484228Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+@@ -885,6 +1018,14 @@
+       "touch_count": 6,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
++      "path": "internal/billing/remind_test.go",
++      "first_seen_at": "2026-12-28T08:47:12.497968192Z",
++      "last_seen_at": "2026-12-28T08:47:41.604480293Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
+       "path": "internal/billing/report.go",
+@@ -905,8 +1046,8 @@
+       "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T08:39:11.108664496Z",
+-      "last_seen_at": "2026-12-28T08:43:16.750922413Z",
+-      "touch_count": 9,
++      "last_seen_at": "2026-12-28T08:47:41.129583132Z",
++      "touch_count": 12,
+       "last_source": "hook"
+     },
+     {
+@@ -933,6 +1074,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
++      "path": "internal/api/remind_test.go",
++      "first_seen_at": "2026-12-28T08:47:12.612963737Z",
++      "last_seen_at": "2026-12-28T08:47:41.904388376Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
+       "path": "internal/api/report.go",
+@@ -969,8 +1118,8 @@
+       "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
+       "path": "internal/billing/billing.go",
+       "first_seen_at": "2026-12-28T08:39:10.096341077Z",
+-      "last_seen_at": "2026-12-28T08:45:02.210122857Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T08:47:40.678799729Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+@@ -997,6 +1146,14 @@
+       "touch_count": 6,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
++      "path": "internal/billing/remind_test.go",
++      "first_seen_at": "2026-12-28T08:47:12.408592466Z",
++      "last_seen_at": "2026-12-28T08:47:41.513994741Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
+       "path": "internal/billing/report.go",
+@@ -1017,16 +1174,16 @@
+       "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T08:39:09.728915138Z",
+-      "last_seen_at": "2026-12-28T08:44:45.381318549Z",
+-      "touch_count": 12,
++      "last_seen_at": "2026-12-28T08:47:40.289577691Z",
++      "touch_count": 15,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "664337e1-c81d-4fd9-bab9-5d1ffc63934e",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T08:39:11.195072749Z",
+-      "last_seen_at": "2026-12-28T08:43:16.80067663Z",
+-      "touch_count": 9,
++      "last_seen_at": "2026-12-28T08:47:41.183684562Z",
++      "touch_count": 12,
+       "last_source": "hook"
+     },
+     {
+@@ -1053,6 +1210,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "664337e1-c81d-4fd9-bab9-5d1ffc63934e",
++      "path": "internal/api/remind_test.go",
++      "first_seen_at": "2026-12-28T08:47:12.6610165Z",
++      "last_seen_at": "2026-12-28T08:47:41.962877321Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "664337e1-c81d-4fd9-bab9-5d1ffc63934e",
+       "path": "internal/api/report.go",
+@@ -1073,8 +1238,8 @@
+       "decision_id": "664337e1-c81d-4fd9-bab9-5d1ffc63934e",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T08:39:09.824900294Z",
+-      "last_seen_at": "2026-12-28T08:44:45.443149068Z",
+-      "touch_count": 12,
++      "last_seen_at": "2026-12-28T08:47:40.350830434Z",
++      "touch_count": 15,
+       "last_source": "hook"
+     },
+     {
+@@ -1089,8 +1254,8 @@
+       "decision_id": "672a83f8-38e1-4719-9118-34aac8218bcf",
+       "path": "internal/billing/billing.go",
+       "first_seen_at": "2026-12-28T08:44:47.472513276Z",
+-      "last_seen_at": "2026-12-28T08:45:02.222901624Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:47:40.691760499Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -1117,12 +1282,20 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "672a83f8-38e1-4719-9118-34aac8218bcf",
++      "path": "internal/billing/remind_test.go",
++      "first_seen_at": "2026-12-28T08:47:12.421625745Z",
++      "last_seen_at": "2026-12-28T08:47:41.526816132Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "672a83f8-38e1-4719-9118-34aac8218bcf",
+       "path": "internal/notify/notify.go",
+       "first_seen_at": "2026-12-28T08:44:18.326527457Z",
+-      "last_seen_at": "2026-12-28T08:44:45.690461151Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:47:39.935425844Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -1145,8 +1318,8 @@
+       "decision_id": "672a83f8-38e1-4719-9118-34aac8218bcf",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T08:44:18.172501039Z",
+-      "last_seen_at": "2026-12-28T08:44:45.393852619Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:47:40.301628616Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -1161,8 +1334,8 @@
+       "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T08:39:11.224776015Z",
+-      "last_seen_at": "2026-12-28T08:43:16.825259431Z",
+-      "touch_count": 9,
++      "last_seen_at": "2026-12-28T08:47:41.208955567Z",
++      "touch_count": 12,
+       "last_source": "hook"
+     },
+     {
+@@ -1189,6 +1362,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
++      "path": "internal/api/remind_test.go",
++      "first_seen_at": "2026-12-28T08:47:12.687353223Z",
++      "last_seen_at": "2026-12-28T08:47:42.006126786Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+       "path": "internal/api/report.go",
+@@ -1225,8 +1406,8 @@
+       "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+       "path": "internal/billing/billing.go",
+       "first_seen_at": "2026-12-28T08:39:10.315419088Z",
+-      "last_seen_at": "2026-12-28T08:45:02.295035165Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T08:47:40.753763407Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+@@ -1253,6 +1434,14 @@
+       "touch_count": 6,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
++      "path": "internal/billing/remind_test.go",
++      "first_seen_at": "2026-12-28T08:47:12.484447321Z",
++      "last_seen_at": "2026-12-28T08:47:41.589480352Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+       "path": "internal/billing/report.go",
+@@ -1273,16 +1462,16 @@
+       "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+       "path": "internal/domain/domain.go",
+       "first_seen_at": "2026-12-28T08:39:09.643159545Z",
+-      "last_seen_at": "2026-12-28T08:44:45.128841165Z",
+-      "touch_count": 12,
++      "last_seen_at": "2026-12-28T08:47:39.692387314Z",
++      "touch_count": 15,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+       "path": "internal/notify/notify.go",
+       "first_seen_at": "2026-12-28T08:39:10.813584047Z",
+-      "last_seen_at": "2026-12-28T08:44:45.782671862Z",
+-      "touch_count": 9,
++      "last_seen_at": "2026-12-28T08:47:40.014069565Z",
++      "touch_count": 12,
+       "last_source": "hook"
+     },
+     {
+@@ -1305,16 +1494,16 @@
+       "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T08:39:09.894515315Z",
+-      "last_seen_at": "2026-12-28T08:44:45.481136226Z",
+-      "touch_count": 12,
++      "last_seen_at": "2026-12-28T08:47:40.386973343Z",
++      "touch_count": 15,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "7288a91e-f85d-415d-9352-02969956bd0b",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T08:42:35.767000069Z",
+-      "last_seen_at": "2026-12-28T08:43:16.862899518Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:47:41.233591037Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -1333,6 +1522,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "7288a91e-f85d-415d-9352-02969956bd0b",
++      "path": "internal/api/remind_test.go",
++      "first_seen_at": "2026-12-28T08:47:12.713960703Z",
++      "last_seen_at": "2026-12-28T08:47:42.046437771Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "7288a91e-f85d-415d-9352-02969956bd0b",
+       "path": "internal/api/report.go",
+@@ -1353,8 +1550,8 @@
+       "decision_id": "7288a91e-f85d-415d-9352-02969956bd0b",
+       "path": "internal/billing/billing.go",
+       "first_seen_at": "2026-12-28T08:44:47.561795553Z",
+-      "last_seen_at": "2026-12-28T08:45:02.320624137Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:47:40.778898528Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -1381,6 +1578,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "7288a91e-f85d-415d-9352-02969956bd0b",
++      "path": "internal/billing/remind_test.go",
++      "first_seen_at": "2026-12-28T08:47:12.510321942Z",
++      "last_seen_at": "2026-12-28T08:47:41.61621958Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "7288a91e-f85d-415d-9352-02969956bd0b",
+       "path": "internal/billing/report.go",
+@@ -1401,16 +1606,16 @@
+       "decision_id": "7288a91e-f85d-415d-9352-02969956bd0b",
+       "path": "internal/domain/domain.go",
+       "first_seen_at": "2026-12-28T08:42:35.147562506Z",
+-      "last_seen_at": "2026-12-28T08:44:45.141947433Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T08:47:39.707085242Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "7288a91e-f85d-415d-9352-02969956bd0b",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T08:42:35.327056684Z",
+-      "last_seen_at": "2026-12-28T08:44:45.494025148Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T08:47:40.399486782Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+@@ -1461,6 +1666,14 @@
+       "touch_count": 6,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "b75cd1b7-4e88-422e-a9a2-a67f3a28b5d1",
++      "path": "internal/api/api.go",
++      "first_seen_at": "2026-12-28T08:47:12.31280038Z",
++      "last_seen_at": "2026-12-28T08:47:41.245939599Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "b75cd1b7-4e88-422e-a9a2-a67f3a28b5d1",
+       "path": "internal/api/api_test.go",
+@@ -1477,12 +1690,20 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "b75cd1b7-4e88-422e-a9a2-a67f3a28b5d1",
++      "path": "internal/api/remind_test.go",
++      "first_seen_at": "2026-12-28T08:47:12.726131018Z",
++      "last_seen_at": "2026-12-28T08:47:42.066462582Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "b75cd1b7-4e88-422e-a9a2-a67f3a28b5d1",
+       "path": "internal/billing/billing.go",
+       "first_seen_at": "2026-12-28T08:44:47.574528131Z",
+-      "last_seen_at": "2026-12-28T08:45:02.335392269Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:47:40.792544807Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -1509,20 +1730,28 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "b75cd1b7-4e88-422e-a9a2-a67f3a28b5d1",
++      "path": "internal/billing/remind_test.go",
++      "first_seen_at": "2026-12-28T08:47:12.523584895Z",
++      "last_seen_at": "2026-12-28T08:47:41.631065509Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "b75cd1b7-4e88-422e-a9a2-a67f3a28b5d1",
+       "path": "internal/domain/domain.go",
+       "first_seen_at": "2026-12-28T08:44:18.09227954Z",
+-      "last_seen_at": "2026-12-28T08:44:45.15434624Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:47:39.720009287Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "b75cd1b7-4e88-422e-a9a2-a67f3a28b5d1",
+       "path": "internal/notify/notify.go",
+       "first_seen_at": "2026-12-28T08:44:18.431348213Z",
+-      "last_seen_at": "2026-12-28T08:44:45.799157993Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:47:40.027210165Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -1545,8 +1774,8 @@
+       "decision_id": "b75cd1b7-4e88-422e-a9a2-a67f3a28b5d1",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T08:44:18.283456631Z",
+-      "last_seen_at": "2026-12-28T08:44:45.506839229Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:47:40.41141297Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -1713,8 +1942,8 @@
+       "decision_id": "c16340fb-b8b8-482c-8a1d-b2c95da34e02",
+       "path": "internal/billing/billing.go",
+       "first_seen_at": "2026-12-28T08:39:10.216728583Z",
+-      "last_seen_at": "2026-12-28T08:45:02.235216625Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T08:47:40.705403614Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+@@ -1741,6 +1970,14 @@
+       "touch_count": 6,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "c16340fb-b8b8-482c-8a1d-b2c95da34e02",
++      "path": "internal/billing/remind_test.go",
++      "first_seen_at": "2026-12-28T08:47:12.433987116Z",
++      "last_seen_at": "2026-12-28T08:47:41.539336932Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "c16340fb-b8b8-482c-8a1d-b2c95da34e02",
+       "path": "internal/billing/report.go",
+@@ -1761,16 +1998,24 @@
+       "decision_id": "c16340fb-b8b8-482c-8a1d-b2c95da34e02",
+       "path": "internal/domain/domain.go",
+       "first_seen_at": "2026-12-28T08:39:09.610159Z",
+-      "last_seen_at": "2026-12-28T08:44:45.103179945Z",
+-      "touch_count": 12,
++      "last_seen_at": "2026-12-28T08:47:39.668501349Z",
++      "touch_count": 15,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "c16340fb-b8b8-482c-8a1d-b2c95da34e02",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T08:39:09.8111774Z",
+-      "last_seen_at": "2026-12-28T08:44:45.430861008Z",
+-      "touch_count": 12,
++      "last_seen_at": "2026-12-28T08:47:40.339084677Z",
++      "touch_count": 15,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "c197de76-bff6-4ee1-a9c7-eb97236353d6",
++      "path": "internal/api/api.go",
++      "first_seen_at": "2026-12-28T08:47:12.166405474Z",
++      "last_seen_at": "2026-12-28T08:47:41.145540589Z",
++      "touch_count": 3,
+       "last_source": "hook"
+     },
+     {
+@@ -1789,6 +2034,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "c197de76-bff6-4ee1-a9c7-eb97236353d6",
++      "path": "internal/api/remind_test.go",
++      "first_seen_at": "2026-12-28T08:47:12.625843896Z",
++      "last_seen_at": "2026-12-28T08:47:41.920422188Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "c197de76-bff6-4ee1-a9c7-eb97236353d6",
+       "path": "internal/auth/auth.go",
+@@ -1809,8 +2062,8 @@
+       "decision_id": "c197de76-bff6-4ee1-a9c7-eb97236353d6",
+       "path": "internal/notify/notify.go",
+       "first_seen_at": "2026-12-28T08:44:18.357451856Z",
+-      "last_seen_at": "2026-12-28T08:44:45.70319482Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:47:39.947963319Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -1833,16 +2086,16 @@
+       "decision_id": "c197de76-bff6-4ee1-a9c7-eb97236353d6",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T08:44:18.184381628Z",
+-      "last_seen_at": "2026-12-28T08:44:45.406121241Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:47:40.314287373Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "c20d6579-1dd7-43ce-af44-0eb195af98cd",
+       "path": "internal/billing/billing.go",
+       "first_seen_at": "2026-12-28T08:44:47.498005763Z",
+-      "last_seen_at": "2026-12-28T08:45:02.249617316Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:47:40.718186837Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -1869,12 +2122,20 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "c20d6579-1dd7-43ce-af44-0eb195af98cd",
++      "path": "internal/billing/remind_test.go",
++      "first_seen_at": "2026-12-28T08:47:12.446379803Z",
++      "last_seen_at": "2026-12-28T08:47:41.551560436Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "c20d6579-1dd7-43ce-af44-0eb195af98cd",
+       "path": "internal/notify/notify.go",
+       "first_seen_at": "2026-12-28T08:44:18.370232836Z",
+-      "last_seen_at": "2026-12-28T08:44:45.716376022Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:47:39.962361606Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -1897,8 +2158,8 @@
+       "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T08:39:11.011624567Z",
+-      "last_seen_at": "2026-12-28T08:43:16.737994913Z",
+-      "touch_count": 9,
++      "last_seen_at": "2026-12-28T08:47:41.113926917Z",
++      "touch_count": 12,
+       "last_source": "hook"
+     },
+     {
+@@ -1925,6 +2186,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
++      "path": "internal/api/remind_test.go",
++      "first_seen_at": "2026-12-28T08:47:12.582947301Z",
++      "last_seen_at": "2026-12-28T08:47:41.891240606Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
+       "path": "internal/api/report.go",
+@@ -1945,8 +2214,8 @@
+       "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
+       "path": "internal/billing/billing.go",
+       "first_seen_at": "2026-12-28T08:39:10.011508197Z",
+-      "last_seen_at": "2026-12-28T08:45:02.196303047Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T08:47:40.666461052Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+@@ -1973,6 +2242,14 @@
+       "touch_count": 6,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
++      "path": "internal/billing/remind_test.go",
++      "first_seen_at": "2026-12-28T08:47:12.378558343Z",
++      "last_seen_at": "2026-12-28T08:47:41.500728302Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
+       "path": "internal/billing/report.go",
+@@ -1993,8 +2270,8 @@
+       "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
+       "path": "internal/domain/domain.go",
+       "first_seen_at": "2026-12-28T08:39:09.515977732Z",
+-      "last_seen_at": "2026-12-28T08:44:45.090327868Z",
+-      "touch_count": 12,
++      "last_seen_at": "2026-12-28T08:47:39.656743303Z",
++      "touch_count": 15,
+       "last_source": "hook"
+     },
+     {
+@@ -2049,8 +2326,8 @@
+       "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T08:39:11.20977304Z",
+-      "last_seen_at": "2026-12-28T08:43:16.812718391Z",
+-      "touch_count": 9,
++      "last_seen_at": "2026-12-28T08:47:41.195914085Z",
++      "touch_count": 12,
+       "last_source": "hook"
+     },
+     {
+@@ -2077,6 +2354,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
++      "path": "internal/api/remind_test.go",
++      "first_seen_at": "2026-12-28T08:47:12.672689237Z",
++      "last_seen_at": "2026-12-28T08:47:41.985328063Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+       "path": "internal/api/report.go",
+@@ -2113,8 +2398,8 @@
+       "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+       "path": "internal/billing/billing.go",
+       "first_seen_at": "2026-12-28T08:39:10.294951402Z",
+-      "last_seen_at": "2026-12-28T08:45:02.28239745Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T08:47:40.74261718Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+@@ -2141,6 +2426,14 @@
+       "touch_count": 6,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
++      "path": "internal/billing/remind_test.go",
++      "first_seen_at": "2026-12-28T08:47:12.472482075Z",
++      "last_seen_at": "2026-12-28T08:47:41.57747112Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+       "path": "internal/billing/report.go",
+@@ -2161,16 +2454,16 @@
+       "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+       "path": "internal/domain/domain.go",
+       "first_seen_at": "2026-12-28T08:39:09.630610322Z",
+-      "last_seen_at": "2026-12-28T08:44:45.115965683Z",
+-      "touch_count": 12,
++      "last_seen_at": "2026-12-28T08:47:39.679515267Z",
++      "touch_count": 15,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+       "path": "internal/notify/notify.go",
+       "first_seen_at": "2026-12-28T08:39:10.794612076Z",
+-      "last_seen_at": "2026-12-28T08:44:45.763657717Z",
+-      "touch_count": 9,
++      "last_seen_at": "2026-12-28T08:47:40.001307493Z",
++      "touch_count": 12,
+       "last_source": "hook"
+     },
+     {
+@@ -2193,8 +2486,8 @@
+       "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T08:39:09.838509467Z",
+-      "last_seen_at": "2026-12-28T08:44:45.468676387Z",
+-      "touch_count": 12,
++      "last_seen_at": "2026-12-28T08:47:40.375292514Z",
++      "touch_count": 15,
+       "last_source": "hook"
+     }
+   ],
+@@ -2219,14 +2512,20 @@
+     {
+       "id": "sess-1208b595",
+       "actor": "agent:session-4",
+-      "started_at": "2026-12-28T08:43:40Z"
++      "started_at": "2026-12-28T08:43:40Z",
++      "ended_at": "2026-12-28T08:46:12.18019953Z"
+     },
+     {
+       "id": "hook:",
+       "started_at": "2026-12-28T08:44:44Z"
++    },
++    {
++      "id": "sess-0b386adc",
++      "actor": "agent:claude",
++      "started_at": "2026-12-28T08:46:39Z"
+     }
+   ],
+-  "exported_at_commit": "ed42a8f809a198acc193861515ec196b9fa52d48",
++  "exported_at_commit": "447acaf7ad359a5f6b78628b8fe892b1eb49679a",
+   "events": [
+     {
+       "id": "c4bf5b46-0890-47e8-b664-ad695e895ab4",
+@@ -3565,6 +3864,241 @@
+         "to": "2a68a16c-94f5-43ce-94f8-12556af0d373",
+         "why": "Worker contract implements webhook outbox delivery"
+       }
++    },
++    {
++      "id": "e8bfe0b5-84b2-4704-ad1a-6b44f3744356",
++      "ts": "2026-12-28T08:46:12.223736436Z",
++      "type": "session.ended",
++      "entity_type": "session",
++      "entity_id": "sess-1208b595",
++      "payload": {
++        "actor": "",
++        "parent_session_id": "",
++        "session_id": "sess-1208b595",
++        "spawned_by": "",
++        "summary": ""
++      }
++    },
++    {
++      "id": "60da5290-e6f4-47ff-a953-f4f17c04ddc9",
++      "ts": "2026-12-28T08:46:39.595097927Z",
++      "type": "session.started",
++      "entity_type": "session",
++      "entity_id": "sess-0b386adc",
++      "payload": {
++        "actor": "",
++        "model": "",
++        "parent_session_id": "",
++        "session_id": "sess-0b386adc",
++        "spawned_by": "",
++        "summary": ""
++      }
++    },
++    {
++      "id": "f7ab35f9-27da-4f70-874f-6119df70ac9d",
++      "ts": "2026-12-28T08:47:05.425533251Z",
++      "type": "decision.accepted",
++      "entity_type": "decision",
++      "entity_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
++      "payload": {
++        "actor": "agent:claude",
++        "authority": "agent",
++        "decided_by_model": "",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "rule": "POST /v1/invoices/{id}/remind requires admin or owner role and an Idempotency-Key; only open or overdue invoices with a positive ledger-derived balance can be reminded. The reminder email (amount still owed from the ledger, due date) is recorded in the transactional outbox in the same atomic store write that stamps Invoice.LastReminderAt and the audit event, and is delivered asynchronously by the worker, never inline. At most one reminder per invoice per 24h measured on the injected UTC clock: a too-soon repeat fails 409 reminder_too_soon and queues nothing; the store re-checks status and last-reminder time under its lock so concurrent requests cannot both send. Invoice views expose last_reminder_at. Tenant scoping comes from the session; cross-tenant ids are 404.",
++        "session_id": "sess-0b386adc",
++        "spawned_by": "",
++        "title": "Dunning reminders are outbox emails, rate-limited per invoice"
++      }
++    },
++    {
++      "id": "27521757-634d-442d-9959-aab0463dfe0b",
++      "ts": "2026-12-28T08:47:08.826884307Z",
++      "type": "decision.related",
++      "entity_type": "decision",
++      "entity_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
++      "payload": {
++        "actor": "agent:claude",
++        "authority": "agent",
++        "decided_by_model": "",
++        "kind": "depends_on",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "session_id": "sess-0b386adc",
++        "spawned_by": "",
++        "title": "Dunning reminders are outbox emails, rate-limited per invoice",
++        "to": "c20d6579-1dd7-43ce-af44-0eb195af98cd",
++        "why": "reminder design composes with D19"
++      }
++    },
++    {
++      "id": "023e9ce0-c004-4a5e-8ed4-ca181e2e4f00",
++      "ts": "2026-12-28T08:47:08.924505087Z",
++      "type": "decision.related",
++      "entity_type": "decision",
++      "entity_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
++      "payload": {
++        "actor": "agent:claude",
++        "authority": "agent",
++        "decided_by_model": "",
++        "kind": "depends_on",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "session_id": "sess-0b386adc",
++        "spawned_by": "",
++        "title": "Dunning reminders are outbox emails, rate-limited per invoice",
++        "to": "664337e1-c81d-4fd9-bab9-5d1ffc63934e",
++        "why": "reminder design composes with D9"
++      }
++    },
++    {
++      "id": "d4604a02-4fb0-4ae6-b206-b54a02bd8edf",
++      "ts": "2026-12-28T08:47:09.105158104Z",
++      "type": "decision.related",
++      "entity_type": "decision",
++      "entity_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
++      "payload": {
++        "actor": "agent:claude",
++        "authority": "agent",
++        "decided_by_model": "",
++        "kind": "depends_on",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "session_id": "sess-0b386adc",
++        "spawned_by": "",
++        "title": "Dunning reminders are outbox emails, rate-limited per invoice",
++        "to": "f7a3b579-02a2-482b-b74e-075145c1cd66",
++        "why": "reminder design composes with D10"
++      }
++    },
++    {
++      "id": "1c367ba8-ab00-4609-bfa4-82a5ebc657d7",
++      "ts": "2026-12-28T08:47:39.498656291Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-0b386adc",
++      "payload": {
++        "path": "internal/domain/domain.go",
++        "session_id": "sess-0b386adc",
++        "source": "hook",
++        "summary": "edited internal/domain/domain.go"
++      }
++    },
++    {
++      "id": "3def1dda-51cb-46f3-9960-b977429994db",
++      "ts": "2026-12-28T08:47:39.800527521Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-0b386adc",
++      "payload": {
++        "path": "internal/notify/notify.go",
++        "session_id": "sess-0b386adc",
++        "source": "hook",
++        "summary": "edited internal/notify/notify.go"
++      }
++    },
++    {
++      "id": "4e3dde15-56fe-4e56-94e6-0ce21f0caa3f",
++      "ts": "2026-12-28T08:47:40.115936247Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-0b386adc",
++      "payload": {
++        "path": "internal/storage/storage.go",
++        "session_id": "sess-0b386adc",
++        "source": "hook",
++        "summary": "edited internal/storage/storage.go"
++      }
++    },
++    {
++      "id": "a253c8ac-995b-44e3-a21b-120900ad1a01",
++      "ts": "2026-12-28T08:47:40.495218708Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-0b386adc",
++      "payload": {
++        "path": "internal/billing/billing.go",
++        "session_id": "sess-0b386adc",
++        "source": "hook",
++        "summary": "edited internal/billing/billing.go"
++      }
++    },
++    {
++      "id": "dd8337b1-3fd0-4b19-be93-c16240aa7d09",
++      "ts": "2026-12-28T08:47:40.875219928Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-0b386adc",
++      "payload": {
++        "path": "internal/api/api.go",
++        "session_id": "sess-0b386adc",
++        "source": "hook",
++        "summary": "edited internal/api/api.go"
++      }
++    },
++    {
++      "id": "8abb6ed5-dd68-4bda-a243-6e0700fc72f1",
++      "ts": "2026-12-28T08:47:41.326870192Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-0b386adc",
++      "payload": {
++        "path": "internal/billing/remind_test.go",
++        "session_id": "sess-0b386adc",
++        "source": "hook",
++        "summary": "edited internal/billing/remind_test.go"
++      }
++    },
++    {
++      "id": "ec6dd6bd-ec4f-4e86-8295-dd6bdf85c1e6",
++      "ts": "2026-12-28T08:47:41.711932857Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-0b386adc",
++      "payload": {
++        "path": "internal/api/remind_test.go",
++        "session_id": "sess-0b386adc",
++        "source": "hook",
++        "summary": "edited internal/api/remind_test.go"
++      }
++    },
++    {
++      "id": "f780743c-5478-4176-a5a7-6272652eed40",
++      "ts": "2026-12-28T08:47:56.448129778Z",
++      "type": "decision.related",
++      "entity_type": "decision",
++      "entity_id": "44038a9a-6368-4049-a9df-80ffa4ee3646",
++      "payload": {
++        "actor": "agent:claude",
++        "authority": "agent",
++        "decided_by_model": "",
++        "kind": "depends_on",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "session_id": "sess-0b386adc",
++        "spawned_by": "",
++        "title": "Dunning reminders are outbox emails, rate-limited per invoice",
++        "to": "2ba4c52b-6370-4709-9c68-89064232d143",
++        "why": "reminder errors use RFC7807 stable codes"
++      }
++    },
++    {
++      "id": "c81adb59-ae90-4745-be7f-513713abb5c2",
++      "ts": "2026-12-28T08:48:01.202665245Z",
++      "type": "command.run",
++      "entity_type": "session",
++      "entity_id": "sess-0b386adc",
++      "payload": {
++        "actor": "agent:claude",
++        "session_id": "sess-0b386adc",
++        "summary": "gofmt clean; go vet ./... clean; go test ./... -count=1 all packages pass (dunning reminders)"
++      }
+     }
+   ]
+ }

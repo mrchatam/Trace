@@ -1,0 +1,1376 @@
+commit 108fc5143873e5c332c39015cb9f9a3b4c932621
+Author: Muse session 1 <agent@ledgerly.example>
+Date:   Mon Dec 28 08:40:06 2026 +0000
+
+    feat: partial refunds for paid invoices
+
+diff --git a/internal/api/api.go b/internal/api/api.go
+index b3ea125..adba132 100644
+--- a/internal/api/api.go
++++ b/internal/api/api.go
+@@ -56,6 +56,7 @@ func (s *Server) Handler() http.Handler {
+ 	mux.Handle("POST /v1/invoices/{id}/issue", s.authed(s.idempotent(http.HandlerFunc(s.handleIssueInvoice))))
+ 	mux.Handle("POST /v1/invoices/{id}/pay", s.authed(s.idempotent(http.HandlerFunc(s.handlePayInvoice))))
+ 	mux.Handle("POST /v1/invoices/{id}/void", s.authed(s.idempotent(http.HandlerFunc(s.handleVoidInvoice))))
++	mux.Handle("POST /v1/invoices/{id}/refund", s.authed(s.idempotent(http.HandlerFunc(s.handleRefundInvoice))))
+ 	mux.Handle("POST /v1/invoices/mark-overdue", s.authed(http.HandlerFunc(s.handleMarkOverdue)))
+ 	mux.Handle("POST /v1/webhooks", s.authed(s.idempotent(http.HandlerFunc(s.handleSubscribeWebhook))))
+ 	return s.logRequests(mux)
+@@ -389,6 +390,37 @@ func (s *Server) handleVoidInvoice(w http.ResponseWriter, r *http.Request) {
+ 	s.writeInvoice(w, http.StatusOK, inv)
+ }
+ 
++type refundInvoiceRequest struct {
++	Amount money.Money `json:"amount"`
++	Reason string      `json:"reason,omitempty"`
++}
++
++func (s *Server) handleRefundInvoice(w http.ResponseWriter, r *http.Request) {
++	user := userFrom(r)
++	var req refundInvoiceRequest
++	if !decodeJSON(w, r, &req) {
++		return
++	}
++	result, err := s.Billing.RefundInvoice(r.Context(), user.TenantID, user.ID, r.PathValue("id"), req.Amount, req.Reason)
++	if err != nil {
++		platform.WriteProblem(w, err)
++		return
++	}
++	writeJSON(w, http.StatusCreated, refundView(result))
++}
++
++func refundView(result billing.RefundResult) map[string]any {
++	return map[string]any{
++		"id":                result.Refund.ID,
++		"invoice_id":        result.Refund.InvoiceID,
++		"amount":            result.Refund.Amount,
++		"reason":            result.Refund.Reason,
++		"refunded_amount":   result.Refunded,
++		"refundable_amount": result.Refundable,
++		"created_at":        result.Refund.CreatedAt,
++	}
++}
++
+ func (s *Server) handleMarkOverdue(w http.ResponseWriter, r *http.Request) {
+ 	user := userFrom(r)
+ 	if err := auth.RequireRole(user, domain.RoleAdmin, domain.RoleOwner); err != nil {
+@@ -408,22 +440,25 @@ func (s *Server) invoiceView(inv domain.Invoice) map[string]any {
+ 	vat, _ := inv.VAT()
+ 	total, _ := inv.Total()
+ 	balance, _ := s.Billing.Balance(inv.TenantID, inv.ID)
++	_, refunded, refundable := s.Billing.RefundTotals(inv.TenantID, inv)
+ 	return map[string]any{
+-		"id":          inv.ID,
+-		"customer_id": inv.CustomerID,
+-		"number":      inv.Number,
+-		"status":      inv.Status,
+-		"currency":    inv.Currency,
+-		"items":       inv.Items,
+-		"vat_percent": inv.VATPercent,
+-		"subtotal":    subtotal,
+-		"vat":         vat,
+-		"total":       total,
+-		"balance":     balance,
+-		"due_at":      inv.DueAt,
+-		"issued_at":   inv.IssuedAt,
+-		"paid_at":     inv.PaidAt,
+-		"created_at":  inv.CreatedAt,
++		"id":                inv.ID,
++		"customer_id":       inv.CustomerID,
++		"number":            inv.Number,
++		"status":            inv.Status,
++		"currency":          inv.Currency,
++		"items":             inv.Items,
++		"vat_percent":       inv.VATPercent,
++		"subtotal":          subtotal,
++		"vat":               vat,
++		"total":             total,
++		"balance":           balance,
++		"refunded_amount":   refunded,
++		"refundable_amount": refundable,
++		"due_at":            inv.DueAt,
++		"issued_at":         inv.IssuedAt,
++		"paid_at":           inv.PaidAt,
++		"created_at":        inv.CreatedAt,
+ 	}
+ }
+ 
+diff --git a/internal/api/refund_test.go b/internal/api/refund_test.go
+new file mode 100644
+index 0000000..3ef39f0
+--- /dev/null
++++ b/internal/api/refund_test.go
+@@ -0,0 +1,118 @@
++package api_test
++
++import (
++	"encoding/json"
++	"net/http"
++	"testing"
++)
++
++func decodeMap(t *testing.T, body []byte) map[string]any {
++	t.Helper()
++	var out map[string]any
++	if err := json.Unmarshal(body, &out); err != nil {
++		t.Fatalf("decode %s: %v", body, err)
++	}
++	return out
++}
++
++func minorOf(t *testing.T, view map[string]any, field string) float64 {
++	t.Helper()
++	amount, ok := view[field].(map[string]any)
++	if !ok {
++		t.Fatalf("field %s missing in %v", field, view)
++	}
++	minor, ok := amount["minor"].(float64)
++	if !ok {
++		t.Fatalf("field %s.minor missing in %v", field, amount)
++	}
++	return minor
++}
++
++func TestRefundEndpoint(t *testing.T) {
++	h := newServer()
++	token := login(t, h)
++
++	rec := do(t, h, "POST", "/v1/customers", token, "cust-1", `{"name":"Acme BV","email":"ap@acme.example"}`)
++	if rec.Code != http.StatusCreated {
++		t.Fatalf("customer: %d %s", rec.Code, rec.Body)
++	}
++	customerID := decodeMap(t, rec.Body.Bytes())["id"].(string)
++
++	rec = do(t, h, "POST", "/v1/invoices", token, "inv-1",
++		`{"customer_id":"`+customerID+`","currency":"EUR","items":[{"description":"Consulting","quantity":2,"unit_price":{"minor":5000,"currency":"EUR"}}],"vat_percent":21,"due_in_days":14}`)
++	if rec.Code != http.StatusCreated {
++		t.Fatalf("invoice: %d %s", rec.Code, rec.Body)
++	}
++	invoiceID := decodeMap(t, rec.Body.Bytes())["id"].(string)
++
++	// Refund before payment: conflict problem+json.
++	rec = do(t, h, "POST", "/v1/invoices/"+invoiceID+"/refund", token, "ref-early",
++		`{"amount":{"minor":100,"currency":"EUR"}}`)
++	if rec.Code != http.StatusConflict {
++		t.Fatalf("early refund: %d %s", rec.Code, rec.Body)
++	}
++
++	rec = do(t, h, "POST", "/v1/invoices/"+invoiceID+"/issue", token, "issue-1", `{}`)
++	if rec.Code != http.StatusOK {
++		t.Fatalf("issue: %d %s", rec.Code, rec.Body)
++	}
++	rec = do(t, h, "POST", "/v1/invoices/"+invoiceID+"/pay", token, "pay-1",
++		`{"amount":{"minor":12100,"currency":"EUR"}}`)
++	if rec.Code != http.StatusOK {
++		t.Fatalf("pay: %d %s", rec.Code, rec.Body)
++	}
++
++	// Missing Idempotency-Key is rejected.
++	rec = do(t, h, "POST", "/v1/invoices/"+invoiceID+"/refund", token, "",
++		`{"amount":{"minor":2100,"currency":"EUR"},"reason":"damaged item"}`)
++	if rec.Code != http.StatusBadRequest {
++		t.Fatalf("refund without key: %d %s", rec.Code, rec.Body)
++	}
++
++	// Partial refund.
++	body := `{"amount":{"minor":2100,"currency":"EUR"},"reason":"damaged item"}`
++	rec = do(t, h, "POST", "/v1/invoices/"+invoiceID+"/refund", token, "ref-1", body)
++	if rec.Code != http.StatusCreated {
++		t.Fatalf("refund: %d %s", rec.Code, rec.Body)
++	}
++	view := decodeMap(t, rec.Body.Bytes())
++	if minorOf(t, view, "refunded_amount") != 2100 || minorOf(t, view, "refundable_amount") != 10000 {
++		t.Fatalf("refund view = %v", view)
++	}
++
++	// Retry with same key+body replays, does not double-refund.
++	replay := do(t, h, "POST", "/v1/invoices/"+invoiceID+"/refund", token, "ref-1", body)
++	if replay.Code != http.StatusCreated || replay.Header().Get("Idempotency-Replayed") != "true" {
++		t.Fatalf("replay: %d headers=%v", replay.Code, replay.Header())
++	}
++	rec = do(t, h, "GET", "/v1/invoices/"+invoiceID, token, "", "")
++	view = decodeMap(t, rec.Body.Bytes())
++	if minorOf(t, view, "refunded_amount") != 2100 || minorOf(t, view, "refundable_amount") != 10000 {
++		t.Fatalf("invoice view after replay = %v", view)
++	}
++
++	// Refunding more than remaining fails with a stable code.
++	rec = do(t, h, "POST", "/v1/invoices/"+invoiceID+"/refund", token, "ref-2",
++		`{"amount":{"minor":10001,"currency":"EUR"}}`)
++	if rec.Code != http.StatusUnprocessableEntity {
++		t.Fatalf("over-refund: %d %s", rec.Code, rec.Body)
++	}
++	if decodeMap(t, rec.Body.Bytes())["code"] != "refund_exceeds_paid" {
++		t.Fatalf("over-refund problem = %s", rec.Body)
++	}
++	if ct := rec.Header().Get("Content-Type"); ct != "application/problem+json" {
++		t.Fatalf("content type = %q", ct)
++	}
++
++	// Refund the rest.
++	rec = do(t, h, "POST", "/v1/invoices/"+invoiceID+"/refund", token, "ref-3",
++		`{"amount":{"minor":10000,"currency":"EUR"}}`)
++	if rec.Code != http.StatusCreated {
++		t.Fatalf("final refund: %d %s", rec.Code, rec.Body)
++	}
++	rec = do(t, h, "GET", "/v1/invoices/"+invoiceID, token, "", "")
++	view = decodeMap(t, rec.Body.Bytes())
++	if minorOf(t, view, "refunded_amount") != 12100 || minorOf(t, view, "refundable_amount") != 0 {
++		t.Fatalf("invoice view fully refunded = %v", view)
++	}
++}
+diff --git a/internal/billing/billing.go b/internal/billing/billing.go
+index 7742a58..faa9d9a 100644
+--- a/internal/billing/billing.go
++++ b/internal/billing/billing.go
+@@ -219,6 +219,150 @@ func (s *Service) PayInvoice(ctx context.Context, tenant domain.TenantID, actorI
+ 	return inv, nil
+ }
+ 
++// RefundResult is the outcome of one refund: the refund record, the
++// invoice, and the ledger-derived refunded/refundable totals after it.
++type RefundResult struct {
++	Refund     domain.Refund
++	Invoice    domain.Invoice
++	Refunded   money.Money
++	Refundable money.Money
++}
++
++// RefundTotals derives paid, refunded and remaining refundable amounts
++// for an invoice by summing its ledger entries. Nothing is read from a
++// stored mutable field.
++func (s *Service) RefundTotals(tenant domain.TenantID, inv domain.Invoice) (paid, refunded, refundable money.Money) {
++	var paidMinor, refundedMinor int64
++	for _, e := range s.Store.LedgerForInvoice(tenant, inv.ID) {
++		switch e.Kind {
++		case domain.EntryPayment:
++			paidMinor += -e.Amount.Minor // payments are stored negative
++		case domain.EntryRefund:
++			refundedMinor += e.Amount.Minor
++		}
++	}
++	remaining := paidMinor - refundedMinor
++	if remaining < 0 {
++		remaining = 0
++	}
++	return money.Money{Minor: paidMinor, Currency: inv.Currency},
++		money.Money{Minor: refundedMinor, Currency: inv.Currency},
++		money.Money{Minor: remaining, Currency: inv.Currency}
++}
++
++// RefundInvoice refunds part (or all) of a paid invoice: it appends a
++// compensating refund ledger entry referencing the payment, records the
++// refund, then emails the customer and fires invoice.refunded inline.
++// Cumulative refunds may never exceed the amount actually paid; the
++// storage layer enforces that atomically. Retry safety comes from the
++// Idempotency-Key middleware on the HTTP endpoint.
++func (s *Service) RefundInvoice(ctx context.Context, tenant domain.TenantID, actorID, id string, amount money.Money, reason string) (RefundResult, error) {
++	inv, err := s.Store.InvoiceByID(tenant, id)
++	if err != nil {
++		return RefundResult{}, err
++	}
++	if inv.Status != domain.InvoicePaid {
++		return RefundResult{}, platform.Conflict("invalid_state", "only a paid invoice can be refunded")
++	}
++	if amount.Currency != inv.Currency {
++		return RefundResult{}, platform.Unprocessable("currency_mismatch",
++			"refund currency must match the invoice currency")
++	}
++	if amount.Minor <= 0 {
++		return RefundResult{}, platform.BadRequest("invalid_refund", "refund amount must be positive")
++	}
++	reason = strings.TrimSpace(reason)
++	if len(reason) > 500 {
++		return RefundResult{}, platform.BadRequest("invalid_refund", "refund reason must be at most 500 characters")
++	}
++	customer, err := s.Store.CustomerByID(tenant, inv.CustomerID)
++	if err != nil {
++		return RefundResult{}, err
++	}
++	paid, _, refundable := s.RefundTotals(tenant, inv)
++	if amount.Minor > refundable.Minor {
++		return RefundResult{}, platform.Unprocessable("refund_exceeds_paid",
++			"refund amount exceeds the remaining refundable amount")
++	}
++	// Reference the payment entry this refund compensates.
++	paymentID := ""
++	for _, e := range s.Store.LedgerForInvoice(tenant, inv.ID) {
++		if e.Kind == domain.EntryPayment {
++			paymentID = e.ID
++		}
++	}
++	now := s.Clock.Now()
++	entry := domain.LedgerEntry{
++		ID:         s.IDs.NewID("led"),
++		TenantID:   tenant,
++		InvoiceID:  inv.ID,
++		Kind:       domain.EntryRefund,
++		Amount:     amount, // positive: compensates the negative payment
++		ReversesID: paymentID,
++		Memo:       "refund issued",
++		CreatedAt:  now,
++	}
++	refund := domain.Refund{
++		ID:            s.IDs.NewID("ref"),
++		TenantID:      tenant,
++		InvoiceID:     inv.ID,
++		Amount:        amount,
++		Reason:        reason,
++		LedgerEntryID: entry.ID,
++		CreatedAt:     now,
++	}
++	if !s.Store.AppendRefund(refund, entry, paid.Minor) {
++		return RefundResult{}, platform.Unprocessable("refund_exceeds_paid",
++			"refund amount exceeds the remaining refundable amount")
++	}
++	s.audit(tenant, actorID, "invoice.refunded", refund.ID)
++	_, refunded, remaining := s.RefundTotals(tenant, inv)
++	result := RefundResult{Refund: refund, Invoice: inv, Refunded: refunded, Refundable: remaining}
++	if err := s.Mailer.Send(ctx, notify.RefundMail(customer, inv, refund)); err != nil {
++		return result, platform.Unprocessable("delivery_failed", "refund email could not be delivered")
++	}
++	if err := s.fireRefundWebhook(ctx, tenant, inv, refund, refunded, remaining); err != nil {
++		return result, platform.Unprocessable("delivery_failed", "webhook could not be delivered")
++	}
++	return result, nil
++}
++
++func (s *Service) fireRefundWebhook(ctx context.Context, tenant domain.TenantID, inv domain.Invoice, refund domain.Refund, refunded, refundable money.Money) error {
++	subs := s.Store.SubscriptionsForEvent(tenant, "invoice.refunded")
++	if len(subs) == 0 {
++		return nil
++	}
++	data, err := json.Marshal(map[string]any{
++		"invoice_id":        inv.ID,
++		"number":            inv.Number,
++		"status":            inv.Status,
++		"refund_id":         refund.ID,
++		"amount":            refund.Amount,
++		"reason":            refund.Reason,
++		"refunded_amount":   refunded,
++		"refundable_amount": refundable,
++	})
++	if err != nil {
++		return err
++	}
++	event := notify.WebhookEvent{
++		ID:        s.IDs.NewID("evt"),
++		Type:      "invoice.refunded",
++		TenantID:  tenant,
++		CreatedAt: s.Clock.Now(),
++		Data:      data,
++	}
++	for _, sub := range subs {
++		if err := s.Webhooks.Deliver(ctx, sub, event); err != nil {
++			if s.Log != nil {
++				s.Log.Warn("webhook delivery failed", "subscription_id", sub.ID, "event_type", event.Type)
++			}
++			return err
++		}
++	}
++	return nil
++}
++
+ // VoidInvoice voids an open invoice with a compensating ledger entry.
+ // History is preserved; nothing is deleted.
+ func (s *Service) VoidInvoice(tenant domain.TenantID, actorID, id string) (domain.Invoice, error) {
+diff --git a/internal/billing/refund_test.go b/internal/billing/refund_test.go
+new file mode 100644
+index 0000000..3e2f4b2
+--- /dev/null
++++ b/internal/billing/refund_test.go
+@@ -0,0 +1,123 @@
++package billing_test
++
++import (
++	"context"
++	"strings"
++	"testing"
++
++	"example.com/ledgerly/internal/domain"
++	"example.com/ledgerly/internal/money"
++	"example.com/ledgerly/internal/platform"
++)
++
++func TestPartialRefunds(t *testing.T) {
++	svc, mailer, webhooks, _ := newService()
++	ctx := context.Background()
++	inv := draftInvoice(t, svc, "ten_a") // total EUR 121.00
++	if _, err := svc.SubscribeWebhook("ten_a", "usr_1", "https://hooks.example/ledgerly", []string{"invoice.refunded"}); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := svc.IssueInvoice(ctx, "ten_a", "usr_1", inv.ID); err != nil {
++		t.Fatal(err)
++	}
++	// Refund before payment must fail.
++	if _, err := svc.RefundInvoice(ctx, "ten_a", "usr_1", inv.ID, money.Money{Minor: 100, Currency: "EUR"}, ""); err == nil {
++		t.Fatal("refund of unpaid invoice must fail")
++	}
++	if _, err := svc.PayInvoice(ctx, "ten_a", "usr_1", inv.ID, money.Money{Minor: 12100, Currency: "EUR"}); err != nil {
++		t.Fatal(err)
++	}
++	mailBefore := len(mailer.Sent)
++
++	first, err := svc.RefundInvoice(ctx, "ten_a", "usr_1", inv.ID, money.Money{Minor: 2100, Currency: "EUR"}, "damaged item")
++	if err != nil {
++		t.Fatal(err)
++	}
++	if first.Refunded.Minor != 2100 || first.Refundable.Minor != 10000 {
++		t.Fatalf("after first refund: refunded=%v refundable=%v", first.Refunded, first.Refundable)
++	}
++	second, err := svc.RefundInvoice(ctx, "ten_a", "usr_1", inv.ID, money.Money{Minor: 10000, Currency: "EUR"}, "")
++	if err != nil {
++		t.Fatal(err)
++	}
++	if second.Refunded.Minor != 12100 || !second.Refundable.IsZero() {
++		t.Fatalf("after second refund: refunded=%v refundable=%v", second.Refunded, second.Refundable)
++	}
++	// Fully refunded: any further refund exceeds the amount paid.
++	_, err = svc.RefundInvoice(ctx, "ten_a", "usr_1", inv.ID, money.Money{Minor: 1, Currency: "EUR"}, "")
++	if err == nil || platform.AsProblem(err).Code != "refund_exceeds_paid" {
++		t.Fatalf("over-refund error = %v", err)
++	}
++	// Email per refund, webhook per refund.
++	if got := len(mailer.Sent) - mailBefore; got != 2 {
++		t.Fatalf("refund emails = %d, want 2", got)
++	}
++	if !strings.Contains(mailer.Sent[mailBefore].Body, "damaged item") {
++		t.Fatalf("refund email missing reason: %q", mailer.Sent[mailBefore].Body)
++	}
++	if len(webhooks.Delivered) != 2 {
++		t.Fatalf("refund webhooks = %d, want 2", len(webhooks.Delivered))
++	}
++	for _, d := range webhooks.Delivered {
++		if d.Event.Type != "invoice.refunded" {
++			t.Fatalf("webhook type = %s", d.Event.Type)
++		}
++	}
++	// Ledger: issue + payment + 2 refunds, refund entries reference payment.
++	entries := svc.Store.LedgerForInvoice("ten_a", inv.ID)
++	if len(entries) != 4 {
++		t.Fatalf("ledger entries = %d, want 4", len(entries))
++	}
++	var paymentID string
++	for _, e := range entries {
++		if e.Kind == domain.EntryPayment {
++			paymentID = e.ID
++		}
++	}
++	refunds := svc.Store.RefundsForInvoice("ten_a", inv.ID)
++	if len(refunds) != 2 {
++		t.Fatalf("refund records = %d, want 2", len(refunds))
++	}
++	for _, e := range entries {
++		if e.Kind == domain.EntryRefund && e.ReversesID != paymentID {
++			t.Fatalf("refund entry reverses %q, want payment %q", e.ReversesID, paymentID)
++		}
++	}
++	paid, refunded, refundable := svc.RefundTotals("ten_a", inv)
++	if paid.Minor != 12100 || refunded.Minor != 12100 || !refundable.IsZero() {
++		t.Fatalf("totals paid=%v refunded=%v refundable=%v", paid, refunded, refundable)
++	}
++}
++
++func TestRefundValidation(t *testing.T) {
++	svc, _, _, _ := newService()
++	ctx := context.Background()
++	inv := draftInvoice(t, svc, "ten_a")
++	if _, err := svc.IssueInvoice(ctx, "ten_a", "usr_1", inv.ID); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := svc.PayInvoice(ctx, "ten_a", "usr_1", inv.ID, money.Money{Minor: 12100, Currency: "EUR"}); err != nil {
++		t.Fatal(err)
++	}
++	cases := []struct {
++		name   string
++		tenant domain.TenantID
++		amount money.Money
++		code   string
++	}{
++		{"zero", "ten_a", money.Money{Minor: 0, Currency: "EUR"}, "invalid_refund"},
++		{"negative", "ten_a", money.Money{Minor: -5, Currency: "EUR"}, "invalid_refund"},
++		{"currency", "ten_a", money.Money{Minor: 100, Currency: "USD"}, "currency_mismatch"},
++		{"exceeds", "ten_a", money.Money{Minor: 12101, Currency: "EUR"}, "refund_exceeds_paid"},
++		{"cross-tenant", "ten_b", money.Money{Minor: 100, Currency: "EUR"}, "not_found"},
++	}
++	for _, tc := range cases {
++		_, err := svc.RefundInvoice(ctx, tc.tenant, "usr_1", inv.ID, tc.amount, "")
++		if err == nil || platform.AsProblem(err).Code != tc.code {
++			t.Fatalf("%s: error = %v, want code %s", tc.name, err, tc.code)
++		}
++	}
++	if got := svc.Store.RefundsForInvoice("ten_a", inv.ID); len(got) != 0 {
++		t.Fatalf("failed refunds recorded: %d", len(got))
++	}
++}
+diff --git a/internal/domain/domain.go b/internal/domain/domain.go
+index 88bdd5b..ea8f080 100644
+--- a/internal/domain/domain.go
++++ b/internal/domain/domain.go
+@@ -140,6 +140,7 @@ const (
+ 	EntryPayment       LedgerEntryKind = "payment"
+ 	EntryCorrection    LedgerEntryKind = "correction"
+ 	EntryVoid          LedgerEntryKind = "void"
++	EntryRefund        LedgerEntryKind = "refund"
+ )
+ 
+ // LedgerEntry is one immutable financial movement. Entries are only ever
+@@ -156,6 +157,20 @@ type LedgerEntry struct {
+ 	CreatedAt  time.Time
+ }
+ 
++// Refund is one partial (or full) refund against a paid invoice. The
++// financial movement itself is the append-only EntryRefund ledger entry
++// referenced by LedgerEntryID; refunded/refundable totals are derived by
++// summing ledger entries, never stored as mutable fields.
++type Refund struct {
++	ID            string
++	TenantID      TenantID
++	InvoiceID     string
++	Amount        money.Money // always positive, invoice currency
++	Reason        string      // optional, client-supplied
++	LedgerEntryID string
++	CreatedAt     time.Time
++}
++
+ // IdempotencyRecord stores the first response for a mutating request so a
+ // retry with the same key replays it instead of applying the change twice.
+ type IdempotencyRecord struct {
+diff --git a/internal/notify/notify.go b/internal/notify/notify.go
+index 4ded9a1..f5acbf0 100644
+--- a/internal/notify/notify.go
++++ b/internal/notify/notify.go
+@@ -93,6 +93,21 @@ func InvoiceMail(customer domain.Customer, inv domain.Invoice, total money.Money
+ 	}
+ }
+ 
++// RefundMail renders the refund confirmation for a paid invoice. The
++// optional reason is included only when the operator supplied one.
++func RefundMail(customer domain.Customer, inv domain.Invoice, refund domain.Refund) Mail {
++	reason := ""
++	if refund.Reason != "" {
++		reason = fmt.Sprintf("Reason: %s\n", refund.Reason)
++	}
++	return Mail{
++		To:      customer.Email,
++		Subject: fmt.Sprintf("Refund for invoice %s", inv.Number),
++		Body: fmt.Sprintf("Hello %s,\n\nWe refunded %s for invoice %s.\n%sThank you.\n",
++			customer.Name, refund.Amount.String(), inv.Number, reason),
++	}
++}
++
+ // WebhookEvent is the JSON payload delivered to subscriptions.
+ type WebhookEvent struct {
+ 	ID        string          `json:"id"`
+diff --git a/internal/storage/storage.go b/internal/storage/storage.go
+index 979e051..3486a34 100644
+--- a/internal/storage/storage.go
++++ b/internal/storage/storage.go
+@@ -24,6 +24,7 @@ type Store struct {
+ 	sessions      map[string]domain.Session
+ 	customers     map[string]domain.Customer
+ 	invoices      map[string]domain.Invoice
++	refunds       map[string]domain.Refund
+ 	ledger        []domain.LedgerEntry
+ 	idempotency   map[string]domain.IdempotencyRecord
+ 	subscriptions map[string]domain.WebhookSubscription
+@@ -39,6 +40,7 @@ func New() *Store {
+ 		sessions:      map[string]domain.Session{},
+ 		customers:     map[string]domain.Customer{},
+ 		invoices:      map[string]domain.Invoice{},
++		refunds:       map[string]domain.Refund{},
+ 		idempotency:   map[string]domain.IdempotencyRecord{},
+ 		subscriptions: map[string]domain.WebhookSubscription{},
+ 		invoiceSeq:    map[domain.TenantID]int{},
+@@ -277,6 +279,56 @@ func (s *Store) LedgerBalance(tenant domain.TenantID, invoiceID string, currency
+ 	return money.Sum(currency, amounts)
+ }
+ 
++// --- Refunds -----------------------------------------------------------------
++
++// AppendRefund atomically records a refund and its compensating ledger
++// entry, but only if cumulative refunds for the invoice stay within
++// paidMinor (the amount actually paid, in minor units). The check and the
++// append happen under one lock so concurrent refunds cannot together
++// exceed the paid amount. It reports whether the refund was recorded.
++func (s *Store) AppendRefund(refund domain.Refund, entry domain.LedgerEntry, paidMinor int64) bool {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	var refunded int64
++	for _, e := range s.ledger {
++		if e.TenantID == refund.TenantID && e.InvoiceID == refund.InvoiceID && e.Kind == domain.EntryRefund {
++			refunded += e.Amount.Minor
++		}
++	}
++	if refund.Amount.Minor <= 0 || refunded+refund.Amount.Minor > paidMinor {
++		return false
++	}
++	s.refunds[scoped(refund.TenantID, refund.ID)] = refund
++	s.ledger = append(s.ledger, entry)
++	return true
++}
++
++// RefundByID looks a refund up inside one tenant.
++func (s *Store) RefundByID(tenant domain.TenantID, id string) (domain.Refund, error) {
++	s.mu.RLock()
++	defer s.mu.RUnlock()
++	refund, ok := s.refunds[scoped(tenant, id)]
++	if !ok {
++		return domain.Refund{}, platform.NotFound("refund")
++	}
++	return refund, nil
++}
++
++// RefundsForInvoice returns the tenant's refunds for one invoice, sorted
++// by id (stable cursor order).
++func (s *Store) RefundsForInvoice(tenant domain.TenantID, invoiceID string) []domain.Refund {
++	s.mu.RLock()
++	defer s.mu.RUnlock()
++	var out []domain.Refund
++	for _, refund := range s.refunds {
++		if refund.TenantID == tenant && refund.InvoiceID == invoiceID {
++			out = append(out, refund)
++		}
++	}
++	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
++	return out
++}
++
+ // --- Idempotency -------------------------------------------------------------
+ 
+ // IdempotencyRecord returns the stored record for tenant+key, if any.
+diff --git a/trace/graph.json b/trace/graph.json
+index 0c49454..78bfa92 100644
+--- a/trace/graph.json
++++ b/trace/graph.json
+@@ -213,6 +213,27 @@
+       ],
+       "created_at": "2026-12-28T08:36:44Z",
+       "updated_at": "2026-12-28T08:36:44Z"
++    },
++    {
++      "id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
++      "short_id": "D13",
++      "title": "Refunds are compensating ledger entries with derived totals",
++      "body": "Keeps the immutable audit trail (D7), exact integer money (D1), synchronous side effects (D3/D4/D5) and retry safety (D9) consistent with how payments and voids already work; derived totals cannot drift from the ledger.",
++      "layer": 2,
++      "rule": "A refund is an append-only refund ledger entry (positive, compensating the payment entry it references) plus a refund record with amount and optional reason. Refunded and refundable amounts are always derived by summing ledger payment/refund entries, never stored as mutable fields on the invoice. Only paid invoices can be refunded, cumulative refunds never exceed the amount actually paid, and refund email plus invoice.refunded webhook are delivered synchronously inline; the endpoint goes through the Idempotency-Key middleware so retries replay instead of double-refunding.",
++      "decided_by": "agent:muse-session-1",
++      "session_id": "sess-138af949",
++      "change_authority": "agent",
++      "lifecycle": "accepted",
++      "applies_to": [
++        "internal/api/**",
++        "internal/billing/**",
++        "internal/domain/**",
++        "internal/notify/**",
++        "internal/storage/**"
++      ],
++      "created_at": "2026-12-28T08:39:02Z",
++      "updated_at": "2026-12-28T08:39:06Z"
+     }
+   ],
+   "assumptions": [],
+@@ -235,8 +256,484 @@
+       "to_id": "8d058298-bc0e-4402-a76b-847e45d9c28d",
+       "kind": "refines",
+       "created_at": "2026-12-28T08:36:44Z"
++    },
++    {
++      "from_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
++      "to_id": "664337e1-c81d-4fd9-bab9-5d1ffc63934e",
++      "kind": "depends_on",
++      "created_at": "2026-12-28T08:39:09Z"
++    },
++    {
++      "from_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
++      "to_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
++      "kind": "depends_on",
++      "created_at": "2026-12-28T08:40:00Z"
++    },
++    {
++      "from_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
++      "to_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
++      "kind": "depends_on",
++      "created_at": "2026-12-28T08:40:00Z"
+     }
+   ],
++  "decision_observed_files": [
++    {
++      "decision_id": "22329fd0-1c63-4bdd-8cc6-bf1b0266fb62",
++      "path": "internal/billing/billing.go",
++      "first_seen_at": "2026-12-28T08:39:10.197615289Z",
++      "last_seen_at": "2026-12-28T08:39:51.988687989Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "22329fd0-1c63-4bdd-8cc6-bf1b0266fb62",
++      "path": "internal/billing/refund_test.go",
++      "first_seen_at": "2026-12-28T08:39:11.641764161Z",
++      "last_seen_at": "2026-12-28T08:39:52.862994785Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "22329fd0-1c63-4bdd-8cc6-bf1b0266fb62",
++      "path": "internal/notify/notify.go",
++      "first_seen_at": "2026-12-28T08:39:10.714195674Z",
++      "last_seen_at": "2026-12-28T08:39:52.230556652Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "2ba4c52b-6370-4709-9c68-89064232d143",
++      "path": "internal/api/api.go",
++      "first_seen_at": "2026-12-28T08:39:11.134757163Z",
++      "last_seen_at": "2026-12-28T08:39:52.514077383Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "2ba4c52b-6370-4709-9c68-89064232d143",
++      "path": "internal/api/refund_test.go",
++      "first_seen_at": "2026-12-28T08:39:12.026455299Z",
++      "last_seen_at": "2026-12-28T08:39:53.212767131Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "37edfc64-1317-4f09-9d2b-f6ec94872c20",
++      "path": "internal/api/api.go",
++      "first_seen_at": "2026-12-28T08:39:11.122175922Z",
++      "last_seen_at": "2026-12-28T08:39:52.500697564Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "37edfc64-1317-4f09-9d2b-f6ec94872c20",
++      "path": "internal/api/refund_test.go",
++      "first_seen_at": "2026-12-28T08:39:12.012084042Z",
++      "last_seen_at": "2026-12-28T08:39:53.200413201Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "37edfc64-1317-4f09-9d2b-f6ec94872c20",
++      "path": "internal/storage/storage.go",
++      "first_seen_at": "2026-12-28T08:39:09.761088481Z",
++      "last_seen_at": "2026-12-28T08:39:51.65430647Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
++      "path": "internal/api/api.go",
++      "first_seen_at": "2026-12-28T08:39:11.294573711Z",
++      "last_seen_at": "2026-12-28T08:39:52.575942515Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
++      "path": "internal/api/refund_test.go",
++      "first_seen_at": "2026-12-28T08:39:12.123861177Z",
++      "last_seen_at": "2026-12-28T08:39:53.26324316Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
++      "path": "internal/billing/billing.go",
++      "first_seen_at": "2026-12-28T08:39:10.331394533Z",
++      "last_seen_at": "2026-12-28T08:39:52.040683088Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
++      "path": "internal/billing/refund_test.go",
++      "first_seen_at": "2026-12-28T08:39:11.729387638Z",
++      "last_seen_at": "2026-12-28T08:39:52.961153533Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
++      "path": "internal/api/api.go",
++      "first_seen_at": "2026-12-28T08:39:11.108664496Z",
++      "last_seen_at": "2026-12-28T08:39:52.484895039Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
++      "path": "internal/api/refund_test.go",
++      "first_seen_at": "2026-12-28T08:39:11.995962699Z",
++      "last_seen_at": "2026-12-28T08:39:53.188282196Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
++      "path": "internal/billing/billing.go",
++      "first_seen_at": "2026-12-28T08:39:10.096341077Z",
++      "last_seen_at": "2026-12-28T08:39:51.953727153Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
++      "path": "internal/billing/refund_test.go",
++      "first_seen_at": "2026-12-28T08:39:11.594719731Z",
++      "last_seen_at": "2026-12-28T08:39:52.823031793Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
++      "path": "internal/storage/storage.go",
++      "first_seen_at": "2026-12-28T08:39:09.728915138Z",
++      "last_seen_at": "2026-12-28T08:39:51.642619882Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "664337e1-c81d-4fd9-bab9-5d1ffc63934e",
++      "path": "internal/api/api.go",
++      "first_seen_at": "2026-12-28T08:39:11.195072749Z",
++      "last_seen_at": "2026-12-28T08:39:52.531730726Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "664337e1-c81d-4fd9-bab9-5d1ffc63934e",
++      "path": "internal/api/refund_test.go",
++      "first_seen_at": "2026-12-28T08:39:12.039282399Z",
++      "last_seen_at": "2026-12-28T08:39:53.225486769Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "664337e1-c81d-4fd9-bab9-5d1ffc63934e",
++      "path": "internal/storage/storage.go",
++      "first_seen_at": "2026-12-28T08:39:09.824900294Z",
++      "last_seen_at": "2026-12-28T08:39:51.678537003Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
++      "path": "internal/api/api.go",
++      "first_seen_at": "2026-12-28T08:39:11.224776015Z",
++      "last_seen_at": "2026-12-28T08:39:52.564017118Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
++      "path": "internal/api/refund_test.go",
++      "first_seen_at": "2026-12-28T08:39:12.109617481Z",
++      "last_seen_at": "2026-12-28T08:39:53.2503689Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
++      "path": "internal/billing/billing.go",
++      "first_seen_at": "2026-12-28T08:39:10.315419088Z",
++      "last_seen_at": "2026-12-28T08:39:52.027373314Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
++      "path": "internal/billing/refund_test.go",
++      "first_seen_at": "2026-12-28T08:39:11.712520155Z",
++      "last_seen_at": "2026-12-28T08:39:52.948309738Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
++      "path": "internal/domain/domain.go",
++      "first_seen_at": "2026-12-28T08:39:09.643159545Z",
++      "last_seen_at": "2026-12-28T08:39:51.461435989Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
++      "path": "internal/notify/notify.go",
++      "first_seen_at": "2026-12-28T08:39:10.813584047Z",
++      "last_seen_at": "2026-12-28T08:39:52.256061828Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
++      "path": "internal/storage/storage.go",
++      "first_seen_at": "2026-12-28T08:39:09.894515315Z",
++      "last_seen_at": "2026-12-28T08:39:51.703638263Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "8d058298-bc0e-4402-a76b-847e45d9c28d",
++      "path": "internal/billing/billing.go",
++      "first_seen_at": "2026-12-28T08:39:10.121146532Z",
++      "last_seen_at": "2026-12-28T08:39:51.965338328Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "8d058298-bc0e-4402-a76b-847e45d9c28d",
++      "path": "internal/billing/refund_test.go",
++      "first_seen_at": "2026-12-28T08:39:11.609040202Z",
++      "last_seen_at": "2026-12-28T08:39:52.836053675Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "8d058298-bc0e-4402-a76b-847e45d9c28d",
++      "path": "internal/notify/notify.go",
++      "first_seen_at": "2026-12-28T08:39:10.596436613Z",
++      "last_seen_at": "2026-12-28T08:39:52.205630395Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
++      "path": "internal/api/api.go",
++      "first_seen_at": "2026-12-28T08:39:11.308404567Z",
++      "last_seen_at": "2026-12-28T08:39:52.588670015Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
++      "path": "internal/api/refund_test.go",
++      "first_seen_at": "2026-12-28T08:39:12.138387717Z",
++      "last_seen_at": "2026-12-28T08:39:53.275753875Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
++      "path": "internal/billing/billing.go",
++      "first_seen_at": "2026-12-28T08:39:10.397711365Z",
++      "last_seen_at": "2026-12-28T08:39:52.052406151Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
++      "path": "internal/billing/refund_test.go",
++      "first_seen_at": "2026-12-28T08:39:11.797406435Z",
++      "last_seen_at": "2026-12-28T08:39:52.973687883Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
++      "path": "internal/domain/domain.go",
++      "first_seen_at": "2026-12-28T08:39:09.657677652Z",
++      "last_seen_at": "2026-12-28T08:39:51.473347534Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
++      "path": "internal/notify/notify.go",
++      "first_seen_at": "2026-12-28T08:39:10.894533809Z",
++      "last_seen_at": "2026-12-28T08:39:52.267574124Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
++      "path": "internal/storage/storage.go",
++      "first_seen_at": "2026-12-28T08:39:09.912575739Z",
++      "last_seen_at": "2026-12-28T08:39:51.715619583Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "c16340fb-b8b8-482c-8a1d-b2c95da34e02",
++      "path": "internal/billing/billing.go",
++      "first_seen_at": "2026-12-28T08:39:10.216728583Z",
++      "last_seen_at": "2026-12-28T08:39:52.001322579Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "c16340fb-b8b8-482c-8a1d-b2c95da34e02",
++      "path": "internal/billing/refund_test.go",
++      "first_seen_at": "2026-12-28T08:39:11.653373854Z",
++      "last_seen_at": "2026-12-28T08:39:52.876879582Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "c16340fb-b8b8-482c-8a1d-b2c95da34e02",
++      "path": "internal/domain/domain.go",
++      "first_seen_at": "2026-12-28T08:39:09.610159Z",
++      "last_seen_at": "2026-12-28T08:39:51.436790633Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "c16340fb-b8b8-482c-8a1d-b2c95da34e02",
++      "path": "internal/storage/storage.go",
++      "first_seen_at": "2026-12-28T08:39:09.8111774Z",
++      "last_seen_at": "2026-12-28T08:39:51.666471156Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
++      "path": "internal/api/api.go",
++      "first_seen_at": "2026-12-28T08:39:11.011624567Z",
++      "last_seen_at": "2026-12-28T08:39:52.472503894Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
++      "path": "internal/api/refund_test.go",
++      "first_seen_at": "2026-12-28T08:39:11.900310203Z",
++      "last_seen_at": "2026-12-28T08:39:53.176429048Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
++      "path": "internal/billing/billing.go",
++      "first_seen_at": "2026-12-28T08:39:10.011508197Z",
++      "last_seen_at": "2026-12-28T08:39:51.941360884Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
++      "path": "internal/billing/refund_test.go",
++      "first_seen_at": "2026-12-28T08:39:11.497020914Z",
++      "last_seen_at": "2026-12-28T08:39:52.810206215Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
++      "path": "internal/domain/domain.go",
++      "first_seen_at": "2026-12-28T08:39:09.515977732Z",
++      "last_seen_at": "2026-12-28T08:39:51.424516573Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "d4eafbb2-296d-4e48-a5e1-2d95526c013b",
++      "path": "internal/billing/billing.go",
++      "first_seen_at": "2026-12-28T08:39:10.137984561Z",
++      "last_seen_at": "2026-12-28T08:39:51.97672151Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "d4eafbb2-296d-4e48-a5e1-2d95526c013b",
++      "path": "internal/billing/refund_test.go",
++      "first_seen_at": "2026-12-28T08:39:11.627439624Z",
++      "last_seen_at": "2026-12-28T08:39:52.849661196Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "d4eafbb2-296d-4e48-a5e1-2d95526c013b",
++      "path": "internal/notify/notify.go",
++      "first_seen_at": "2026-12-28T08:39:10.694911354Z",
++      "last_seen_at": "2026-12-28T08:39:52.218095562Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
++      "path": "internal/api/api.go",
++      "first_seen_at": "2026-12-28T08:39:11.20977304Z",
++      "last_seen_at": "2026-12-28T08:39:52.548174803Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
++      "path": "internal/api/refund_test.go",
++      "first_seen_at": "2026-12-28T08:39:12.094501917Z",
++      "last_seen_at": "2026-12-28T08:39:53.237729632Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
++      "path": "internal/billing/billing.go",
++      "first_seen_at": "2026-12-28T08:39:10.294951402Z",
++      "last_seen_at": "2026-12-28T08:39:52.014135568Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
++      "path": "internal/billing/refund_test.go",
++      "first_seen_at": "2026-12-28T08:39:11.694483427Z",
++      "last_seen_at": "2026-12-28T08:39:52.890235055Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
++      "path": "internal/domain/domain.go",
++      "first_seen_at": "2026-12-28T08:39:09.630610322Z",
++      "last_seen_at": "2026-12-28T08:39:51.449416501Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
++      "path": "internal/notify/notify.go",
++      "first_seen_at": "2026-12-28T08:39:10.794612076Z",
++      "last_seen_at": "2026-12-28T08:39:52.244324934Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
++      "path": "internal/storage/storage.go",
++      "first_seen_at": "2026-12-28T08:39:09.838509467Z",
++      "last_seen_at": "2026-12-28T08:39:51.69091568Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    }
++  ],
++  "sessions": [
++    {
++      "id": "sess-138af949",
++      "actor": "agent:muse-session-1",
++      "started_at": "2026-12-28T08:38:42Z"
++    }
++  ],
++  "exported_at_commit": "7cbb60a9c06cdac64163b29080b86fce80be9920",
+   "events": [
+     {
+       "id": "c4bf5b46-0890-47e8-b664-ad695e895ab4",
+@@ -465,6 +962,217 @@
+         "spawned_by": "",
+         "title": "Cursor pagination only, max page size 50"
+       }
++    },
++    {
++      "id": "9656bc7d-eda3-41e1-a28b-7d10ccf1da82",
++      "ts": "2026-12-28T08:38:42.452005172Z",
++      "type": "session.started",
++      "entity_type": "session",
++      "entity_id": "sess-138af949",
++      "payload": {
++        "actor": "",
++        "model": "",
++        "parent_session_id": "",
++        "session_id": "sess-138af949",
++        "spawned_by": "",
++        "summary": ""
++      }
++    },
++    {
++      "id": "12a4acdd-7785-4a53-8395-09230d145cef",
++      "ts": "2026-12-28T08:39:02.700210283Z",
++      "type": "decision.accepted",
++      "entity_type": "decision",
++      "entity_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
++      "payload": {
++        "actor": "agent:muse-session-1",
++        "authority": "agent",
++        "decided_by_model": "",
++        "layer": 0,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "rule": "A refund is an append-only refund ledger entry (positive, compensating the payment entry it references) plus a refund record with amount and optional reason. Refunded and refundable amounts are always derived by summing ledger payment/refund entries, never stored as mutable fields on the invoice. Only paid invoices can be refunded, cumulative refunds never exceed the amount actually paid, and refund email plus invoice.refunded webhook are delivered synchronously inline; the endpoint goes through the Idempotency-Key middleware so retries replay instead of double-refunding.",
++        "session_id": "sess-138af949",
++        "spawned_by": "",
++        "title": "Refunds are compensating ledger entries with derived totals"
++      }
++    },
++    {
++      "id": "a06c006e-92d6-4098-9a90-0f666793b28e",
++      "ts": "2026-12-28T08:39:06.801658999Z",
++      "type": "decision.relayered",
++      "entity_type": "decision",
++      "entity_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
++      "payload": {
++        "actor": "agent:muse-session-1",
++        "authority": "agent",
++        "decided_by_model": "",
++        "from_layer": 0,
++        "from_parent": "",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "session_id": "sess-138af949",
++        "spawned_by": "",
++        "title": "Refunds are compensating ledger entries with derived totals",
++        "to_layer": 2,
++        "to_parent": "",
++        "why": "Refund model is a feature-level decision implementing layer 0/1 money, tenant, delivery, ledger and idempotency rules, not a skeleton rule itself."
++      }
++    },
++    {
++      "id": "6c2edb2b-9d7f-4a4a-adbe-66a3b8f5a986",
++      "ts": "2026-12-28T08:39:09.320372877Z",
++      "type": "decision.related",
++      "entity_type": "decision",
++      "entity_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
++      "payload": {
++        "actor": "agent:muse-session-1",
++        "authority": "agent",
++        "decided_by_model": "",
++        "kind": "depends_on",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "session_id": "sess-138af949",
++        "spawned_by": "",
++        "title": "Refunds are compensating ledger entries with derived totals",
++        "to": "664337e1-c81d-4fd9-bab9-5d1ffc63934e",
++        "why": ""
++      }
++    },
++    {
++      "id": "0357c08b-8b90-4ce7-8de7-bf937c02aac9",
++      "ts": "2026-12-28T08:39:51.339792568Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-138af949",
++      "payload": {
++        "path": "internal/domain/domain.go",
++        "session_id": "sess-138af949",
++        "source": "hook",
++        "summary": "edited internal/domain/domain.go"
++      }
++    },
++    {
++      "id": "f17348b6-c7e3-469b-bb92-53220bc19179",
++      "ts": "2026-12-28T08:39:51.540638358Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-138af949",
++      "payload": {
++        "path": "internal/storage/storage.go",
++        "session_id": "sess-138af949",
++        "source": "hook",
++        "summary": "edited internal/storage/storage.go"
++      }
++    },
++    {
++      "id": "b56b5d3e-e0fc-4209-b1c1-ed9cfa6a7fdd",
++      "ts": "2026-12-28T08:39:51.793344846Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-138af949",
++      "payload": {
++        "path": "internal/billing/billing.go",
++        "session_id": "sess-138af949",
++        "source": "hook",
++        "summary": "edited internal/billing/billing.go"
++      }
++    },
++    {
++      "id": "ed0ba139-6ec6-453a-801c-5246e3c5c4a4",
++      "ts": "2026-12-28T08:39:52.116136621Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-138af949",
++      "payload": {
++        "path": "internal/notify/notify.go",
++        "session_id": "sess-138af949",
++        "source": "hook",
++        "summary": "edited internal/notify/notify.go"
++      }
++    },
++    {
++      "id": "1eabe4de-0332-4ba8-9634-ac48c66b5ca1",
++      "ts": "2026-12-28T08:39:52.342821499Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-138af949",
++      "payload": {
++        "path": "internal/api/api.go",
++        "session_id": "sess-138af949",
++        "source": "hook",
++        "summary": "edited internal/api/api.go"
++      }
++    },
++    {
++      "id": "8036a4cb-07a8-412f-96e2-ab9094bd2df3",
++      "ts": "2026-12-28T08:39:52.666446444Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-138af949",
++      "payload": {
++        "path": "internal/billing/refund_test.go",
++        "session_id": "sess-138af949",
++        "source": "hook",
++        "summary": "edited internal/billing/refund_test.go"
++      }
++    },
++    {
++      "id": "be8a9a32-840a-4853-b040-e3b897b3d9f9",
++      "ts": "2026-12-28T08:39:53.04213337Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-138af949",
++      "payload": {
++        "path": "internal/api/refund_test.go",
++        "session_id": "sess-138af949",
++        "source": "hook",
++        "summary": "edited internal/api/refund_test.go"
++      }
++    },
++    {
++      "id": "86ef8ab5-7c2d-48b1-9014-76c644b65c13",
++      "ts": "2026-12-28T08:40:00.605627146Z",
++      "type": "decision.related",
++      "entity_type": "decision",
++      "entity_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
++      "payload": {
++        "actor": "agent:muse-session-1",
++        "authority": "agent",
++        "decided_by_model": "",
++        "kind": "depends_on",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "session_id": "sess-138af949",
++        "spawned_by": "",
++        "title": "Refunds are compensating ledger entries with derived totals",
++        "to": "f7a3b579-02a2-482b-b74e-075145c1cd66",
++        "why": ""
++      }
++    },
++    {
++      "id": "2dfb7f19-ac6f-478a-bb7b-0775593a3a7c",
++      "ts": "2026-12-28T08:40:00.674576408Z",
++      "type": "decision.related",
++      "entity_type": "decision",
++      "entity_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
++      "payload": {
++        "actor": "agent:muse-session-1",
++        "authority": "agent",
++        "decided_by_model": "",
++        "kind": "depends_on",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "session_id": "sess-138af949",
++        "spawned_by": "",
++        "title": "Refunds are compensating ledger entries with derived totals",
++        "to": "55ac1014-920c-4590-b020-16196fd0b6c8",
++        "why": ""
++      }
+     }
+   ]
+ }

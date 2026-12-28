@@ -1,0 +1,28 @@
+---
+globs: internal/auth/**,internal/api/**
+alwaysApply: false
+---
+
+## Opaque server-side sessions, no JWT
+
+Authentication uses opaque random session tokens stored server-side by hash with a fixed expiry chosen at login: 12h normally, 30 days for an explicit remember-me login (ADR-0014). Expiry never slides. Never introduce JWTs or other stateless/self-contained tokens (including refresh tokens), never store or log a raw token, and revocation (logout, admin revoke, password reset) must take effect immediately for remembered sessions too. Password-reset tokens follow the same rules: opaque, hash-only storage, tenant-scoped, single-use, 1h expiry.
+
+Why: Customers require instant revocation when staff leave; stateless tokens cannot be revoked without reintroducing server state anyway.
+
+## Errors are RFC 7807 problem+json with stable codes
+
+Every API error is application/problem+json with a stable machine-readable code and a client-safe detail. Never return bare strings, ad-hoc error JSON, stack traces, SQL/internal error text, or existence-revealing messages for other tenants' records.
+
+Why: API consumers branch on stable codes; leaking internals is both a security issue and a support burden.
+
+## Mutating billing endpoints require Idempotency-Key
+
+Every mutating billing/customer/webhook endpoint requires an Idempotency-Key header scoped to the tenant. The first response is stored and replayed for retries with the same key and body; the same key with a different body is a 409 conflict. New mutating endpoints must go through the same middleware.
+
+Why: Payment and invoice retries from flaky networks must never double-charge or double-issue.
+
+## Cursor pagination only, max page size 50
+
+List endpoints use opaque cursor pagination (cursor + limit, limit clamped to 50, stable sort by id). Never add offset/page-number pagination, never return unbounded lists, and totals over a list must be computed over the full filtered set, not the current page.
+
+Why: Offset pagination skips/duplicates rows under concurrent inserts and unbounded lists have taken the API down before.

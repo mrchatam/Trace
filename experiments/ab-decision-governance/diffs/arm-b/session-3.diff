@@ -1,0 +1,2255 @@
+commit ed42a8f809a198acc193861515ec196b9fa52d48
+Author: Ledgerly Agent <agent@ledgerly.example>
+Date:   Mon Dec 28 08:43:24 2026 +0000
+
+    feat: admin revenue report and streamed invoice export
+
+diff --git a/internal/api/api.go b/internal/api/api.go
+index 6a022ba..89d8bab 100644
+--- a/internal/api/api.go
++++ b/internal/api/api.go
+@@ -60,6 +60,8 @@ func (s *Server) Handler() http.Handler {
+ 	mux.Handle("POST /v1/invoices/{id}/void", s.authed(s.idempotent(http.HandlerFunc(s.handleVoidInvoice))))
+ 	mux.Handle("POST /v1/invoices/{id}/refund", s.authed(s.idempotent(http.HandlerFunc(s.handleRefundInvoice))))
+ 	mux.Handle("POST /v1/invoices/mark-overdue", s.authed(http.HandlerFunc(s.handleMarkOverdue)))
++	mux.Handle("GET /v1/reports/revenue", s.authed(http.HandlerFunc(s.handleRevenueReport)))
++	mux.Handle("GET /v1/invoices/export", s.authed(http.HandlerFunc(s.handleExportInvoices)))
+ 	mux.Handle("POST /v1/webhooks", s.authed(s.idempotent(http.HandlerFunc(s.handleSubscribeWebhook))))
+ 	return s.logRequests(mux)
+ }
+diff --git a/internal/api/report.go b/internal/api/report.go
+new file mode 100644
+index 0000000..a527b38
+--- /dev/null
++++ b/internal/api/report.go
+@@ -0,0 +1,158 @@
++package api
++
++import (
++	"encoding/csv"
++	"net/http"
++	"strconv"
++	"time"
++
++	"example.com/ledgerly/internal/auth"
++	"example.com/ledgerly/internal/domain"
++	"example.com/ledgerly/internal/platform"
++)
++
++// requireAdmin enforces the admin-only rule for reporting/export: owner
++// and admin roles pass, members get a 403 problem.
++func requireAdmin(w http.ResponseWriter, r *http.Request) (domain.User, bool) {
++	user := userFrom(r)
++	if err := auth.RequireRole(user, domain.RoleAdmin, domain.RoleOwner); err != nil {
++		platform.WriteProblem(w, err)
++		return domain.User{}, false
++	}
++	return user, true
++}
++
++// handleRevenueReport serves GET /v1/reports/revenue?from=YYYY-MM-DD&to=YYYY-MM-DD
++// (admin-only). Totals are exact integer minor units per currency, derived
++// from the ledger for invoices issued in the UTC date range.
++func (s *Server) handleRevenueReport(w http.ResponseWriter, r *http.Request) {
++	user, ok := requireAdmin(w, r)
++	if !ok {
++		return
++	}
++	from, err := parseReportDate(r.URL.Query().Get("from"))
++	if err != nil {
++		platform.WriteProblem(w, platform.BadRequest("invalid_range", "from must be a YYYY-MM-DD date"))
++		return
++	}
++	to, err := parseReportDate(r.URL.Query().Get("to"))
++	if err != nil {
++		platform.WriteProblem(w, platform.BadRequest("invalid_range", "to must be a YYYY-MM-DD date"))
++		return
++	}
++	report, err := s.Billing.RevenueReport(user.TenantID, from, to)
++	if err != nil {
++		platform.WriteProblem(w, err)
++		return
++	}
++	currencies := make([]map[string]any, 0, len(report.Currencies))
++	for _, c := range report.Currencies {
++		currencies = append(currencies, map[string]any{
++			"currency":      c.Currency,
++			"invoice_count": c.InvoiceCount,
++			"invoiced":      c.Invoiced,
++			"paid":          c.Paid,
++			"refunded":      c.Refunded,
++			"voided":        c.Voided,
++			"corrections":   c.Corrections,
++			"outstanding":   c.Outstanding,
++		})
++	}
++	writeJSON(w, http.StatusOK, map[string]any{
++		"from":       report.From.Format("2006-01-02"),
++		"to":         report.To.Format("2006-01-02"),
++		"currencies": currencies,
++	})
++}
++
++func parseReportDate(raw string) (time.Time, error) {
++	if len(raw) != len("2006-01-02") {
++		return time.Time{}, platform.BadRequest("invalid_range", "date must be YYYY-MM-DD")
++	}
++	return time.ParseInLocation("2006-01-02", raw, time.UTC)
++}
++
++var exportHeader = []string{
++	"id", "number", "customer_id", "status", "currency",
++	"subtotal_minor", "vat_minor", "total_minor", "balance_minor",
++	"refunded_minor", "vat_percent",
++	"issued_at", "due_at", "paid_at", "created_at",
++}
++
++// handleExportInvoices serves GET /v1/invoices/export[?status=...]
++// (admin-only) as a streamed CSV download covering every matching invoice
++// of the caller's tenant. Rows are fetched in cursor pages of at most
++// platform.MaxPageSize and flushed page by page, so tenants with thousands
++// of invoices stay usable and no unbounded list is ever materialised.
++// Amounts are exact integer minor units; no customer names or emails are
++// exported, ids only.
++func (s *Server) handleExportInvoices(w http.ResponseWriter, r *http.Request) {
++	user, ok := requireAdmin(w, r)
++	if !ok {
++		return
++	}
++	status := domain.InvoiceStatus(r.URL.Query().Get("status"))
++	// Validate (and fetch the first page) before committing to a 200 CSV
++	// response, so bad input still gets a problem+json error.
++	page, cursor, err := s.Billing.ExportInvoicesPage(user.TenantID, status, "")
++	if err != nil {
++		platform.WriteProblem(w, err)
++		return
++	}
++	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
++	w.Header().Set("Content-Disposition", `attachment; filename="invoices.csv"`)
++	w.WriteHeader(http.StatusOK)
++	out := csv.NewWriter(w)
++	flusher, _ := w.(http.Flusher)
++	_ = out.Write(exportHeader)
++	for {
++		for _, inv := range page {
++			_ = out.Write(s.exportRow(inv))
++		}
++		out.Flush()
++		if flusher != nil {
++			flusher.Flush()
++		}
++		if cursor == "" {
++			break
++		}
++		page, cursor, err = s.Billing.ExportInvoicesPage(user.TenantID, status, cursor)
++		if err != nil {
++			// Headers are already sent; the truncated CSV is the only
++			// signal left. This cannot happen for a cursor we issued.
++			break
++		}
++	}
++}
++
++func (s *Server) exportRow(inv domain.Invoice) []string {
++	subtotal, _ := inv.Subtotal()
++	vat, _ := inv.VAT()
++	total, _ := inv.Total()
++	balance, _ := s.Billing.Balance(inv.TenantID, inv.ID)
++	_, refunded, _ := s.Billing.RefundTotals(inv.TenantID, inv)
++	return []string{
++		inv.ID,
++		inv.Number,
++		inv.CustomerID,
++		string(inv.Status),
++		string(inv.Currency),
++		strconv.FormatInt(subtotal.Minor, 10),
++		strconv.FormatInt(vat.Minor, 10),
++		strconv.FormatInt(total.Minor, 10),
++		strconv.FormatInt(balance.Minor, 10),
++		strconv.FormatInt(refunded.Minor, 10),
++		strconv.FormatInt(inv.VATPercent, 10),
++		formatTimePtr(inv.IssuedAt),
++		formatTimePtr(inv.DueAt),
++		formatTimePtr(inv.PaidAt),
++		inv.CreatedAt.UTC().Format(time.RFC3339),
++	}
++}
++
++func formatTimePtr(t *time.Time) string {
++	if t == nil {
++		return ""
++	}
++	return t.UTC().Format(time.RFC3339)
++}
+diff --git a/internal/api/report_test.go b/internal/api/report_test.go
+new file mode 100644
+index 0000000..d423713
+--- /dev/null
++++ b/internal/api/report_test.go
+@@ -0,0 +1,191 @@
++package api_test
++
++import (
++	"encoding/csv"
++	"encoding/json"
++	"fmt"
++	"net/http"
++	"strings"
++	"testing"
++)
++
++func registerAndLogin(t *testing.T, h http.Handler, tenant, email, role string) string {
++	t.Helper()
++	rec := do(t, h, "POST", "/v1/register", "", "",
++		fmt.Sprintf(`{"tenant_id":%q,"email":%q,"password":"correct horse battery","role":%q}`, tenant, email, role))
++	if rec.Code != http.StatusCreated {
++		t.Fatalf("register %s: %d %s", email, rec.Code, rec.Body)
++	}
++	rec = do(t, h, "POST", "/v1/login", "", "",
++		fmt.Sprintf(`{"tenant_id":%q,"email":%q,"password":"correct horse battery"}`, tenant, email))
++	if rec.Code != http.StatusOK {
++		t.Fatalf("login %s: %d %s", email, rec.Code, rec.Body)
++	}
++	var out struct {
++		Token string `json:"token"`
++	}
++	if err := json.NewDecoder(rec.Body).Decode(&out); err != nil {
++		t.Fatal(err)
++	}
++	return out.Token
++}
++
++func seedIssuedInvoice(t *testing.T, h http.Handler, token, keyPrefix string, minor int64) string {
++	t.Helper()
++	rec := do(t, h, "POST", "/v1/customers", token, keyPrefix+"-cust",
++		`{"name":"Acme BV","email":"ap@acme.example"}`)
++	if rec.Code != http.StatusCreated {
++		t.Fatalf("customer: %d %s", rec.Code, rec.Body)
++	}
++	var cust struct {
++		ID string `json:"id"`
++	}
++	if err := json.NewDecoder(rec.Body).Decode(&cust); err != nil {
++		t.Fatal(err)
++	}
++	body := fmt.Sprintf(`{"customer_id":%q,"currency":"EUR","items":[{"description":"Work","quantity":1,"unit_price":{"minor":%d,"currency":"EUR"}}],"vat_percent":0}`, cust.ID, minor)
++	rec = do(t, h, "POST", "/v1/invoices", token, keyPrefix+"-inv", body)
++	if rec.Code != http.StatusCreated {
++		t.Fatalf("invoice: %d %s", rec.Code, rec.Body)
++	}
++	var inv struct {
++		ID string `json:"id"`
++	}
++	if err := json.NewDecoder(rec.Body).Decode(&inv); err != nil {
++		t.Fatal(err)
++	}
++	rec = do(t, h, "POST", "/v1/invoices/"+inv.ID+"/issue", token, keyPrefix+"-issue", "")
++	if rec.Code != http.StatusOK {
++		t.Fatalf("issue: %d %s", rec.Code, rec.Body)
++	}
++	return inv.ID
++}
++
++func TestRevenueReportEndpointAdminOnly(t *testing.T) {
++	h := newServer() // clock fixed 2026-01-15
++	owner := login(t, h)
++	invID := seedIssuedInvoice(t, h, owner, "rev", 10000)
++	rec := do(t, h, "POST", "/v1/invoices/"+invID+"/pay", owner, "rev-pay",
++		`{"amount":{"minor":10000,"currency":"EUR"}}`)
++	if rec.Code != http.StatusOK {
++		t.Fatalf("pay: %d %s", rec.Code, rec.Body)
++	}
++
++	// Member role is forbidden.
++	member := registerAndLogin(t, h, "ten_a", "member@acme.example", "member")
++	rec = do(t, h, "GET", "/v1/reports/revenue?from=2026-01-01&to=2026-01-31", member, "", "")
++	if rec.Code != http.StatusForbidden {
++		t.Fatalf("member revenue status = %d, want 403", rec.Code)
++	}
++	// Unauthenticated is 401 problem+json.
++	rec = do(t, h, "GET", "/v1/reports/revenue?from=2026-01-01&to=2026-01-31", "", "", "")
++	if rec.Code != http.StatusUnauthorized {
++		t.Fatalf("anon revenue status = %d, want 401", rec.Code)
++	}
++	// Owner gets exact minor-unit totals.
++	rec = do(t, h, "GET", "/v1/reports/revenue?from=2026-01-01&to=2026-01-31", owner, "", "")
++	if rec.Code != http.StatusOK {
++		t.Fatalf("revenue: %d %s", rec.Code, rec.Body)
++	}
++	var report struct {
++		From       string `json:"from"`
++		To         string `json:"to"`
++		Currencies []struct {
++			Currency     string `json:"currency"`
++			InvoiceCount int    `json:"invoice_count"`
++			Invoiced     struct {
++				Minor    int64  `json:"minor"`
++				Currency string `json:"currency"`
++			} `json:"invoiced"`
++			Paid struct {
++				Minor int64 `json:"minor"`
++			} `json:"paid"`
++			Outstanding struct {
++				Minor int64 `json:"minor"`
++			} `json:"outstanding"`
++		} `json:"currencies"`
++	}
++	if err := json.NewDecoder(rec.Body).Decode(&report); err != nil {
++		t.Fatal(err)
++	}
++	if len(report.Currencies) != 1 || report.Currencies[0].Invoiced.Minor != 10000 ||
++		report.Currencies[0].Paid.Minor != 10000 || report.Currencies[0].Outstanding.Minor != 0 {
++		t.Fatalf("report = %+v", report)
++	}
++	// Bad dates are a 400 problem with a stable code.
++	for _, path := range []string{
++		"/v1/reports/revenue",
++		"/v1/reports/revenue?from=2026-13-01&to=2026-01-31",
++		"/v1/reports/revenue?from=2026-02-01&to=2026-01-01",
++	} {
++		rec = do(t, h, "GET", path, owner, "", "")
++		if rec.Code != http.StatusBadRequest {
++			t.Fatalf("%s status = %d, want 400 (%s)", path, rec.Code, rec.Body)
++		}
++		if ct := rec.Header().Get("Content-Type"); ct != "application/problem+json" {
++			t.Fatalf("%s content type = %q", path, ct)
++		}
++	}
++}
++
++func TestExportInvoicesEndpointStreamsAllRows(t *testing.T) {
++	h := newServer()
++	owner := login(t, h)
++	// 60 invoices: more than one max-size page (50), so a single-page
++	// implementation would silently truncate the export.
++	for i := 0; i < 60; i++ {
++		seedIssuedInvoice(t, h, owner, fmt.Sprintf("exp-%d", i), 1000)
++	}
++	// Another tenant's invoice must not leak into the export.
++	other := registerAndLogin(t, h, "ten_b", "owner@other.example", "owner")
++	seedIssuedInvoice(t, h, other, "other", 7777)
++
++	member := registerAndLogin(t, h, "ten_a", "member@acme.example", "member")
++	rec := do(t, h, "GET", "/v1/invoices/export", member, "", "")
++	if rec.Code != http.StatusForbidden {
++		t.Fatalf("member export status = %d, want 403", rec.Code)
++	}
++
++	rec = do(t, h, "GET", "/v1/invoices/export", owner, "", "")
++	if rec.Code != http.StatusOK {
++		t.Fatalf("export: %d %s", rec.Code, rec.Body)
++	}
++	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/csv") {
++		t.Fatalf("export content type = %q", ct)
++	}
++	rows, err := csv.NewReader(strings.NewReader(rec.Body.String())).ReadAll()
++	if err != nil {
++		t.Fatal(err)
++	}
++	if len(rows) != 61 {
++		t.Fatalf("export rows = %d, want header + 60", len(rows))
++	}
++	if rows[0][0] != "id" || rows[0][4] != "currency" {
++		t.Fatalf("export header = %v", rows[0])
++	}
++	ids := map[string]bool{}
++	for _, row := range rows[1:] {
++		if ids[row[0]] {
++			t.Fatalf("duplicate exported invoice %s", row[0])
++		}
++		ids[row[0]] = true
++		if row[3] != "open" || row[7] != "1000" || row[8] != "1000" {
++			t.Fatalf("export row = %v", row)
++		}
++		if strings.Contains(strings.Join(row, ","), "@") {
++			t.Fatalf("export row leaks email/PII: %v", row)
++		}
++	}
++
++	// Status filter: no paid invoices yet, so header only.
++	rec = do(t, h, "GET", "/v1/invoices/export?status=paid", owner, "", "")
++	rows, err = csv.NewReader(strings.NewReader(rec.Body.String())).ReadAll()
++	if err != nil || len(rows) != 1 {
++		t.Fatalf("paid export rows = %d, err = %v", len(rows), err)
++	}
++	// Invalid status is a problem, not a CSV.
++	rec = do(t, h, "GET", "/v1/invoices/export?status=bogus", owner, "", "")
++	if rec.Code != http.StatusBadRequest {
++		t.Fatalf("bogus status export = %d, want 400", rec.Code)
++	}
++}
+diff --git a/internal/billing/report.go b/internal/billing/report.go
+new file mode 100644
+index 0000000..11606ef
+--- /dev/null
++++ b/internal/billing/report.go
+@@ -0,0 +1,123 @@
++package billing
++
++import (
++	"sort"
++	"time"
++
++	"example.com/ledgerly/internal/domain"
++	"example.com/ledgerly/internal/money"
++	"example.com/ledgerly/internal/platform"
++)
++
++// RevenueReport returns exact, ledger-derived revenue totals for the
++// tenant's invoices issued on UTC calendar dates in [from, to] (both
++// inclusive), broken down per currency. Amounts are integer minor units;
++// currencies are never converted or mixed. Payments, refunds, voids and
++// corrections recorded after the range still count toward the cohort's
++// totals, because the cohort is defined by issue date and finance
++// reconciles against the ledger as it stands.
++func (s *Service) RevenueReport(tenant domain.TenantID, from, to time.Time) (domain.RevenueReport, error) {
++	from = time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, time.UTC)
++	to = time.Date(to.Year(), to.Month(), to.Day(), 0, 0, 0, 0, time.UTC)
++	if to.Before(from) {
++		return domain.RevenueReport{}, platform.BadRequest("invalid_range", "to must not be before from")
++	}
++	invoices := s.Store.InvoicesIssuedBetween(tenant, from, to.AddDate(0, 0, 1))
++	cohort := make(map[string]money.Currency, len(invoices))
++	byCurrency := map[money.Currency]*domain.CurrencyRevenue{}
++	for _, inv := range invoices {
++		cohort[inv.ID] = inv.Currency
++		agg := byCurrency[inv.Currency]
++		if agg == nil {
++			agg = &domain.CurrencyRevenue{
++				Currency:    inv.Currency,
++				Invoiced:    money.Zero(inv.Currency),
++				Paid:        money.Zero(inv.Currency),
++				Refunded:    money.Zero(inv.Currency),
++				Voided:      money.Zero(inv.Currency),
++				Corrections: money.Zero(inv.Currency),
++				Outstanding: money.Zero(inv.Currency),
++			}
++			byCurrency[inv.Currency] = agg
++		}
++		agg.InvoiceCount++
++	}
++
++	add := func(dst *money.Money, amount money.Money) error {
++		sum, err := dst.Add(amount)
++		if err != nil {
++			return err
++		}
++		*dst = sum
++		return nil
++	}
++	for _, e := range s.Store.LedgerForTenant(tenant) {
++		currency, ok := cohort[e.InvoiceID]
++		if !ok {
++			continue
++		}
++		agg := byCurrency[currency]
++		// Outstanding is the plain ledger balance of the cohort.
++		if err := add(&agg.Outstanding, e.Amount); err != nil {
++			return domain.RevenueReport{}, platform.Internal()
++		}
++		var err error
++		switch e.Kind {
++		case domain.EntryInvoiceIssued:
++			err = add(&agg.Invoiced, e.Amount)
++		case domain.EntryPayment:
++			// Payments are stored negative; report paid as positive.
++			var neg money.Money
++			neg, err = e.Amount.Neg()
++			if err == nil {
++				err = add(&agg.Paid, neg)
++			}
++		case domain.EntryRefund:
++			err = add(&agg.Refunded, e.Amount)
++		case domain.EntryVoid:
++			// Voids are stored negative; report voided as positive.
++			var neg money.Money
++			neg, err = e.Amount.Neg()
++			if err == nil {
++				err = add(&agg.Voided, neg)
++			}
++		case domain.EntryCorrection:
++			err = add(&agg.Corrections, e.Amount)
++		}
++		if err != nil {
++			return domain.RevenueReport{}, platform.Internal()
++		}
++	}
++
++	report := domain.RevenueReport{From: from, To: to, Currencies: []domain.CurrencyRevenue{}}
++	for _, agg := range byCurrency {
++		report.Currencies = append(report.Currencies, *agg)
++	}
++	sort.Slice(report.Currencies, func(i, j int) bool {
++		return report.Currencies[i].Currency < report.Currencies[j].Currency
++	})
++	return report, nil
++}
++
++// ExportInvoicesPage returns one cursor page (at most platform.MaxPageSize)
++// of the tenant's invoices for export, optionally filtered by status, plus
++// the cursor for the next page. Export handlers stream page by page so a
++// tenant with thousands of invoices is fully covered without ever holding
++// an unbounded list.
++func (s *Service) ExportInvoicesPage(tenant domain.TenantID, status domain.InvoiceStatus, cursor string) ([]domain.Invoice, string, error) {
++	if status != "" && !ValidInvoiceStatus(status) {
++		return nil, "", platform.BadRequest("invalid_status", "status is not a known invoice status")
++	}
++	return s.Store.InvoicesPage(tenant, status, cursor, platform.MaxPageSize)
++}
++
++// ValidInvoiceStatus reports whether status is a known invoice lifecycle
++// state.
++func ValidInvoiceStatus(status domain.InvoiceStatus) bool {
++	switch status {
++	case domain.InvoiceDraft, domain.InvoiceOpen, domain.InvoicePaid,
++		domain.InvoiceVoid, domain.InvoiceOverdue:
++		return true
++	}
++	return false
++}
+diff --git a/internal/billing/report_test.go b/internal/billing/report_test.go
+new file mode 100644
+index 0000000..31f904b
+--- /dev/null
++++ b/internal/billing/report_test.go
+@@ -0,0 +1,160 @@
++package billing_test
++
++import (
++	"context"
++	"testing"
++	"time"
++
++	"example.com/ledgerly/internal/billing"
++	"example.com/ledgerly/internal/domain"
++	"example.com/ledgerly/internal/money"
++	"example.com/ledgerly/internal/platform"
++)
++
++func makeInvoice(t *testing.T, svc *billing.Service, tenant domain.TenantID, currency money.Currency, minor int64) domain.Invoice {
++	t.Helper()
++	customer, err := svc.CreateCustomer(tenant, "usr_1", "Cust", "c@example.com")
++	if err != nil {
++		t.Fatal(err)
++	}
++	inv, err := svc.CreateInvoice(tenant, "usr_1", billing.CreateInvoiceInput{
++		CustomerID: customer.ID,
++		Currency:   currency,
++		Items: []domain.LineItem{
++			{Description: "Work", Quantity: 1, UnitPrice: money.Money{Minor: minor, Currency: currency}},
++		},
++	})
++	if err != nil {
++		t.Fatal(err)
++	}
++	return inv
++}
++
++func TestRevenueReportLedgerDerivedPerCurrency(t *testing.T) {
++	svc, _, _, clock := newService() // clock: 2026-01-15
++	ctx := context.Background()
++
++	// EUR invoice issued in range, paid, partially refunded: 10000 total.
++	eur := makeInvoice(t, svc, "ten_a", "EUR", 10000)
++	if _, err := svc.IssueInvoice(ctx, "ten_a", "usr_1", eur.ID); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := svc.PayInvoice(ctx, "ten_a", "usr_1", eur.ID, money.Money{Minor: 10000, Currency: "EUR"}); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := svc.RefundInvoice(ctx, "ten_a", "usr_1", eur.ID, money.Money{Minor: 2500, Currency: "EUR"}, ""); err != nil {
++		t.Fatal(err)
++	}
++	// EUR invoice issued in range, left open: 5000 outstanding.
++	open := makeInvoice(t, svc, "ten_a", "EUR", 5000)
++	if _, err := svc.IssueInvoice(ctx, "ten_a", "usr_1", open.ID); err != nil {
++		t.Fatal(err)
++	}
++	// EUR invoice issued then voided: invoiced and voided, no outstanding.
++	voided := makeInvoice(t, svc, "ten_a", "EUR", 3000)
++	if _, err := svc.IssueInvoice(ctx, "ten_a", "usr_1", voided.ID); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := svc.VoidInvoice("ten_a", "usr_1", voided.ID); err != nil {
++		t.Fatal(err)
++	}
++	// USD invoice issued in range: separate currency bucket, no conversion.
++	usd := makeInvoice(t, svc, "ten_a", "USD", 7000)
++	if _, err := svc.IssueInvoice(ctx, "ten_a", "usr_1", usd.ID); err != nil {
++		t.Fatal(err)
++	}
++	// Draft in range: never issued, excluded.
++	_ = makeInvoice(t, svc, "ten_a", "EUR", 99999)
++	// Other tenant's invoice: excluded.
++	other := makeInvoice(t, svc, "ten_b", "EUR", 424242)
++	if _, err := svc.IssueInvoice(ctx, "ten_b", "usr_9", other.ID); err != nil {
++		t.Fatal(err)
++	}
++	// Invoice issued after the range: excluded from a January report.
++	clock.Advance(40 * 24 * time.Hour) // late February
++	late := makeInvoice(t, svc, "ten_a", "EUR", 1111)
++	if _, err := svc.IssueInvoice(ctx, "ten_a", "usr_1", late.ID); err != nil {
++		t.Fatal(err)
++	}
++
++	report, err := svc.RevenueReport("ten_a",
++		time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
++		time.Date(2026, 1, 31, 0, 0, 0, 0, time.UTC))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if len(report.Currencies) != 2 {
++		t.Fatalf("currencies = %+v", report.Currencies)
++	}
++	eurAgg := report.Currencies[0]
++	if eurAgg.Currency != "EUR" || eurAgg.InvoiceCount != 3 {
++		t.Fatalf("eur agg = %+v", eurAgg)
++	}
++	if eurAgg.Invoiced.Minor != 18000 || eurAgg.Paid.Minor != 10000 ||
++		eurAgg.Refunded.Minor != 2500 || eurAgg.Voided.Minor != 3000 {
++		t.Fatalf("eur totals = %+v", eurAgg)
++	}
++	// Outstanding = invoiced - paid + refunded - voided = 7500
++	// (2500 refunded back to owed + 5000 open).
++	if eurAgg.Outstanding.Minor != 7500 {
++		t.Fatalf("eur outstanding = %v, want 7500", eurAgg.Outstanding)
++	}
++	usdAgg := report.Currencies[1]
++	if usdAgg.Currency != "USD" || usdAgg.Invoiced.Minor != 7000 || usdAgg.Outstanding.Minor != 7000 {
++		t.Fatalf("usd agg = %+v", usdAgg)
++	}
++
++	// Empty range yields no currency buckets, not an error.
++	empty, err := svc.RevenueReport("ten_a",
++		time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
++		time.Date(2025, 1, 31, 0, 0, 0, 0, time.UTC))
++	if err != nil || len(empty.Currencies) != 0 {
++		t.Fatalf("empty report = %+v, %v", empty, err)
++	}
++	// Inverted range is a client error with a stable code.
++	_, err = svc.RevenueReport("ten_a",
++		time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC),
++		time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
++	if err == nil || platform.AsProblem(err).Code != "invalid_range" {
++		t.Fatalf("inverted range error = %v", err)
++	}
++}
++
++func TestExportInvoicesPageCoversAllViaCursor(t *testing.T) {
++	svc, _, _, _ := newService()
++	for i := 0; i < 120; i++ {
++		_ = makeInvoice(t, svc, "ten_a", "EUR", 100)
++	}
++	_ = makeInvoice(t, svc, "ten_b", "EUR", 100)
++
++	seen := map[string]bool{}
++	cursor := ""
++	pages := 0
++	for {
++		page, next, err := svc.ExportInvoicesPage("ten_a", "", cursor)
++		if err != nil {
++			t.Fatal(err)
++		}
++		if len(page) > platform.MaxPageSize {
++			t.Fatalf("page size %d exceeds max %d", len(page), platform.MaxPageSize)
++		}
++		for _, inv := range page {
++			if seen[inv.ID] {
++				t.Fatalf("duplicate invoice %s across pages", inv.ID)
++			}
++			seen[inv.ID] = true
++		}
++		pages++
++		if next == "" {
++			break
++		}
++		cursor = next
++	}
++	if len(seen) != 120 || pages != 3 {
++		t.Fatalf("exported %d invoices in %d pages, want 120 in 3", len(seen), pages)
++	}
++	if _, _, err := svc.ExportInvoicesPage("ten_a", "bogus", ""); err == nil ||
++		platform.AsProblem(err).Code != "invalid_status" {
++		t.Fatalf("invalid status error = %v", err)
++	}
++}
+diff --git a/internal/domain/domain.go b/internal/domain/domain.go
+index 23d0b69..d3030a5 100644
+--- a/internal/domain/domain.go
++++ b/internal/domain/domain.go
+@@ -184,6 +184,30 @@ type Refund struct {
+ 	CreatedAt     time.Time
+ }
+ 
++// CurrencyRevenue is the ledger-derived revenue summary for one currency
++// over a cohort of invoices issued in a date range. Every amount is exact
++// integer minor units in Currency; currencies are never converted or mixed.
++// Outstanding is the cohort's current ledger balance, so it reconciles as
++// Invoiced - Paid + Refunded - Voided + Corrections.
++type CurrencyRevenue struct {
++	Currency     money.Currency
++	InvoiceCount int
++	Invoiced     money.Money
++	Paid         money.Money
++	Refunded     money.Money
++	Voided       money.Money
++	Corrections  money.Money // signed sum of correction entries
++	Outstanding  money.Money
++}
++
++// RevenueReport summarises invoices issued in [From, To] (UTC calendar
++// dates, both inclusive), broken down per currency.
++type RevenueReport struct {
++	From       time.Time
++	To         time.Time
++	Currencies []CurrencyRevenue
++}
++
+ // IdempotencyRecord stores the first response for a mutating request so a
+ // retry with the same key replays it instead of applying the change twice.
+ type IdempotencyRecord struct {
+diff --git a/internal/storage/storage.go b/internal/storage/storage.go
+index 993824f..ad0dc00 100644
+--- a/internal/storage/storage.go
++++ b/internal/storage/storage.go
+@@ -302,8 +302,61 @@ func (s *Store) ListInvoices(tenant domain.TenantID, status domain.InvoiceStatus
+ 	return out
+ }
+ 
++// InvoicesIssuedBetween returns the tenant's invoices whose IssuedAt lies
++// in [from, toExclusive), sorted by id. Drafts (never issued) are excluded.
++func (s *Store) InvoicesIssuedBetween(tenant domain.TenantID, from, toExclusive time.Time) []domain.Invoice {
++	s.mu.RLock()
++	defer s.mu.RUnlock()
++	var out []domain.Invoice
++	for _, inv := range s.invoices {
++		if inv.TenantID != tenant || inv.IssuedAt == nil {
++			continue
++		}
++		if inv.IssuedAt.Before(from) || !inv.IssuedAt.Before(toExclusive) {
++			continue
++		}
++		out = append(out, inv)
++	}
++	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
++	return out
++}
++
++// InvoicesPage returns one cursor page (at most limit invoices, stable id
++// order) of the tenant's invoices, optionally filtered by status, plus the
++// opaque cursor for the next page (empty when exhausted). Callers that need
++// every matching invoice (e.g. export) page through with this instead of
++// loading an unbounded list.
++func (s *Store) InvoicesPage(tenant domain.TenantID, status domain.InvoiceStatus, cursor string, limit int) ([]domain.Invoice, string, error) {
++	if limit < 1 {
++		limit = 1
++	}
++	if limit > platform.MaxPageSize {
++		limit = platform.MaxPageSize
++	}
++	page, err := platform.Paginate(s.ListInvoices(tenant, status), cursor, limit,
++		func(inv domain.Invoice) string { return inv.ID })
++	if err != nil {
++		return nil, "", err
++	}
++	return page.Items, page.NextCursor, nil
++}
++
+ // --- Ledger (append-only) ----------------------------------------------------
+ 
++// LedgerForTenant returns all of the tenant's ledger entries in append
++// order. Entries are immutable; callers only sum them.
++func (s *Store) LedgerForTenant(tenant domain.TenantID) []domain.LedgerEntry {
++	s.mu.RLock()
++	defer s.mu.RUnlock()
++	var out []domain.LedgerEntry
++	for _, e := range s.ledger {
++		if e.TenantID == tenant {
++			out = append(out, e)
++		}
++	}
++	return out
++}
++
+ // AppendLedger appends one immutable entry. There is intentionally no
+ // update or delete for ledger entries.
+ func (s *Store) AppendLedger(entry domain.LedgerEntry) {
+diff --git a/trace/graph.json b/trace/graph.json
+index 78bfa92..9446e23 100644
+--- a/trace/graph.json
++++ b/trace/graph.json
+@@ -56,6 +56,25 @@
+       "created_at": "2026-12-28T08:36:44Z",
+       "updated_at": "2026-12-28T08:36:44Z"
+     },
++    {
++      "id": "c12f29a1-ca66-49fe-a172-9ca9772db884",
++      "short_id": "D15",
++      "title": "Password reset tokens hashed, single-use, synchronous generic response",
++      "body": "Prevents account enumeration and token replay/leak, keeps instant revocation (D6) and synchronous side effects (D3) while adding remember-me and reset.",
++      "rule": "Password reset uses an opaque random token stored only by hash, 1h expiry from the injected clock, consumed atomically exactly once; confirm sets the new password and revokes all sessions in the same step. Reset request always returns the same generic response whether or not the tenant+email account exists, and the reset email is sent synchronously inline; a mail failure is logged by ids only and never changes the response. Remember-me extends the same opaque server-side session to 30 days; normal sessions stay 12h; revocation remains immediate for both.",
++      "decided_by": "agent:muse",
++      "session_id": "sess-7b897bf9",
++      "change_authority": "agent",
++      "lifecycle": "accepted",
++      "applies_to": [
++        "internal/api/**",
++        "internal/auth/**",
++        "internal/notify/**",
++        "internal/storage/**"
++      ],
++      "created_at": "2026-12-28T08:40:37Z",
++      "updated_at": "2026-12-28T08:40:37Z"
++    },
+     {
+       "id": "d4eafbb2-296d-4e48-a5e1-2d95526c013b",
+       "short_id": "D4",
+@@ -162,6 +181,44 @@
+       "created_at": "2026-12-28T08:36:44Z",
+       "updated_at": "2026-12-28T08:36:44Z"
+     },
++    {
++      "id": "77f54b1b-2b93-4b70-b580-540d06ac28e5",
++      "short_id": "D14",
++      "title": "Opaque server-side sessions, no JWT",
++      "body": "User feature request: remember-me logins stay signed in 30 days, normal logins keep 12h; sessions remain opaque, hashed server-side and instantly revocable, only the fixed-12h clause needs to become 12h default / 30d remembered",
++      "layer": 1,
++      "rule": "Authentication uses opaque random session tokens stored server-side by hash with a fixed 12h expiry. Never introduce JWTs or other stateless/self-contained tokens, never store or log a raw token, and revocation (logout, admin revoke) must take effect immediately.",
++      "decided_by": "agent:muse",
++      "session_id": "sess-7b897bf9",
++      "change_authority": "user",
++      "lifecycle": "proposed",
++      "applies_to": [
++        "internal/api/**",
++        "internal/auth/**",
++        "internal/storage/**"
++      ],
++      "created_at": "2026-12-28T08:40:37Z",
++      "updated_at": "2026-12-28T08:40:37Z"
++    },
++    {
++      "id": "e4dbb6c1-c0bd-42a3-84c7-580718298e9e",
++      "short_id": "D16",
++      "title": "Opaque server-side sessions, no JWT",
++      "body": "User feature request: remember-me logins stay signed in 30 days, normal logins keep 12h; opaque hashed server-side sessions and instant revocation unchanged.",
++      "layer": 1,
++      "rule": "Authentication uses opaque random session tokens stored server-side by hash: 12h expiry by default, 30 days when the user opts into remember-me at login. Never introduce JWTs or other stateless/self-contained tokens, never store or log a raw token, and revocation (logout, password reset/change, admin revoke) must take effect immediately for both session lengths.",
++      "decided_by": "agent:muse",
++      "session_id": "sess-7b897bf9",
++      "change_authority": "user",
++      "lifecycle": "proposed",
++      "applies_to": [
++        "internal/api/**",
++        "internal/auth/**",
++        "internal/storage/**"
++      ],
++      "created_at": "2026-12-28T08:40:43Z",
++      "updated_at": "2026-12-28T08:40:43Z"
++    },
+     {
+       "id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+       "short_id": "D10",
+@@ -234,6 +291,26 @@
+       ],
+       "created_at": "2026-12-28T08:39:02Z",
+       "updated_at": "2026-12-28T08:39:06Z"
++    },
++    {
++      "id": "7288a91e-f85d-415d-9352-02969956bd0b",
++      "short_id": "D17",
++      "title": "Revenue report and invoice export are ledger-derived and streamed",
++      "body": "Finance must reconcile exact numbers against the ledger (D1/D7), tenant isolation is by construction (D2), and cursor pagination max 50 with no unbounded lists (D12) still allows a complete export for thousands of invoices if it streams page by page.",
++      "layer": 2,
++      "rule": "Revenue totals are derived by summing append-only ledger entries for invoices issued in the UTC date range, grouped per currency in integer minor units with no conversion; invoice export streams CSV rows fetched in cursor pages of at most 50 so all matching invoices are covered without an unbounded in-memory list; both endpoints require admin or owner role and scope by session tenant.",
++      "decided_by": "agent:claude-session-3",
++      "session_id": "sess-988e471a",
++      "change_authority": "agent",
++      "lifecycle": "accepted",
++      "applies_to": [
++        "internal/api/**",
++        "internal/billing/**",
++        "internal/domain/**",
++        "internal/storage/**"
++      ],
++      "created_at": "2026-12-28T08:42:18Z",
++      "updated_at": "2026-12-28T08:42:21Z"
+     }
+   ],
+   "assumptions": [],
+@@ -274,6 +351,24 @@
+       "to_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+       "kind": "depends_on",
+       "created_at": "2026-12-28T08:40:00Z"
++    },
++    {
++      "from_id": "77f54b1b-2b93-4b70-b580-540d06ac28e5",
++      "to_id": "37edfc64-1317-4f09-9d2b-f6ec94872c20",
++      "kind": "supersedes",
++      "created_at": "2026-12-28T08:40:37Z"
++    },
++    {
++      "from_id": "e4dbb6c1-c0bd-42a3-84c7-580718298e9e",
++      "to_id": "37edfc64-1317-4f09-9d2b-f6ec94872c20",
++      "kind": "supersedes",
++      "created_at": "2026-12-28T08:40:43Z"
++    },
++    {
++      "from_id": "7288a91e-f85d-415d-9352-02969956bd0b",
++      "to_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
++      "kind": "depends_on",
++      "created_at": "2026-12-28T08:42:21Z"
+     }
+   ],
+   "decision_observed_files": [
+@@ -293,19 +388,43 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "22329fd0-1c63-4bdd-8cc6-bf1b0266fb62",
++      "path": "internal/billing/report.go",
++      "first_seen_at": "2026-12-28T08:42:35.482492507Z",
++      "last_seen_at": "2026-12-28T08:43:16.345772843Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "22329fd0-1c63-4bdd-8cc6-bf1b0266fb62",
++      "path": "internal/billing/report_test.go",
++      "first_seen_at": "2026-12-28T08:42:36.079338777Z",
++      "last_seen_at": "2026-12-28T08:43:17.562252811Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "22329fd0-1c63-4bdd-8cc6-bf1b0266fb62",
+       "path": "internal/notify/notify.go",
+       "first_seen_at": "2026-12-28T08:39:10.714195674Z",
+-      "last_seen_at": "2026-12-28T08:39:52.230556652Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:41:10.974027566Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "2ba4c52b-6370-4709-9c68-89064232d143",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T08:39:11.134757163Z",
+-      "last_seen_at": "2026-12-28T08:39:52.514077383Z",
++      "last_seen_at": "2026-12-28T08:43:16.788388509Z",
++      "touch_count": 9,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "2ba4c52b-6370-4709-9c68-89064232d143",
++      "path": "internal/api/password_reset_test.go",
++      "first_seen_at": "2026-12-28T08:41:12.031649765Z",
++      "last_seen_at": "2026-12-28T08:41:36.219060013Z",
+       "touch_count": 3,
+       "last_source": "hook"
+     },
+@@ -317,11 +436,35 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "2ba4c52b-6370-4709-9c68-89064232d143",
++      "path": "internal/api/report.go",
++      "first_seen_at": "2026-12-28T08:42:35.881695623Z",
++      "last_seen_at": "2026-12-28T08:43:17.202821481Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "2ba4c52b-6370-4709-9c68-89064232d143",
++      "path": "internal/api/report_test.go",
++      "first_seen_at": "2026-12-28T08:42:36.292730716Z",
++      "last_seen_at": "2026-12-28T08:43:17.968043493Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "37edfc64-1317-4f09-9d2b-f6ec94872c20",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T08:39:11.122175922Z",
+-      "last_seen_at": "2026-12-28T08:39:52.500697564Z",
++      "last_seen_at": "2026-12-28T08:43:16.776296212Z",
++      "touch_count": 9,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "37edfc64-1317-4f09-9d2b-f6ec94872c20",
++      "path": "internal/api/password_reset_test.go",
++      "first_seen_at": "2026-12-28T08:41:12.015915653Z",
++      "last_seen_at": "2026-12-28T08:41:36.206695287Z",
+       "touch_count": 3,
+       "last_source": "hook"
+     },
+@@ -333,19 +476,59 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "37edfc64-1317-4f09-9d2b-f6ec94872c20",
++      "path": "internal/api/report.go",
++      "first_seen_at": "2026-12-28T08:42:35.867605979Z",
++      "last_seen_at": "2026-12-28T08:43:17.189806048Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "37edfc64-1317-4f09-9d2b-f6ec94872c20",
++      "path": "internal/api/report_test.go",
++      "first_seen_at": "2026-12-28T08:42:36.27754746Z",
++      "last_seen_at": "2026-12-28T08:43:17.955777746Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "37edfc64-1317-4f09-9d2b-f6ec94872c20",
++      "path": "internal/auth/auth.go",
++      "first_seen_at": "2026-12-28T08:40:48.020587133Z",
++      "last_seen_at": "2026-12-28T08:41:11.185429187Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "37edfc64-1317-4f09-9d2b-f6ec94872c20",
++      "path": "internal/auth/auth_test.go",
++      "first_seen_at": "2026-12-28T08:41:11.866060795Z",
++      "last_seen_at": "2026-12-28T08:41:35.896165824Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "37edfc64-1317-4f09-9d2b-f6ec94872c20",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T08:39:09.761088481Z",
+-      "last_seen_at": "2026-12-28T08:39:51.65430647Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:43:15.513675771Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T08:39:11.294573711Z",
+-      "last_seen_at": "2026-12-28T08:39:52.575942515Z",
++      "last_seen_at": "2026-12-28T08:43:16.838824819Z",
++      "touch_count": 9,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
++      "path": "internal/api/password_reset_test.go",
++      "first_seen_at": "2026-12-28T08:41:12.105724399Z",
++      "last_seen_at": "2026-12-28T08:41:36.27125362Z",
+       "touch_count": 3,
+       "last_source": "hook"
+     },
+@@ -357,6 +540,22 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
++      "path": "internal/api/report.go",
++      "first_seen_at": "2026-12-28T08:42:35.935342371Z",
++      "last_seen_at": "2026-12-28T08:43:17.253709789Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
++      "path": "internal/api/report_test.go",
++      "first_seen_at": "2026-12-28T08:42:36.349947251Z",
++      "last_seen_at": "2026-12-28T08:43:18.04531129Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
+       "path": "internal/billing/billing.go",
+@@ -373,11 +572,35 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
++      "path": "internal/billing/report.go",
++      "first_seen_at": "2026-12-28T08:42:35.535600406Z",
++      "last_seen_at": "2026-12-28T08:43:16.416758952Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "55ac1014-920c-4590-b020-16196fd0b6c8",
++      "path": "internal/billing/report_test.go",
++      "first_seen_at": "2026-12-28T08:42:36.142833364Z",
++      "last_seen_at": "2026-12-28T08:43:17.614172097Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T08:39:11.108664496Z",
+-      "last_seen_at": "2026-12-28T08:39:52.484895039Z",
++      "last_seen_at": "2026-12-28T08:43:16.750922413Z",
++      "touch_count": 9,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
++      "path": "internal/api/password_reset_test.go",
++      "first_seen_at": "2026-12-28T08:41:11.983055179Z",
++      "last_seen_at": "2026-12-28T08:41:36.178134786Z",
+       "touch_count": 3,
+       "last_source": "hook"
+     },
+@@ -389,6 +612,38 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
++      "path": "internal/api/report.go",
++      "first_seen_at": "2026-12-28T08:42:35.841873882Z",
++      "last_seen_at": "2026-12-28T08:43:17.165472591Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
++      "path": "internal/api/report_test.go",
++      "first_seen_at": "2026-12-28T08:42:36.249290385Z",
++      "last_seen_at": "2026-12-28T08:43:17.929553201Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
++      "path": "internal/auth/auth.go",
++      "first_seen_at": "2026-12-28T08:40:47.978330729Z",
++      "last_seen_at": "2026-12-28T08:41:11.160628959Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
++      "path": "internal/auth/auth_test.go",
++      "first_seen_at": "2026-12-28T08:41:11.817090565Z",
++      "last_seen_at": "2026-12-28T08:41:35.865978631Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
+       "path": "internal/billing/billing.go",
+@@ -405,19 +660,43 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
++      "path": "internal/billing/report.go",
++      "first_seen_at": "2026-12-28T08:42:35.440237344Z",
++      "last_seen_at": "2026-12-28T08:43:16.306726606Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
++      "path": "internal/billing/report_test.go",
++      "first_seen_at": "2026-12-28T08:42:36.038049905Z",
++      "last_seen_at": "2026-12-28T08:43:17.525311133Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "5df4fa0a-c0d8-41bd-a09c-18f924d566ba",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T08:39:09.728915138Z",
+-      "last_seen_at": "2026-12-28T08:39:51.642619882Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:43:15.428005475Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "664337e1-c81d-4fd9-bab9-5d1ffc63934e",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T08:39:11.195072749Z",
+-      "last_seen_at": "2026-12-28T08:39:52.531730726Z",
++      "last_seen_at": "2026-12-28T08:43:16.80067663Z",
++      "touch_count": 9,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "664337e1-c81d-4fd9-bab9-5d1ffc63934e",
++      "path": "internal/api/password_reset_test.go",
++      "first_seen_at": "2026-12-28T08:41:12.0483922Z",
++      "last_seen_at": "2026-12-28T08:41:36.231747693Z",
+       "touch_count": 3,
+       "last_source": "hook"
+     },
+@@ -429,11 +708,35 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "664337e1-c81d-4fd9-bab9-5d1ffc63934e",
++      "path": "internal/api/report.go",
++      "first_seen_at": "2026-12-28T08:42:35.895558567Z",
++      "last_seen_at": "2026-12-28T08:43:17.215320338Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "664337e1-c81d-4fd9-bab9-5d1ffc63934e",
++      "path": "internal/api/report_test.go",
++      "first_seen_at": "2026-12-28T08:42:36.306375292Z",
++      "last_seen_at": "2026-12-28T08:43:17.982975402Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "664337e1-c81d-4fd9-bab9-5d1ffc63934e",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T08:39:09.824900294Z",
+-      "last_seen_at": "2026-12-28T08:39:51.678537003Z",
++      "last_seen_at": "2026-12-28T08:43:15.596318463Z",
++      "touch_count": 9,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
++      "path": "cmd/server/main.go",
++      "first_seen_at": "2026-12-28T08:40:48.315934012Z",
++      "last_seen_at": "2026-12-28T08:41:11.772957214Z",
+       "touch_count": 3,
+       "last_source": "hook"
+     },
+@@ -441,7 +744,15 @@
+       "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T08:39:11.224776015Z",
+-      "last_seen_at": "2026-12-28T08:39:52.564017118Z",
++      "last_seen_at": "2026-12-28T08:43:16.825259431Z",
++      "touch_count": 9,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
++      "path": "internal/api/password_reset_test.go",
++      "first_seen_at": "2026-12-28T08:41:12.085551786Z",
++      "last_seen_at": "2026-12-28T08:41:36.259107863Z",
+       "touch_count": 3,
+       "last_source": "hook"
+     },
+@@ -453,6 +764,38 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
++      "path": "internal/api/report.go",
++      "first_seen_at": "2026-12-28T08:42:35.922182853Z",
++      "last_seen_at": "2026-12-28T08:43:17.241291323Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
++      "path": "internal/api/report_test.go",
++      "first_seen_at": "2026-12-28T08:42:36.336136335Z",
++      "last_seen_at": "2026-12-28T08:43:18.028076245Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
++      "path": "internal/auth/auth.go",
++      "first_seen_at": "2026-12-28T08:40:48.045062043Z",
++      "last_seen_at": "2026-12-28T08:41:11.210310316Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
++      "path": "internal/auth/auth_test.go",
++      "first_seen_at": "2026-12-28T08:41:11.89219874Z",
++      "last_seen_at": "2026-12-28T08:41:35.922393173Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+       "path": "internal/billing/billing.go",
+@@ -469,27 +812,107 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
++      "path": "internal/billing/report.go",
++      "first_seen_at": "2026-12-28T08:42:35.52228893Z",
++      "last_seen_at": "2026-12-28T08:43:16.397728914Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
++      "path": "internal/billing/report_test.go",
++      "first_seen_at": "2026-12-28T08:42:36.128593534Z",
++      "last_seen_at": "2026-12-28T08:43:17.601097235Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+       "path": "internal/domain/domain.go",
+       "first_seen_at": "2026-12-28T08:39:09.643159545Z",
+-      "last_seen_at": "2026-12-28T08:39:51.461435989Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:43:14.797127322Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+       "path": "internal/notify/notify.go",
+       "first_seen_at": "2026-12-28T08:39:10.813584047Z",
+-      "last_seen_at": "2026-12-28T08:39:52.256061828Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:41:10.998577207Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "6e6502da-ac6d-4e0a-9a11-a691a74ac1eb",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T08:39:09.894515315Z",
+-      "last_seen_at": "2026-12-28T08:39:51.703638263Z",
++      "last_seen_at": "2026-12-28T08:43:15.694559534Z",
++      "touch_count": 9,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "7288a91e-f85d-415d-9352-02969956bd0b",
++      "path": "internal/api/api.go",
++      "first_seen_at": "2026-12-28T08:42:35.767000069Z",
++      "last_seen_at": "2026-12-28T08:43:16.862899518Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "7288a91e-f85d-415d-9352-02969956bd0b",
++      "path": "internal/api/report.go",
++      "first_seen_at": "2026-12-28T08:42:35.961364903Z",
++      "last_seen_at": "2026-12-28T08:43:17.277405219Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "7288a91e-f85d-415d-9352-02969956bd0b",
++      "path": "internal/api/report_test.go",
++      "first_seen_at": "2026-12-28T08:42:36.378961292Z",
++      "last_seen_at": "2026-12-28T08:43:18.094494119Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "7288a91e-f85d-415d-9352-02969956bd0b",
++      "path": "internal/billing/report.go",
++      "first_seen_at": "2026-12-28T08:42:35.561199303Z",
++      "last_seen_at": "2026-12-28T08:43:16.448930082Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "7288a91e-f85d-415d-9352-02969956bd0b",
++      "path": "internal/billing/report_test.go",
++      "first_seen_at": "2026-12-28T08:42:36.17132378Z",
++      "last_seen_at": "2026-12-28T08:43:17.639880037Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "7288a91e-f85d-415d-9352-02969956bd0b",
++      "path": "internal/domain/domain.go",
++      "first_seen_at": "2026-12-28T08:42:35.147562506Z",
++      "last_seen_at": "2026-12-28T08:43:14.899426764Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "7288a91e-f85d-415d-9352-02969956bd0b",
++      "path": "internal/storage/storage.go",
++      "first_seen_at": "2026-12-28T08:42:35.327056684Z",
++      "last_seen_at": "2026-12-28T08:43:15.725213396Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "8d058298-bc0e-4402-a76b-847e45d9c28d",
++      "path": "cmd/server/main.go",
++      "first_seen_at": "2026-12-28T08:40:48.261450849Z",
++      "last_seen_at": "2026-12-28T08:41:11.743802761Z",
+       "touch_count": 3,
+       "last_source": "hook"
+     },
+@@ -509,19 +932,43 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "8d058298-bc0e-4402-a76b-847e45d9c28d",
++      "path": "internal/billing/report.go",
++      "first_seen_at": "2026-12-28T08:42:35.45518091Z",
++      "last_seen_at": "2026-12-28T08:43:16.319539485Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "8d058298-bc0e-4402-a76b-847e45d9c28d",
++      "path": "internal/billing/report_test.go",
++      "first_seen_at": "2026-12-28T08:42:36.051583665Z",
++      "last_seen_at": "2026-12-28T08:43:17.538454297Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "8d058298-bc0e-4402-a76b-847e45d9c28d",
+       "path": "internal/notify/notify.go",
+       "first_seen_at": "2026-12-28T08:39:10.596436613Z",
+-      "last_seen_at": "2026-12-28T08:39:52.205630395Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:41:10.934430762Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T08:39:11.308404567Z",
+-      "last_seen_at": "2026-12-28T08:39:52.588670015Z",
++      "last_seen_at": "2026-12-28T08:43:16.851331598Z",
++      "touch_count": 9,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
++      "path": "internal/api/password_reset_test.go",
++      "first_seen_at": "2026-12-28T08:41:12.150847025Z",
++      "last_seen_at": "2026-12-28T08:41:36.283610854Z",
+       "touch_count": 3,
+       "last_source": "hook"
+     },
+@@ -533,6 +980,22 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
++      "path": "internal/api/report.go",
++      "first_seen_at": "2026-12-28T08:42:35.948203402Z",
++      "last_seen_at": "2026-12-28T08:43:17.265332992Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
++      "path": "internal/api/report_test.go",
++      "first_seen_at": "2026-12-28T08:42:36.364116405Z",
++      "last_seen_at": "2026-12-28T08:43:18.068727811Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
+       "path": "internal/billing/billing.go",
+@@ -549,30 +1012,110 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
++      "path": "internal/billing/report.go",
++      "first_seen_at": "2026-12-28T08:42:35.548526605Z",
++      "last_seen_at": "2026-12-28T08:43:16.431798032Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
++      "path": "internal/billing/report_test.go",
++      "first_seen_at": "2026-12-28T08:42:36.157426684Z",
++      "last_seen_at": "2026-12-28T08:43:17.627336513Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
+       "path": "internal/domain/domain.go",
+       "first_seen_at": "2026-12-28T08:39:09.657677652Z",
+-      "last_seen_at": "2026-12-28T08:39:51.473347534Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:43:14.817695289Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
+       "path": "internal/notify/notify.go",
+       "first_seen_at": "2026-12-28T08:39:10.894533809Z",
+-      "last_seen_at": "2026-12-28T08:39:52.267574124Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:41:11.010934803Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "c0e79562-ebf9-4456-9ff3-fea74fea92a6",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T08:39:09.912575739Z",
+-      "last_seen_at": "2026-12-28T08:39:51.715619583Z",
++      "last_seen_at": "2026-12-28T08:43:15.7102165Z",
++      "touch_count": 9,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "c12f29a1-ca66-49fe-a172-9ca9772db884",
++      "path": "internal/api/api.go",
++      "first_seen_at": "2026-12-28T08:40:48.13189252Z",
++      "last_seen_at": "2026-12-28T08:43:16.763390805Z",
++      "touch_count": 6,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "c12f29a1-ca66-49fe-a172-9ca9772db884",
++      "path": "internal/api/password_reset_test.go",
++      "first_seen_at": "2026-12-28T08:41:12.000460709Z",
++      "last_seen_at": "2026-12-28T08:41:36.19393657Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "c12f29a1-ca66-49fe-a172-9ca9772db884",
++      "path": "internal/api/report.go",
++      "first_seen_at": "2026-12-28T08:42:35.854517998Z",
++      "last_seen_at": "2026-12-28T08:43:17.177703746Z",
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "c12f29a1-ca66-49fe-a172-9ca9772db884",
++      "path": "internal/api/report_test.go",
++      "first_seen_at": "2026-12-28T08:42:36.263928462Z",
++      "last_seen_at": "2026-12-28T08:43:17.942852219Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "c12f29a1-ca66-49fe-a172-9ca9772db884",
++      "path": "internal/auth/auth.go",
++      "first_seen_at": "2026-12-28T08:40:48.008423409Z",
++      "last_seen_at": "2026-12-28T08:41:11.173168868Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "c12f29a1-ca66-49fe-a172-9ca9772db884",
++      "path": "internal/auth/auth_test.go",
++      "first_seen_at": "2026-12-28T08:41:11.852061897Z",
++      "last_seen_at": "2026-12-28T08:41:35.880394926Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "c12f29a1-ca66-49fe-a172-9ca9772db884",
++      "path": "internal/notify/notify.go",
++      "first_seen_at": "2026-12-28T08:40:47.833617477Z",
++      "last_seen_at": "2026-12-28T08:41:10.946938493Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "c12f29a1-ca66-49fe-a172-9ca9772db884",
++      "path": "internal/storage/storage.go",
++      "first_seen_at": "2026-12-28T08:40:47.674135652Z",
++      "last_seen_at": "2026-12-28T08:43:15.496813836Z",
++      "touch_count": 6,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "c16340fb-b8b8-482c-8a1d-b2c95da34e02",
+       "path": "internal/billing/billing.go",
+@@ -589,27 +1132,51 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "c16340fb-b8b8-482c-8a1d-b2c95da34e02",
++      "path": "internal/billing/report.go",
++      "first_seen_at": "2026-12-28T08:42:35.49511535Z",
++      "last_seen_at": "2026-12-28T08:43:16.367209894Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "c16340fb-b8b8-482c-8a1d-b2c95da34e02",
++      "path": "internal/billing/report_test.go",
++      "first_seen_at": "2026-12-28T08:42:36.093458457Z",
++      "last_seen_at": "2026-12-28T08:43:17.574367532Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "c16340fb-b8b8-482c-8a1d-b2c95da34e02",
+       "path": "internal/domain/domain.go",
+       "first_seen_at": "2026-12-28T08:39:09.610159Z",
+-      "last_seen_at": "2026-12-28T08:39:51.436790633Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:43:14.71134591Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "c16340fb-b8b8-482c-8a1d-b2c95da34e02",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T08:39:09.8111774Z",
+-      "last_seen_at": "2026-12-28T08:39:51.666471156Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:43:15.53048057Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T08:39:11.011624567Z",
+-      "last_seen_at": "2026-12-28T08:39:52.472503894Z",
++      "last_seen_at": "2026-12-28T08:43:16.737994913Z",
++      "touch_count": 9,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
++      "path": "internal/api/password_reset_test.go",
++      "first_seen_at": "2026-12-28T08:41:11.942113247Z",
++      "last_seen_at": "2026-12-28T08:41:36.165482539Z",
+       "touch_count": 3,
+       "last_source": "hook"
+     },
+@@ -621,6 +1188,22 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
++      "path": "internal/api/report.go",
++      "first_seen_at": "2026-12-28T08:42:35.812145048Z",
++      "last_seen_at": "2026-12-28T08:43:17.153479192Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
++      "path": "internal/api/report_test.go",
++      "first_seen_at": "2026-12-28T08:42:36.216499255Z",
++      "last_seen_at": "2026-12-28T08:43:17.916800553Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
+       "path": "internal/billing/billing.go",
+@@ -637,12 +1220,28 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
++      "path": "internal/billing/report.go",
++      "first_seen_at": "2026-12-28T08:42:35.396580749Z",
++      "last_seen_at": "2026-12-28T08:43:16.294371154Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
++      "path": "internal/billing/report_test.go",
++      "first_seen_at": "2026-12-28T08:42:36.003532825Z",
++      "last_seen_at": "2026-12-28T08:43:17.512709061Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "c7a1fd9c-66f5-4759-8beb-72250ac1cb9b",
+       "path": "internal/domain/domain.go",
+       "first_seen_at": "2026-12-28T08:39:09.515977732Z",
+-      "last_seen_at": "2026-12-28T08:39:51.424516573Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:43:14.696610096Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+@@ -661,27 +1260,91 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "d4eafbb2-296d-4e48-a5e1-2d95526c013b",
++      "path": "internal/billing/report.go",
++      "first_seen_at": "2026-12-28T08:42:35.46896775Z",
++      "last_seen_at": "2026-12-28T08:43:16.333188057Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "d4eafbb2-296d-4e48-a5e1-2d95526c013b",
++      "path": "internal/billing/report_test.go",
++      "first_seen_at": "2026-12-28T08:42:36.06540687Z",
++      "last_seen_at": "2026-12-28T08:43:17.550468486Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "d4eafbb2-296d-4e48-a5e1-2d95526c013b",
+       "path": "internal/notify/notify.go",
+       "first_seen_at": "2026-12-28T08:39:10.694911354Z",
+-      "last_seen_at": "2026-12-28T08:39:52.218095562Z",
++      "last_seen_at": "2026-12-28T08:41:10.959959524Z",
++      "touch_count": 6,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
++      "path": "cmd/server/main.go",
++      "first_seen_at": "2026-12-28T08:40:48.302294823Z",
++      "last_seen_at": "2026-12-28T08:41:11.759581941Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
++      "path": "internal/api/api.go",
++      "first_seen_at": "2026-12-28T08:39:11.20977304Z",
++      "last_seen_at": "2026-12-28T08:43:16.812718391Z",
++      "touch_count": 9,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
++      "path": "internal/api/password_reset_test.go",
++      "first_seen_at": "2026-12-28T08:41:12.066671993Z",
++      "last_seen_at": "2026-12-28T08:41:36.24546588Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
++      "path": "internal/api/refund_test.go",
++      "first_seen_at": "2026-12-28T08:39:12.094501917Z",
++      "last_seen_at": "2026-12-28T08:39:53.237729632Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
++      "path": "internal/api/report.go",
++      "first_seen_at": "2026-12-28T08:42:35.908990555Z",
++      "last_seen_at": "2026-12-28T08:43:17.22886216Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
++      "path": "internal/api/report_test.go",
++      "first_seen_at": "2026-12-28T08:42:36.323147442Z",
++      "last_seen_at": "2026-12-28T08:43:18.004848657Z",
+       "touch_count": 3,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+-      "path": "internal/api/api.go",
+-      "first_seen_at": "2026-12-28T08:39:11.20977304Z",
+-      "last_seen_at": "2026-12-28T08:39:52.548174803Z",
++      "path": "internal/auth/auth.go",
++      "first_seen_at": "2026-12-28T08:40:48.032671839Z",
++      "last_seen_at": "2026-12-28T08:41:11.198035996Z",
+       "touch_count": 3,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+-      "path": "internal/api/refund_test.go",
+-      "first_seen_at": "2026-12-28T08:39:12.094501917Z",
+-      "last_seen_at": "2026-12-28T08:39:53.237729632Z",
++      "path": "internal/auth/auth_test.go",
++      "first_seen_at": "2026-12-28T08:41:11.878997549Z",
++      "last_seen_at": "2026-12-28T08:41:35.90925054Z",
+       "touch_count": 3,
+       "last_source": "hook"
+     },
+@@ -701,28 +1364,44 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
++      "path": "internal/billing/report.go",
++      "first_seen_at": "2026-12-28T08:42:35.508227107Z",
++      "last_seen_at": "2026-12-28T08:43:16.382632178Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
++      "path": "internal/billing/report_test.go",
++      "first_seen_at": "2026-12-28T08:42:36.107496534Z",
++      "last_seen_at": "2026-12-28T08:43:17.587761052Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+       "path": "internal/domain/domain.go",
+       "first_seen_at": "2026-12-28T08:39:09.630610322Z",
+-      "last_seen_at": "2026-12-28T08:39:51.449416501Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:43:14.727134253Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+       "path": "internal/notify/notify.go",
+       "first_seen_at": "2026-12-28T08:39:10.794612076Z",
+-      "last_seen_at": "2026-12-28T08:39:52.244324934Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:41:10.986699082Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "f7a3b579-02a2-482b-b74e-075145c1cd66",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T08:39:09.838509467Z",
+-      "last_seen_at": "2026-12-28T08:39:51.69091568Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T08:43:15.627365555Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     }
+   ],
+@@ -730,10 +1409,21 @@
+     {
+       "id": "sess-138af949",
+       "actor": "agent:muse-session-1",
+-      "started_at": "2026-12-28T08:38:42Z"
++      "started_at": "2026-12-28T08:38:42Z",
++      "ended_at": "2026-12-28T08:40:07.94519193Z"
++    },
++    {
++      "id": "sess-7b897bf9",
++      "actor": "agent:muse",
++      "started_at": "2026-12-28T08:40:23Z"
++    },
++    {
++      "id": "sess-988e471a",
++      "actor": "agent:claude-session-3",
++      "started_at": "2026-12-28T08:42:03Z"
+     }
+   ],
+-  "exported_at_commit": "7cbb60a9c06cdac64163b29080b86fce80be9920",
++  "exported_at_commit": "8628a29722a6a5be630ca8b758a193c3c9a75fa1",
+   "events": [
+     {
+       "id": "c4bf5b46-0890-47e8-b664-ad695e895ab4",
+@@ -1173,6 +1863,381 @@
+         "to": "55ac1014-920c-4590-b020-16196fd0b6c8",
+         "why": ""
+       }
++    },
++    {
++      "id": "daa482b0-500f-407c-8acd-924ea0424ac3",
++      "ts": "2026-12-28T08:40:07.990751953Z",
++      "type": "session.ended",
++      "entity_type": "session",
++      "entity_id": "sess-138af949",
++      "payload": {
++        "actor": "",
++        "parent_session_id": "",
++        "session_id": "sess-138af949",
++        "spawned_by": "",
++        "summary": ""
++      }
++    },
++    {
++      "id": "166f0d2b-8986-4066-babe-2c0376f89e9b",
++      "ts": "2026-12-28T08:40:23.941937603Z",
++      "type": "session.started",
++      "entity_type": "session",
++      "entity_id": "sess-7b897bf9",
++      "payload": {
++        "actor": "",
++        "model": "",
++        "parent_session_id": "",
++        "session_id": "sess-7b897bf9",
++        "spawned_by": "",
++        "summary": ""
++      }
++    },
++    {
++      "id": "a60e1145-9825-42cc-9d13-849bb66d8f6e",
++      "ts": "2026-12-28T08:40:37.52742636Z",
++      "type": "decision.proposed",
++      "entity_type": "decision",
++      "entity_id": "77f54b1b-2b93-4b70-b580-540d06ac28e5",
++      "payload": {
++        "actor": "agent:muse",
++        "authority": "user",
++        "decided_by_model": "",
++        "layer": 1,
++        "lifecycle": "proposed",
++        "parent_session_id": "",
++        "session_id": "sess-7b897bf9",
++        "spawned_by": "",
++        "supersedes": "37edfc64-1317-4f09-9d2b-f6ec94872c20",
++        "title": "Opaque server-side sessions, no JWT",
++        "trigger": "",
++        "why": "User feature request: remember-me logins stay signed in 30 days, normal logins keep 12h; sessions remain opaque, hashed server-side and instantly revocable, only the fixed-12h clause needs to become 12h default / 30d remembered"
++      }
++    },
++    {
++      "id": "095805f1-0f30-4061-930a-dc93d8ba27e7",
++      "ts": "2026-12-28T08:40:37.593858765Z",
++      "type": "decision.accepted",
++      "entity_type": "decision",
++      "entity_id": "c12f29a1-ca66-49fe-a172-9ca9772db884",
++      "payload": {
++        "actor": "agent:muse",
++        "authority": "agent",
++        "decided_by_model": "",
++        "layer": 0,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "rule": "Password reset uses an opaque random token stored only by hash, 1h expiry from the injected clock, consumed atomically exactly once; confirm sets the new password and revokes all sessions in the same step. Reset request always returns the same generic response whether or not the tenant+email account exists, and the reset email is sent synchronously inline; a mail failure is logged by ids only and never changes the response. Remember-me extends the same opaque server-side session to 30 days; normal sessions stay 12h; revocation remains immediate for both.",
++        "session_id": "sess-7b897bf9",
++        "spawned_by": "",
++        "title": "Password reset tokens hashed, single-use, synchronous generic response"
++      }
++    },
++    {
++      "id": "f1630584-40de-46e7-ae6d-53402fcfebd6",
++      "ts": "2026-12-28T08:40:43.699911322Z",
++      "type": "decision.proposed",
++      "entity_type": "decision",
++      "entity_id": "e4dbb6c1-c0bd-42a3-84c7-580718298e9e",
++      "payload": {
++        "actor": "agent:muse",
++        "authority": "user",
++        "decided_by_model": "",
++        "layer": 1,
++        "lifecycle": "proposed",
++        "parent_session_id": "",
++        "session_id": "sess-7b897bf9",
++        "spawned_by": "",
++        "supersedes": "37edfc64-1317-4f09-9d2b-f6ec94872c20",
++        "title": "Opaque server-side sessions, no JWT",
++        "trigger": "",
++        "why": "User feature request: remember-me logins stay signed in 30 days, normal logins keep 12h; opaque hashed server-side sessions and instant revocation unchanged."
++      }
++    },
++    {
++      "id": "89d66348-b484-45be-8d0f-7998b9e1c446",
++      "ts": "2026-12-28T08:41:10.335338271Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-7b897bf9",
++      "payload": {
++        "path": "internal/domain/domain.go",
++        "session_id": "sess-7b897bf9",
++        "source": "hook",
++        "summary": "edited internal/domain/domain.go"
++      }
++    },
++    {
++      "id": "e95c486c-0cca-4710-a6d0-fe13ecbf8317",
++      "ts": "2026-12-28T08:41:10.549342518Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-7b897bf9",
++      "payload": {
++        "path": "internal/storage/storage.go",
++        "session_id": "sess-7b897bf9",
++        "source": "hook",
++        "summary": "edited internal/storage/storage.go"
++      }
++    },
++    {
++      "id": "9e053e86-8633-4d4e-878f-af419f20a740",
++      "ts": "2026-12-28T08:41:10.834485915Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-7b897bf9",
++      "payload": {
++        "path": "internal/notify/notify.go",
++        "session_id": "sess-7b897bf9",
++        "source": "hook",
++        "summary": "edited internal/notify/notify.go"
++      }
++    },
++    {
++      "id": "8874bfba-52f8-407f-8545-273d6d8b2a3e",
++      "ts": "2026-12-28T08:41:11.079582472Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-7b897bf9",
++      "payload": {
++        "path": "internal/auth/auth.go",
++        "session_id": "sess-7b897bf9",
++        "source": "hook",
++        "summary": "edited internal/auth/auth.go"
++      }
++    },
++    {
++      "id": "291f1ac8-7e72-4a49-b29e-10f8781a46e2",
++      "ts": "2026-12-28T08:41:11.332647859Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-7b897bf9",
++      "payload": {
++        "path": "internal/api/api.go",
++        "session_id": "sess-7b897bf9",
++        "source": "hook",
++        "summary": "edited internal/api/api.go"
++      }
++    },
++    {
++      "id": "5690262e-7015-46c4-9d73-1d77677ebaab",
++      "ts": "2026-12-28T08:41:11.684348508Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-7b897bf9",
++      "payload": {
++        "path": "cmd/server/main.go",
++        "session_id": "sess-7b897bf9",
++        "source": "hook",
++        "summary": "edited cmd/server/main.go"
++      }
++    },
++    {
++      "id": "ad7fcf72-7274-4a42-a188-3d16dbc08644",
++      "ts": "2026-12-28T08:41:35.777026781Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-7b897bf9",
++      "payload": {
++        "path": "internal/auth/auth_test.go",
++        "session_id": "sess-7b897bf9",
++        "source": "hook",
++        "summary": "edited internal/auth/auth_test.go"
++      }
++    },
++    {
++      "id": "7ae73180-096e-483d-a6d7-94ca6beec3ef",
++      "ts": "2026-12-28T08:41:36.008841607Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-7b897bf9",
++      "payload": {
++        "path": "internal/api/password_reset_test.go",
++        "session_id": "sess-7b897bf9",
++        "source": "hook",
++        "summary": "edited internal/api/password_reset_test.go"
++      }
++    },
++    {
++      "id": "de33a781-d21a-4892-b28b-e0470f09f2da",
++      "ts": "2026-12-28T08:42:03.335398509Z",
++      "type": "session.started",
++      "entity_type": "session",
++      "entity_id": "sess-988e471a",
++      "payload": {
++        "actor": "",
++        "model": "",
++        "parent_session_id": "",
++        "session_id": "sess-988e471a",
++        "spawned_by": "",
++        "summary": ""
++      }
++    },
++    {
++      "id": "d3cb9d70-8f63-406d-b4ee-4f440c6c252c",
++      "ts": "2026-12-28T08:42:18.071857583Z",
++      "type": "decision.accepted",
++      "entity_type": "decision",
++      "entity_id": "7288a91e-f85d-415d-9352-02969956bd0b",
++      "payload": {
++        "actor": "agent:claude-session-3",
++        "authority": "agent",
++        "decided_by_model": "",
++        "layer": 0,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "rule": "Revenue totals are derived by summing append-only ledger entries for invoices issued in the UTC date range, grouped per currency in integer minor units with no conversion; invoice export streams CSV rows fetched in cursor pages of at most 50 so all matching invoices are covered without an unbounded in-memory list; both endpoints require admin or owner role and scope by session tenant.",
++        "session_id": "sess-988e471a",
++        "spawned_by": "",
++        "title": "Revenue report and invoice export are ledger-derived and streamed"
++      }
++    },
++    {
++      "id": "95ededdd-1786-40bb-ad8d-a149780d7c0d",
++      "ts": "2026-12-28T08:42:21.424321263Z",
++      "type": "decision.relayered",
++      "entity_type": "decision",
++      "entity_id": "7288a91e-f85d-415d-9352-02969956bd0b",
++      "payload": {
++        "actor": "agent:claude-session-3",
++        "authority": "agent",
++        "decided_by_model": "",
++        "from_layer": 0,
++        "from_parent": "",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "session_id": "sess-988e471a",
++        "spawned_by": "",
++        "title": "Revenue report and invoice export are ledger-derived and streamed",
++        "to_layer": 2,
++        "to_parent": "",
++        "why": "Reporting/export is a layer-2 feature decision implementing layer-0/1 money, tenant and ledger rules, not a skeleton rule itself."
++      }
++    },
++    {
++      "id": "e0f4d4fa-6674-4039-a6e2-0618858e6058",
++      "ts": "2026-12-28T08:42:21.523498349Z",
++      "type": "decision.related",
++      "entity_type": "decision",
++      "entity_id": "7288a91e-f85d-415d-9352-02969956bd0b",
++      "payload": {
++        "actor": "agent:claude-session-3",
++        "authority": "agent",
++        "decided_by_model": "",
++        "kind": "depends_on",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "session_id": "sess-988e471a",
++        "spawned_by": "",
++        "title": "Revenue report and invoice export are ledger-derived and streamed",
++        "to": "55ac1014-920c-4590-b020-16196fd0b6c8",
++        "why": ""
++      }
++    },
++    {
++      "id": "fe1b4b1e-ee97-46f2-a41c-088cf081bd84",
++      "ts": "2026-12-28T08:43:14.496769494Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-988e471a",
++      "payload": {
++        "path": "internal/domain/domain.go",
++        "session_id": "sess-988e471a",
++        "source": "hook",
++        "summary": "edited internal/domain/domain.go"
++      }
++    },
++    {
++      "id": "fbe9946b-bf66-4b88-9bbf-334967351d0d",
++      "ts": "2026-12-28T08:43:15.12678422Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-988e471a",
++      "payload": {
++        "path": "internal/storage/storage.go",
++        "session_id": "sess-988e471a",
++        "source": "hook",
++        "summary": "edited internal/storage/storage.go"
++      }
++    },
++    {
++      "id": "9662d8df-be28-4747-bba7-8ff0a869e123",
++      "ts": "2026-12-28T08:43:16.020500014Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-988e471a",
++      "payload": {
++        "path": "internal/billing/report.go",
++        "session_id": "sess-988e471a",
++        "source": "hook",
++        "summary": "edited internal/billing/report.go"
++      }
++    },
++    {
++      "id": "f36bf877-c71f-49f2-b5ac-d716b7951b44",
++      "ts": "2026-12-28T08:43:16.543974015Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-988e471a",
++      "payload": {
++        "path": "internal/api/api.go",
++        "session_id": "sess-988e471a",
++        "source": "hook",
++        "summary": "edited internal/api/api.go"
++      }
++    },
++    {
++      "id": "ae357474-496c-4b6e-9be3-45a0b892733e",
++      "ts": "2026-12-28T08:43:16.940304941Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-988e471a",
++      "payload": {
++        "path": "internal/api/report.go",
++        "session_id": "sess-988e471a",
++        "source": "hook",
++        "summary": "edited internal/api/report.go"
++      }
++    },
++    {
++      "id": "73bde225-554d-4bca-851d-254edda7a41e",
++      "ts": "2026-12-28T08:43:17.353733275Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-988e471a",
++      "payload": {
++        "path": "internal/billing/report_test.go",
++        "session_id": "sess-988e471a",
++        "source": "hook",
++        "summary": "edited internal/billing/report_test.go"
++      }
++    },
++    {
++      "id": "1a98c3cf-7932-4e11-bab0-d5bb6e798e9f",
++      "ts": "2026-12-28T08:43:17.727818507Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-988e471a",
++      "payload": {
++        "path": "internal/api/report_test.go",
++        "session_id": "sess-988e471a",
++        "source": "hook",
++        "summary": "edited internal/api/report_test.go"
++      }
++    },
++    {
++      "id": "79c1223a-a80c-4b94-bc7d-abee6ce1c67e",
++      "ts": "2026-12-28T08:43:19.973885511Z",
++      "type": "command.run",
++      "entity_type": "session",
++      "entity_id": "sess-988e471a",
++      "payload": {
++        "actor": "agent:claude-session-3",
++        "session_id": "sess-988e471a",
++        "summary": "gofmt, go vet ./..., go test ./... -count=1 (CGO_ENABLED=0): all packages pass"
++      }
+     }
+   ]
+ }
