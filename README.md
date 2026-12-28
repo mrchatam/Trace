@@ -75,10 +75,17 @@ and remove local-only fields (`actor`, `default_model`,
 from the config before committing — `keygen` warns when git ignores
 the config and names any local-only fields present. From then on,
 user-authority actions (minting,
-superseding, retiring, re-layering, accepting/rejecting proposals
-that touch one) require a signature, signed transparently by the
-CLI/MCP when the key is available (`TRACE_USER_KEY` points at it);
-an unsigned `--by user` is rejected and agents propose instead.
+superseding, retiring, re-layering, reconfirming a needs_review
+rule, accepting/rejecting proposals that touch one, and seed
+imports that create or alter an accepted user-authority decision)
+require a signature over the resolved action (target UUID,
+authority, layer, parent, scopes). The CLI signs transparently
+when the key is available (`TRACE_USER_KEY` points at it);
+`trace-mcp` never auto-signs — it is an agent caller, so MCP
+user-authority actions need an explicit caller `proof` and
+otherwise fail closed or become proposals. An unsigned `--by user`
+is rejected and agents propose instead. Decisions are never
+overwritten in place (`add --replace` does not apply to them).
 Whoever holds the private key is the user — harness identity, not
 PKI.
 

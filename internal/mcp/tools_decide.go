@@ -46,7 +46,7 @@ type DecideInput struct {
 	Limit           *int            `json:"limit,omitempty" jsonschema:"max recommendations 1..20 (action=route; default 8)"`
 	Record          bool            `json:"record,omitempty" jsonschema:"record routing as route.recommended event (action=route)"`
 	RecordDecision  bool            `json:"record_decision,omitempty" jsonschema:"record routing as agent-authority decision (action=route)"`
-	Proof           string          `json:"proof,omitempty" jsonschema:"base64 ed25519 user signature for user-authority actions when identity is enforced (user_public_key configured); omit when the server holds the key via TRACE_USER_KEY"`
+	Proof           string          `json:"proof,omitempty" jsonschema:"base64 ed25519 user signature for user-authority actions when identity is enforced (user_public_key configured); MCP never auto-signs — without a valid caller proof, user-authority actions fail closed or become proposals"`
 }
 
 // RelationInput is one typed decision->decision edge (trace_decide).
@@ -66,20 +66,11 @@ func (s *Server) toolDecide(ctx context.Context, _ *sdkmcp.CallToolRequest, in D
 	if err != nil {
 		return nil, nil, fmt.Errorf("trace_decide: %w", err)
 	}
-	// Transparent signing when this server process holds the user
-	// key (TRACE_USER_KEY / config user_key_path); otherwise the
-	// caller-supplied proof is used as-is.
-	sign := func(action domain.UserAction) string {
-		if in.Proof != "" {
-			return in.Proof
-		}
-		cfg, _, err := config.Load(abs)
-		if err != nil {
-			return ""
-		}
-		proof, _ := domain.SignIfKeyAvailable(cfg.UserKeyPath, action)
-		return proof
-	}
+	// MCP never auto-signs: trace-mcp represents an agent caller, so
+	// a user private key merely existing on this host must not mint
+	// user authority. Only an explicit caller-supplied proof counts;
+	// without one, user-authority actions fail closed or propose.
+	ctx = domain.WithUserProof(ctx, in.Proof)
 
 	var out any
 	switch in.Action {
@@ -105,7 +96,7 @@ func (s *Server) toolDecide(ctx context.Context, _ *sdkmcp.CallToolRequest, in D
 		di := domain.DecideInput{
 			Title: in.Title, Rule: in.Rule, Why: in.Why, ParentID: in.ParentID,
 			Authority: in.Authority, AppliesTo: in.AppliesTo, Actor: in.Actor, Model: in.Model, Confidence: in.Confidence, Propose: in.Propose, SessionID: in.SessionID, ParentSessionID: in.ParentSessionID, SpawnedBy: in.SpawnedBy,
-			Proof: sign(domain.UserAction{Action: "decide", Actor: in.Actor, Title: in.Title, Rule: in.Rule, Why: in.Why}),
+			Proof: in.Proof,
 		}
 		if in.Layer != nil {
 			layer := int(*in.Layer)
@@ -123,7 +114,7 @@ func (s *Server) toolDecide(ctx context.Context, _ *sdkmcp.CallToolRequest, in D
 		ci := domain.ChangeInput{
 			DecisionID: in.DecisionID, Title: in.Title, Rule: in.Rule, Why: in.Why,
 			Trigger: in.Trigger, Authority: in.Authority, Actor: in.Actor, Model: in.Model, Confidence: in.Confidence, SessionID: in.SessionID, ParentSessionID: in.ParentSessionID, SpawnedBy: in.SpawnedBy,
-			Proof: sign(domain.UserAction{Action: "supersede", Actor: in.Actor, Target: in.DecisionID, Title: in.Title, Rule: in.Rule, Why: in.Why}),
+			Proof: in.Proof,
 		}
 		if in.AppliesTo != nil {
 			ci.AppliesTo = in.AppliesTo
@@ -140,14 +131,12 @@ func (s *Server) toolDecide(ctx context.Context, _ *sdkmcp.CallToolRequest, in D
 		}
 		out = map[string]any{"ok": true, "decision": v}
 	case "accept":
-		ctx = domain.WithUserProof(ctx, sign(domain.UserAction{Action: "accept", Actor: in.Actor, Target: in.DecisionID, Why: in.Why}))
 		v, err := svc.AcceptProposal(ctx, in.DecisionID, in.Actor, in.Why)
 		if err != nil {
 			return nil, nil, wrapToolErr("trace_decide", err)
 		}
 		out = map[string]any{"ok": true, "decision": v}
 	case "reject":
-		ctx = domain.WithUserProof(ctx, sign(domain.UserAction{Action: "reject", Actor: in.Actor, Target: in.DecisionID, Why: in.Why}))
 		v, err := svc.RejectProposal(ctx, in.DecisionID, in.Actor, in.Why)
 		if err != nil {
 			return nil, nil, wrapToolErr("trace_decide", err)
@@ -160,7 +149,6 @@ func (s *Server) toolDecide(ctx context.Context, _ *sdkmcp.CallToolRequest, in D
 		}
 		out = map[string]any{"ok": true, "decision": v}
 	case "retire":
-		ctx = domain.WithUserProof(ctx, sign(domain.UserAction{Action: "retire", Actor: in.Actor, Target: in.DecisionID, Why: in.Why}))
 		v, err := svc.RetireDecision(ctx, in.DecisionID, in.Actor, in.Why)
 		if err != nil {
 			return nil, nil, wrapToolErr("trace_decide", err)
@@ -170,10 +158,6 @@ func (s *Server) toolDecide(ctx context.Context, _ *sdkmcp.CallToolRequest, in D
 		if in.Layer == nil {
 			return nil, nil, fmt.Errorf("trace_decide: action=relayer requires layer")
 		}
-		ctx = domain.WithUserProof(ctx, sign(domain.UserAction{
-			Action: "relayer", Actor: in.Actor, Target: in.DecisionID, Why: in.Why,
-			Extra: fmt.Sprintf("layer=%d parent=%s", int(*in.Layer), in.ParentID),
-		}))
 		v, err := svc.RelayerDecision(ctx, in.DecisionID, int(*in.Layer), in.ParentID, in.Actor, in.Why)
 		if err != nil {
 			return nil, nil, wrapToolErr("trace_decide", err)
@@ -184,10 +168,6 @@ func (s *Server) toolDecide(ctx context.Context, _ *sdkmcp.CallToolRequest, in D
 			return nil, nil, fmt.Errorf("trace_decide: action=relate requires exactly one relations entry {kind,to_id} with decision_id as from")
 		}
 		rel := in.Relations[0]
-		ctx = domain.WithUserProof(ctx, sign(domain.UserAction{
-			Action: "relate", Actor: in.Actor, Target: in.DecisionID, Why: in.Why,
-			Extra: rel.Kind + " " + rel.ToID,
-		}))
 		if err := svc.AddDecisionRelation(ctx, in.DecisionID, rel.Kind, rel.ToID, in.Actor, in.Why); err != nil {
 			return nil, nil, wrapToolErr("trace_decide", err)
 		}
@@ -197,10 +177,6 @@ func (s *Server) toolDecide(ctx context.Context, _ *sdkmcp.CallToolRequest, in D
 			return nil, nil, fmt.Errorf("trace_decide: action=unrelate requires exactly one relations entry {kind,to_id} with decision_id as from")
 		}
 		rel := in.Relations[0]
-		ctx = domain.WithUserProof(ctx, sign(domain.UserAction{
-			Action: "unrelate", Actor: in.Actor, Target: in.DecisionID, Why: in.Why,
-			Extra: rel.Kind + " " + rel.ToID,
-		}))
 		if err := svc.RemoveDecisionRelation(ctx, in.DecisionID, rel.Kind, rel.ToID, in.Actor, in.Why); err != nil {
 			return nil, nil, wrapToolErr("trace_decide", err)
 		}
@@ -210,10 +186,6 @@ func (s *Server) toolDecide(ctx context.Context, _ *sdkmcp.CallToolRequest, in D
 			return nil, nil, fmt.Errorf("trace_decide: action=retype requires exactly one relations entry {from_kind,kind,to_id} with decision_id as from")
 		}
 		rel := in.Relations[0]
-		ctx = domain.WithUserProof(ctx, sign(domain.UserAction{
-			Action: "retype", Actor: in.Actor, Target: in.DecisionID, Why: in.Why,
-			Extra: rel.FromKind + "->" + rel.Kind + " " + rel.ToID,
-		}))
 		if err := svc.RetypeDecisionRelation(ctx, in.DecisionID, rel.FromKind, rel.Kind, rel.ToID, in.Actor, in.Why); err != nil {
 			return nil, nil, wrapToolErr("trace_decide", err)
 		}

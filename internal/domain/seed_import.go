@@ -401,8 +401,17 @@ func (s *Service) ImportSeedTask(ctx context.Context, in SeedTask, goalID *strin
 }
 
 // ImportSeedDecision upserts a decision; entity.created only on first insert.
+//
+// Identity: when a user public key is configured, an unsigned import
+// must not create or alter an accepted user-authority decision
+// relative to the existing store — that would let any agent inject
+// user-locked rules through graph.json. An identical existing row is
+// skipped (re-importing the store's own export stays a no-op); any
+// other create/alter requires a verified user proof (transparent
+// CLI signing, or a caller proof for the seed-import action) and is
+// otherwise rejected fail-closed. Proposed user-authority decisions
+// import freely: they bind nothing until the user accepts.
 func (s *Service) ImportSeedDecision(ctx context.Context, in SeedEntity) (store.Decision, bool, error) {
-	_ = ctx
 	src, status, err := applyProvenance(in.Title, "", "")
 	if err != nil {
 		return store.Decision{}, false, err
@@ -449,6 +458,39 @@ func (s *Service) ImportSeedDecision(ctx context.Context, in SeedEntity) (store.
 			return store.Decision{}, false, err
 		}
 	}
+	if s.IdentityEnforced() {
+		incomingUser := authority == store.AuthorityUser && lifecycle == store.LifecycleAccepted
+		var existing *store.Decision
+		if existed {
+			d0, err := s.store.GetDecision(id)
+			if err != nil {
+				return store.Decision{}, false, err
+			}
+			existing = &d0
+		}
+		existingUser := existing != nil && existing.ChangeAuthority == store.AuthorityUser &&
+			existing.Lifecycle == store.LifecycleAccepted
+		if incomingUser || existingUser {
+			if existing != nil && s.seedDecisionIdentical(*existing, in, authority, lifecycle, parentID, supersededByID) {
+				return *existing, false, nil // identical row: skip, no proof needed
+			}
+			scopes := in.AppliesTo
+			if scopes == nil && existing != nil {
+				scopes, _ = s.store.DecisionScopesFor(id)
+			}
+			if err := s.requireUserProof(ctx, UserAction{
+				Action: "seed-import", Actor: "user", Target: id,
+				Title: in.Title, Rule: in.Rule, Why: in.Body,
+				Authority: authority, Layer: in.Layer, ParentID: parentID,
+				AppliesTo: scopes,
+			}, proofFrom(ctx, "")); err != nil {
+				return store.Decision{}, false, &ErrAuthority{
+					DecisionID: id, Authority: store.AuthorityUser,
+					Msg: fmt.Sprintf("seed import: decision %q is an accepted user-authority decision and a user public key is configured; unsigned import may not create or alter it — run the import as the user with the private key available (TRACE_USER_KEY), or import it as lifecycle=proposed for the user to accept", id),
+				}
+			}
+		}
+	}
 	d, err := s.store.UpsertDecision(store.Decision{
 		ID: id, ShortID: in.ShortID, Title: strings.TrimSpace(in.Title), Body: in.Body,
 		SourceType: src, Status: status,
@@ -470,6 +512,33 @@ func (s *Service) ImportSeedDecision(ctx context.Context, in SeedEntity) (store.
 		return store.Decision{}, false, err
 	}
 	return d, !existed, nil
+}
+
+// seedDecisionIdentical reports whether the seed record matches the
+// stored row on every seed-carried field (normalized as import
+// writes them), so re-importing an export is a provable no-op.
+func (s *Service) seedDecisionIdentical(existing store.Decision, in SeedEntity, authority, lifecycle, parentID, supersededByID string) bool {
+	if existing.Title != strings.TrimSpace(in.Title) || existing.Body != in.Body ||
+		existing.ParentID != parentID || existing.Layer != in.Layer ||
+		existing.Rule != in.Rule || existing.DecidedBy != in.DecidedBy ||
+		existing.DecidedByModel != in.DecidedByModel ||
+		existing.Confidence != in.Confidence ||
+		existing.SessionID != in.SessionID ||
+		existing.ParentSessionID != in.ParentSessionID ||
+		existing.SpawnedBy != in.SpawnedBy ||
+		existing.ChangeAuthority != authority ||
+		existing.Lifecycle != lifecycle ||
+		existing.SupersededByID != supersededByID ||
+		existing.NeedsReview != in.NeedsReview {
+		return false
+	}
+	if in.AppliesTo != nil {
+		stored, err := s.store.DecisionScopesFor(existing.ID)
+		if err != nil || !sameStringSet(stored, in.AppliesTo) {
+			return false
+		}
+	}
+	return true
 }
 
 // ImportSeedAssumption upserts an assumption; entity.created only on first insert.

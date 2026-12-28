@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -262,9 +261,6 @@ func cmdDecideBatch(root, fromFile string, dryRun, asJSON bool, flagActor, flagA
 		if in.Model == "" {
 			in.Model = cfg.DefaultModel
 		}
-		in.Proof = signUserAction(root, domain.UserAction{
-			Action: "decide", Actor: in.Actor, Title: in.Title, Rule: in.Rule, Why: in.Why,
-		})
 		inputs[i] = in
 	}
 	st, svc, code := openGovernance(root, "decide")
@@ -272,7 +268,7 @@ func cmdDecideBatch(root, fromFile string, dryRun, asJSON bool, flagActor, flagA
 		return code
 	}
 	defer st.Close()
-	views, err := svc.DecideBatch(context.Background(), inputs, dryRun)
+	views, err := svc.DecideBatch(userCtx(root), inputs, dryRun)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "decide --from-file %s: %s (nothing written)\n", source, batchErrContext(err, entries))
 		return exitFail

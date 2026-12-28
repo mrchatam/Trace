@@ -179,6 +179,16 @@ func TestStalenessReconfirmClears(t *testing.T) {
 	if err != nil || rep.Count != 1 {
 		t.Fatalf("pre-reconfirm rep=%+v err=%v", rep, err)
 	}
+	// Reconfirm requires needs_review (Phase 2 hardening): flag it
+	// as a superseded ancestor would, then reconfirm stamps it.
+	row, err := svc.store.GetDecision(d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row.NeedsReview = true
+	if _, err := svc.store.UpsertDecision(row); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := svc.ReconfirmDecision(ctx, d.ShortID, "agent:x"); err != nil {
 		t.Fatal(err)
 	}

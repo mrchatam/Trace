@@ -22,8 +22,8 @@ func cmdAdd(root string, args []string) int {
 	fs.SetOutput(os.Stderr)
 	title := fs.String("title", "", "entity title (required)")
 	body := fs.String("body", "", "entity body")
-	id := fs.String("id", "", "optional UUID; must not already exist unless --replace")
-	replace := fs.Bool("replace", false, "allow overwriting an existing entity with the same --id")
+	id := fs.String("id", "", "optional UUID; must not already exist unless --replace (decisions: never overwritten)")
+	replace := fs.Bool("replace", false, "allow overwriting an existing non-decision entity with the same --id (decisions are never overwritten)")
 	sourceType := fs.String("source-type", "", "provenance source_type")
 	confidence := fs.Float64("confidence", 0, "provenance confidence")
 	status := fs.String("status", "", "provenance status")
@@ -89,6 +89,10 @@ func cmdAdd(root string, args []string) int {
 				return exitFail
 			}
 			if exists {
+				if kind == "decision" {
+					fmt.Fprintf(os.Stderr, "add: decision %q already exists; decisions are never overwritten in place (--replace does not apply) — supersede it, propose a change, retire it, or relayer it instead\n", entityID)
+					return exitFail
+				}
 				if !*replace {
 					fmt.Fprintf(os.Stderr, "add: %s %q already exists; pass --replace to overwrite it (or omit --id to create a new entity)\n", kind, entityID)
 					return exitFail
@@ -169,10 +173,7 @@ func cmdAdd(root string, args []string) int {
 			return code
 		}
 		in.Actor, in.Authority, in.AppliesTo = cfg.ApplyDecisionDefaults(in.Actor, in.Authority, in.AppliesTo)
-		in.Proof = signUserAction(root, domain.UserAction{
-			Action: "decide", Actor: in.Actor, Title: in.Title, Rule: in.Rule, Why: in.Why,
-		})
-		d, err := svc.Decide(ctx, in)
+		d, err := svc.Decide(userCtx(root), in)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "add: %v\n", err)
 			return exitFail

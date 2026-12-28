@@ -511,7 +511,7 @@ func (s *Service) Staleness(ctx context.Context, opts StaleOptions) (StaleReport
 		f.Score = min(score, 100)
 		f.Severity = staleSeverity(f.Score)
 		f.Summary = fmt.Sprintf("%s (%s) may be stale: %s", f.Ref, d.Title, strings.Join(f.Evidence, "; "))
-		f.Remedy = "re-check against current code/deps; if the rule still holds, reconfirm (trace decisions reconfirm " + f.Ref + "); if not, supersede it (propose when user-authority) with the drift as why"
+		f.Remedy = "re-check against current code/deps; if the rule still holds and it is needs_review, reconfirm (trace decisions reconfirm " + f.Ref + ", user-authority only by the user); if it no longer holds, supersede it (propose when user-authority) with the drift as why"
 		findings = append(findings, f)
 	}
 

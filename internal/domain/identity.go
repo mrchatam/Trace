@@ -5,9 +5,11 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/mrchatam/Trace/internal/config"
@@ -25,8 +27,10 @@ import (
 // user_public_key, set by `trace auth keygen`), user-authority
 // actions require an ed25519 signature by the matching private key:
 // minting an accepted user-authority decision, superseding /
-// retiring / re-layering a user-authority decision, and accepting or
-// rejecting a proposal that touches one. An unsigned or badly signed
+// retiring / re-layering / reconfirming a user-authority decision,
+// accepting or rejecting a proposal that touches one, and seed
+// imports that create or alter an accepted user-authority decision.
+// An unsigned or badly signed
 // "--by user" is rejected with the remedy; agent actions stay
 // unsigned and simply cannot reach user authority (they propose).
 // The private key never lives in the repo: default
@@ -40,32 +44,52 @@ import (
 // stop a human who hands the agent the key.
 
 // UserAction is the canonical signed payload for one user-authority
-// action. CLI/MCP sign it transparently when a private key is
-// available; MCP callers without key access pass the signature as
-// proof.
+// action, constructed by the domain layer from resolved state (never
+// from raw caller refs) so the signature binds exactly what will be
+// written. The CLI signs transparently when the human's private key
+// is available (WithTransparentUserSigning); MCP never auto-signs —
+// it represents an agent caller and only accepts an explicit
+// caller-supplied proof.
 type UserAction struct {
-	Action string // decide|supersede|accept|reject|retire|relayer
-	Actor  string
-	Target string // decision ref as passed ("" for decide)
-	Title  string
-	Rule   string
-	Why    string
-	Extra  string // e.g. relayer target layer/parent
+	Action    string // decide|supersede|accept|reject|retire|relayer|reconfirm|relate|unrelate|retype|seed-import
+	Actor     string
+	Target    string // resolved decision UUID (new decision's id for decide)
+	Title     string
+	Rule      string
+	Why       string
+	Authority string   // resulting/touched change_authority
+	Layer     int      // resulting/touched layer
+	ParentID  string   // resolved parent UUID ("" = none)
+	AppliesTo []string // resulting/touched scopes; sorted in Payload
+	Extra     string   // e.g. relation kind + resolved other-end UUID
 }
 
-// Payload renders the canonical bytes that are signed/verified.
-// Field order and labels are part of the format; changing them
-// invalidates outstanding signatures (there are none at rest —
-// signatures are presented per action, never stored).
+// Payload renders the canonical bytes that are signed/verified
+// (format v2: binds resolved target UUID, authority, layer, parent
+// and sorted applies_to, not just title/rule/why). Field order and
+// labels are part of the format; changing them invalidates
+// outstanding signatures (there are none at rest — signatures are
+// presented per action, never stored, so v1 proofs are simply
+// rejected and must be re-signed under v2).
 func (a UserAction) Payload() []byte {
+	scopes := append([]string{}, a.AppliesTo...)
+	for i := range scopes {
+		scopes[i] = strings.TrimSpace(scopes[i])
+	}
+	sort.Strings(scopes)
+	scopesJSON, _ := json.Marshal(scopes)
 	return []byte(strings.Join([]string{
-		"trace-user-action/v1",
+		"trace-user-action/v2",
 		"action=" + a.Action,
 		"actor=" + strings.TrimSpace(a.Actor),
 		"target=" + strings.TrimSpace(a.Target),
 		"title=" + strings.TrimSpace(a.Title),
 		"rule=" + strings.TrimSpace(a.Rule),
 		"why=" + strings.TrimSpace(a.Why),
+		"authority=" + strings.TrimSpace(a.Authority),
+		fmt.Sprintf("layer=%d", a.Layer),
+		"parent=" + strings.TrimSpace(a.ParentID),
+		"applies_to=" + string(scopesJSON),
 		"extra=" + strings.TrimSpace(a.Extra),
 	}, "\n"))
 }
@@ -86,6 +110,19 @@ func WithUserProof(ctx context.Context, proof string) context.Context {
 		return ctx
 	}
 	return context.WithValue(ctx, userProofKey{}, proof)
+}
+
+type transparentSigningKey struct{}
+
+// WithTransparentUserSigning marks ctx as a direct human CLI
+// invocation allowed to sign user-authority actions transparently
+// with the private key findable via configuredPath / TRACE_USER_KEY /
+// ~/.config/trace/user.key. Only cmd/trace sets this. MCP handlers
+// must never set it: trace-mcp is an agent caller, and auto-signing
+// there would let any agent mint user authority whenever the key
+// happens to exist on the host.
+func WithTransparentUserSigning(ctx context.Context, configuredKeyPath string) context.Context {
+	return context.WithValue(ctx, transparentSigningKey{}, configuredKeyPath)
 }
 
 func proofFrom(ctx context.Context, field string) string {
@@ -123,10 +160,24 @@ func (s *Service) IdentityEnforced() bool { return len(s.userPubKey) > 0 }
 
 // requireUserProof verifies proof for a user-authority action. No
 // configured key → claim mode, always allowed. Configured key →
-// valid signature required.
-func (s *Service) requireUserProof(action UserAction, proof string) error {
+// valid signature required; when proof is empty and ctx carries
+// transparent CLI signing, the domain-constructed action is signed
+// here (so resolved fields are bound) before verification.
+func (s *Service) requireUserProof(ctx context.Context, action UserAction, proof string) error {
 	if !s.IdentityEnforced() {
 		return nil
+	}
+	if strings.TrimSpace(proof) == "" && ctx != nil {
+		if keyPath, ok := ctx.Value(transparentSigningKey{}).(string); ok {
+			signed, err := SignIfKeyAvailable(keyPath, action)
+			if err != nil {
+				return &ErrAuthority{
+					Authority: "user", Actor: action.Actor,
+					Msg: fmt.Sprintf("identity: %s could not sign with the user private key: %v", action.Action, err),
+				}
+			}
+			proof = signed
+		}
 	}
 	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(proof))
 	if err != nil || len(raw) != ed25519.SignatureSize ||

@@ -310,8 +310,15 @@ func cmdSeedImport(root string, args []string) int {
 		return exitFail
 	}
 	defer st.Close()
-	svc := domain.New(st)
-	ctx := context.Background()
+	// Identity-enforced projects: unsigned seed import must not
+	// create/alter accepted user-authority decisions (domain guard);
+	// the human CLI signs transparently when the key is available.
+	svc, err := domain.NewForProject(st, abs)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "seed: %v\n", err)
+		return exitFail
+	}
+	ctx := userCtx(root)
 
 	for i := range doc.Links {
 		from, errFrom := resolveSeedEndpoint(doc.Links[i].From, doc.Links[i].FromID, "from")
