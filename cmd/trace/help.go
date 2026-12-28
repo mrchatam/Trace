@@ -88,7 +88,10 @@ Commands:
   context <task-id>     Rules-first context packet: governing rules,
                         linked provenance, decisions-first hits, impact
                         (json|markdown|both; no graph expansion)
-  gate --task <id> [--for edit|done|export] [--path <p>] [--session <id>]
+  gate [--task <id>] [--for edit|done|export] [--path <p>] [--changed]
+  hook pre-edit|post-edit   Editor hook (stdin JSON): rules before edit,
+                        deny on needs_review, auto-log after. No task needed
+  check --base <ref>    CI/PR check: needs_review / stale core rules fail
                         Gate check: task exists, not terminal (edit);
                         governing rules returned,
                         needs_review blocks, other sessions' overlapping
@@ -143,12 +146,15 @@ Commands:
                         (MCP + project enforcement rules .cursor/rules/trace-enforcement.mdc
                         + AGENTS.md block; print: MCP JSON stdout, rules hint stderr);
                         install claude [--write] (CONDITIONAL: needs .claude/ or
-                        CLAUDE.md; MCP + claude rules + AGENTS.md block);
+                        CLAUDE.md; repo-root .mcp.json with absolute binary +
+                        root, .claude/settings.json Pre/PostToolUse hooks,
+                        claude rules + AGENTS.md block);
                         install cursor-hook [--write] (CONDITIONAL: needs .cursor/;
-                        preToolUse hook → trace gate --for edit; TRACE_TASK_ID);
-                        uninstall <target>. Environment: TRACE_TASK_ID,
-                        TRACE_PROJECT_ROOT. Cursor print/--write keeps DF-22 reload tip;
-                        confirm with trace_version.
+                        hooks.json preToolUse/postToolUse/afterFileEdit →
+                        trace hook pre-edit/post-edit, task-optional);
+                        uninstall <target>. Environment: TRACE_TASK_ID
+                        (optional), TRACE_PROJECT_ROOT. Anything other than
+                        the 6 slim MCP tools means stale stdio — reload.
   decide "<title>" [--rule …] [--why …] [--parent <id>] [--layer N]
                         [--authority user|agent|provisional] [--applies-to <glob>]…
                         [--rel kind:<decision-id>]… [--by user[:name]|agent[:name]]

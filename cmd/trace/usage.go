@@ -85,8 +85,19 @@ Causal explanation for an entity (JSON).`,
 Rules-first packet: governing rules + pending proposals, task/goal,
 linked provenance (depth = causal hops), decisions-first hits, impact.
 No graph-expansion sections; use trace why / trace impact walk.`,
-	"gate": `usage: trace gate --task <ref> [--for edit|done|export] [--path <p>]…
-Gate check + governing rules as JSON. Exit 0 allowed, 1 blocked.`,
+	"gate": `usage: trace gate [--task <ref>] [--for edit|done|export] [--path <p>]… [--changed]
+Gate check + governing rules as JSON. Task optional when paths or
+--changed (git worktree diff + untracked) are given. Exit 0/1.`,
+	"hook": `usage: trace hook pre-edit|post-edit
+Editor hook entry (Claude Code / Cursor): reads hook JSON on stdin,
+extracts the edited path, injects governing rules before the edit
+(denies on needs_review) and auto-logs file.edited + observed files
+after it. No TRACE_TASK_ID needed. Wired by trace install
+claude/cursor-hook --write.`,
+	"check": `usage: trace check --base <ref> [--agents AGENTS.md] [--json]
+CI/PR governance check: governing rules + pending proposals for
+paths changed in <base>...HEAD. Exit 1 if a governing decision is
+needs_review or AGENTS.md core rules are stale.`,
 	"migrate": `usage: trace migrate status
 Report applied / embedded migration versions.`,
 	"migrate status": `usage: trace migrate status
@@ -104,7 +115,7 @@ Local .trace/access.token gate (TRACE_ACCESS_TOKEN).`,
   detect                     JSON list of targets (no writes)
   cursor [--write] [--bin <path>] [--mcp-json <path>]
   claude [--write] [--bin <path>]
-  cursor-hook [--write]      preToolUse hook → trace gate --for edit
+  cursor-hook [--write]      hooks.json pre/post → trace hook pre-edit/post-edit
   merge-driver [--write]     .gitattributes + git config for semantic graph.json merges
   uninstall <target> [--mcp-json <path>]
 Configures agent/MCP/hook snippets; does not put binaries on PATH.`,

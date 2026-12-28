@@ -11,6 +11,7 @@ import (
 	"github.com/mrchatam/Trace/internal/config"
 	"github.com/mrchatam/Trace/internal/domain"
 	"github.com/mrchatam/Trace/internal/gate"
+	"github.com/mrchatam/Trace/internal/gitcli"
 	"github.com/mrchatam/Trace/internal/store"
 )
 
@@ -70,7 +71,14 @@ func cmdTransition(root string, args []string) int {
 	toDone := strings.EqualFold(strings.TrimSpace(*to), store.WorkStateDone)
 	runGate, rejectOnFail := config.DoneGateAction(*enforce, load.Mode)
 	if toDone && runGate {
-		res, gateErr := gate.Evaluate(ctx, st, gate.Input{TaskID: *taskID, For: gate.ForDone})
+		// Done gate governs what actually changed (Phase 4), not
+		// only task-linked decisions. Git failure is loud, not
+		// silent: warn and fall back to task-scoped governance.
+		changedPaths, cerr := gitcli.WorktreeChangedPaths(ctx, abs)
+		if cerr != nil {
+			fmt.Fprintf(os.Stderr, "transition: warn: changed paths unavailable (%v); gate is task-scoped only\n", cerr)
+		}
+		res, gateErr := gate.Evaluate(ctx, st, gate.Input{TaskID: *taskID, For: gate.ForDone, Paths: changedPaths})
 		allowed, violations := res.Allowed, res.Violations
 		if gateErr != nil {
 			fmt.Fprintf(os.Stderr, "transition: gate: %v\n", gateErr)

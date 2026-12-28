@@ -75,6 +75,10 @@ func run(args []string) int {
 		return exitUsage
 	case "gate":
 		return cmdGate(root, cmdArgs)
+	case "hook":
+		return cmdHook(root, cmdArgs)
+	case "check":
+		return cmdCheck(root, cmdArgs)
 	case "migrate":
 		return cmdMigrate(root, cmdArgs)
 	case "backup":

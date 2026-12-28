@@ -1,0 +1,220 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+
+	"github.com/mrchatam/Trace/internal/domain"
+	"github.com/mrchatam/Trace/internal/gitcli"
+	"github.com/mrchatam/Trace/internal/store"
+)
+
+// trace check --base <ref> — CI/PR governance check (Phase 4).
+//
+// Changed paths come from `git diff --name-only <base>...HEAD`.
+// Governing accepted decisions for those paths are evaluated:
+// exit 1 when any governing decision is needs_review (stale
+// governance a PR must not merge under) or the AGENTS.md core-rules
+// block is stale; pending proposals touching changed paths are
+// reported, not failed (current rule still binds). The summary is
+// PR-comment sized: changed count, governing rules, pending
+// proposals, failures with remedies.
+//
+// In CI there is no .trace/trace.db (gitignored); the committed
+// trace/graph.json seed is imported into a throwaway store for
+// evaluation only. That import cannot alter the real store, so the
+// Phase 2 unsigned-import guard is not weakened: identity checks
+// guard writes to a project's own store, this is a read of the
+// committed seed. Locally, an existing store is read read-only.
+
+func cmdCheck(root string, args []string) int {
+	return runCheck(root, args, os.Stdout)
+}
+
+func runCheck(root string, args []string, stdout io.Writer) int {
+	fs := flag.NewFlagSet("check", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	base := fs.String("base", "", "base ref to diff against HEAD (required), e.g. origin/main")
+	agents := fs.String("agents", "AGENTS.md", "AGENTS.md path for the core-rules stale check")
+	asJSON := fs.Bool("json", false, "emit JSON summary")
+	if err := fs.Parse(args); err != nil {
+		return exitUsage
+	}
+	if *base == "" || fs.NArg() != 0 {
+		fmt.Fprintf(os.Stderr, "usage: trace check --base <ref> [--agents <path>] [--json]\n")
+		return exitUsage
+	}
+	abs, err := resolveRoot(root)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "check: %v\n", err)
+		return exitFail
+	}
+	ctx := context.Background()
+	changed, err := gitcli.ChangedPaths(ctx, abs, *base)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "check: diff %s...HEAD: %v\n", *base, err)
+		return exitFail
+	}
+
+	st, cleanup, err := openCheckStore(abs)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "check: %v\n", err)
+		return exitFail
+	}
+	defer cleanup()
+	defer st.Close()
+	svc := domain.New(st)
+
+	governing := map[string]domain.DecisionView{}
+	pending := map[string]domain.DecisionView{}
+	for _, path := range changed {
+		rr, err := svc.RulesFor(ctx, path, "")
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "check: rules for %s: %v\n", path, err)
+			return exitFail
+		}
+		for _, r := range rr.Rules {
+			governing[r.ID] = r
+		}
+		for _, p := range rr.Pending {
+			pending[p.ID] = p
+		}
+	}
+	rules := sortedViews(governing)
+	proposals := sortedViews(pending)
+
+	var failures []string
+	for _, r := range rules {
+		if r.NeedsReview {
+			label := decisionLabelCLI(r)
+			failures = append(failures, fmt.Sprintf(
+				"governing decision %s (%s) is needs_review — re-check against its ancestors, then `trace decisions reconfirm %s` (or supersede with recorded why)",
+				label, r.Title, label))
+		}
+	}
+
+	coreStale := false
+	coreRules, err := svc.CoreRules(ctx)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "check: core rules: %v\n", err)
+		return exitFail
+	}
+	agentsPath := *agents
+	if !filepath.IsAbs(agentsPath) {
+		agentsPath = filepath.Join(abs, agentsPath)
+	}
+	if existing, err := os.ReadFile(agentsPath); err == nil {
+		if string(existing) != domain.SpliceCoreRules(string(existing), domain.RenderCoreRules(coreRules)) {
+			coreStale = true
+			failures = append(failures, fmt.Sprintf(
+				"%s core-rules block is stale or missing — run: trace rules --core --write", *agents))
+		}
+	} else if len(coreRules) > 0 {
+		coreStale = true
+		failures = append(failures, fmt.Sprintf(
+			"%s missing but %d core rules exist — run: trace rules --core --write", *agents, len(coreRules)))
+	}
+
+	ok := len(failures) == 0
+	if *asJSON {
+		_ = json.NewEncoder(stdout).Encode(map[string]any{
+			"ok": ok, "base": *base, "changed_paths": changed,
+			"governing_rules": rules, "pending_proposals": proposals,
+			"core_rules_stale": coreStale, "failures": failures,
+		})
+	} else {
+		fmt.Fprintf(stdout, "trace check --base %s: %d changed path(s), %d governing decision(s), %d pending proposal(s)\n",
+			*base, len(changed), len(rules), len(proposals))
+		for _, r := range rules {
+			mark := ""
+			if r.NeedsReview {
+				mark = " [needs_review]"
+			}
+			fmt.Fprintf(stdout, "  rule %s %s (layer %d, authority=%s)%s\n",
+				decisionLabelCLI(r), r.Title, r.Layer, r.ChangeAuthority, mark)
+		}
+		for _, p := range proposals {
+			fmt.Fprintf(stdout, "  pending proposal %s (%s): current rule still binds until accepted\n",
+				decisionLabelCLI(p), p.Title)
+		}
+		for _, f := range failures {
+			fmt.Fprintf(stdout, "  FAIL: %s\n", f)
+		}
+		if ok {
+			fmt.Fprintln(stdout, "trace check: OK")
+		} else {
+			fmt.Fprintln(stdout, "trace check: FAILED")
+		}
+	}
+	if !ok {
+		return exitGateBlocked
+	}
+	return exitOK
+}
+
+func decisionLabelCLI(v domain.DecisionView) string {
+	if v.ShortID != "" {
+		return v.ShortID
+	}
+	return v.ID
+}
+
+func sortedViews(m map[string]domain.DecisionView) []domain.DecisionView {
+	out := make([]domain.DecisionView, 0, len(m))
+	for _, v := range m {
+		out = append(out, v)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Layer != out[j].Layer {
+			return out[i].Layer < out[j].Layer
+		}
+		return decisionLabelCLI(out[i]) < decisionLabelCLI(out[j])
+	})
+	return out
+}
+
+// openCheckStore reads the project store read-only when present;
+// otherwise (CI) imports the committed trace/graph.json seed into a
+// throwaway store. Cleanup removes the throwaway directory.
+func openCheckStore(abs string) (*store.Store, func(), error) {
+	noop := func() {}
+	st, err := store.OpenReadOnly(abs)
+	if err == nil {
+		return st, noop, nil
+	}
+	if !errors.Is(err, store.ErrNotInitialized) {
+		return nil, noop, err
+	}
+	seedPath := filepath.Join(abs, "trace", "graph.json")
+	raw, err := os.ReadFile(seedPath)
+	if err != nil {
+		return nil, noop, fmt.Errorf("no store and no seed at trace/graph.json: %w", err)
+	}
+	var doc domain.SeedDocument
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil, noop, fmt.Errorf("parse trace/graph.json: %w", err)
+	}
+	tmp, err := os.MkdirTemp("", "trace-check-*")
+	if err != nil {
+		return nil, noop, err
+	}
+	cleanup := func() { _ = os.RemoveAll(tmp) }
+	st, err = store.Open(tmp)
+	if err != nil {
+		cleanup()
+		return nil, noop, err
+	}
+	if _, err := domain.New(st).ImportSeedDocument(context.Background(), doc); err != nil {
+		st.Close()
+		cleanup()
+		return nil, noop, fmt.Errorf("import trace/graph.json: %w", err)
+	}
+	return st, cleanup, nil
+}

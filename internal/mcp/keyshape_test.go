@@ -59,47 +59,29 @@ func TestNoToolResponseKeyContainsUppercase(t *testing.T) {
 		tool string
 		call func() (any, any, error)
 	}{
-		{"trace_version", func() (any, any, error) {
-			return tracemcp.CallVersion(srv, ctx, tracemcp.VersionInput{})
+		{"trace_rules", func() (any, any, error) {
+			return tracemcp.CallRules(srv, ctx, tracemcp.RulesInput{Path: "pkg/keyshape.go"})
 		}},
-		{"trace_tasks", func() (any, any, error) {
-			return tracemcp.CallTasks(srv, ctx, tracemcp.TasksInput{})
-		}},
-		{"trace_tasks filtered", func() (any, any, error) {
-			return tracemcp.CallTasks(srv, ctx, tracemcp.TasksInput{WorkState: "PENDING"})
-		}},
-		{"trace_search", func() (any, any, error) {
-			return tracemcp.CallSearch(srv, ctx, tracemcp.SearchInput{Query: "keyshape"})
-		}},
-		{"trace_search ops", func() (any, any, error) {
-			return tracemcp.CallSearch(srv, ctx, tracemcp.SearchInput{
-				Query: "keyshape OR plan", Matcher: "ops",
-			})
-		}},
-		{"trace_why", func() (any, any, error) {
-			return tracemcp.CallWhy(srv, ctx, tracemcp.WhyInput{
-				EntityType: "task", ID: fx.taskIDs[0],
-			})
-		}},
-		{"trace_impact walk", func() (any, any, error) {
-			return tracemcp.CallImpact(srv, ctx, tracemcp.ImpactInput{
-				Action: "walk", Seeds: []string{"file:pkg/keyshape.go"},
-			})
-		}},
-		{"trace_link api-contract", func() (any, any, error) {
-			return tracemcp.CallLink(srv, ctx, tracemcp.LinkInput{
-				Rel: "api-contract", From: fx.taskIDs[0], To: fx.taskIDs[1],
-			})
-		}},
-		{"trace_link scope-member", func() (any, any, error) {
-			return tracemcp.CallLink(srv, ctx, tracemcp.LinkInput{
-				Rel: "scope-member", From: fx.taskIDs[0], To: fx.scopeID,
-			})
+		{"trace_decide tree", func() (any, any, error) {
+			return tracemcp.CallDecide(srv, ctx, tracemcp.DecideInput{Action: "tree"})
 		}},
 		{"trace_gate", func() (any, any, error) {
-			return tracemcp.CallGate(srv, ctx, tracemcp.GateInput{
-				TaskID: fx.taskIDs[0], For: "edit",
-			})
+			return tracemcp.CallGate(srv, ctx, tracemcp.GateInput{TaskID: fx.taskIDs[0], For: "edit"})
+		}},
+		{"trace_gate path-only", func() (any, any, error) {
+			return tracemcp.CallGate(srv, ctx, tracemcp.GateInput{For: "edit", Paths: []string{"pkg/keyshape.go"}})
+		}},
+		{"trace_why", func() (any, any, error) {
+			return tracemcp.CallWhy(srv, ctx, tracemcp.WhyInput{EntityType: "task", ID: fx.taskIDs[0]})
+		}},
+		{"trace_why search", func() (any, any, error) {
+			return tracemcp.CallWhy(srv, ctx, tracemcp.WhyInput{Action: "search", Query: "keyshape"})
+		}},
+		{"trace_why stale", func() (any, any, error) {
+			return tracemcp.CallWhy(srv, ctx, tracemcp.WhyInput{Action: "stale"})
+		}},
+		{"trace_timeline list", func() (any, any, error) {
+			return tracemcp.CallTimeline(srv, ctx, tracemcp.TimelineInput{Action: "list"})
 		}},
 	}
 
@@ -131,8 +113,16 @@ func seedKeyShapeFixture(t *testing.T, dir string) keyShapeFixture {
 	svc := domain.New(st)
 	ctx := context.Background()
 
-	// A goal and task for the tool sweep.
-	goalID, taskID := seedMCPGoalTaskPlan(t, st)
+	goal, err := svc.CreateGoal(ctx, domain.GoalInput{Title: "keyshape goal"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	goalID := goal.ID
+	task, err := svc.CreateTask(ctx, domain.TaskInput{Title: "keyshape task", GoalID: &goalID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskID := task.ID
 
 	// A second task, so api-contract (task -> task) has two real endpoints.
 	second, err := svc.CreateTask(ctx, domain.TaskInput{
@@ -142,7 +132,7 @@ func seedKeyShapeFixture(t *testing.T, dir string) keyShapeFixture {
 		t.Fatal(err)
 	}
 
-	// An indexed file, so trace_impact walk resolves its seed.
+	// An indexed file, so search resolves a code hit.
 	if _, err := st.UpsertFile("pkg/keyshape.go", "hash-keyshape", nil); err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +140,7 @@ func seedKeyShapeFixture(t *testing.T, dir string) keyShapeFixture {
 		t.Fatal(err)
 	}
 
-	// A scope, so scope-member (any entity -> scope) has a real endpoint.
+	// A scope row for shape coverage.
 	scope, err := svc.CreateScope(ctx, domain.ScopeInput{Slug: "keyshape-scope", Title: "keyshape scope", Kind: "feature"})
 	if err != nil {
 		t.Fatal(err)

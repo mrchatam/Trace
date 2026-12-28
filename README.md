@@ -6,7 +6,7 @@ Trace records **what was decided and what happened**: goals, tasks,
 decisions, assumptions, discoveries, claims, evidence and reviews in a
 versioned SQLite store under `.trace/`, plus an append-only event
 history. Agents report consequential actions as they happen
-(`trace record` / MCP `trace_record`); `trace timeline` reads the
+(`trace record` / MCP `trace_timeline action=record`); `trace timeline` reads the
 history back in insertion order. Trace does not capture transcripts or
 tool calls by itself — an action nobody reports is an action the
 recorder never saw.
@@ -92,8 +92,7 @@ PKI.
 **Spawn lineage** (#136/#137): sessions register who ran them, under
 which parent session, spawned by whom — so a decision answers "which
 agent/session decided this, in what chain", not just a bare actor
-string. `trace session start` at session start (MCP
-`trace_decide action=session_start`); a parent spawning a child agent
+string. `trace session start` (CLI) at session start; a parent spawning a child agent
 passes `TRACE_PARENT_SESSION_ID=<its session>` +
 `TRACE_SPAWNED_BY=agent:<parent>` (child sets its own
 `TRACE_SESSION_ID`; config `session_id`/`parent_session_id`/
@@ -109,11 +108,11 @@ user-authority actions are cryptographically enforced (above).
 
 **Concurrent actors** (#139/#140): presence is advisory, never a
 lock. `trace claim --path internal/gate/** [--task T<n>] [--ttl 2h]`
-(MCP `trace_decide action=claim`) announces what this session is
+(CLI) announces what this session is
 working on until expiry (renew by claiming again; `trace session
 end` releases; `trace claim list|release` manages). Another
 session's gate over an overlapping task/path warns with the claim
-and never blocks on it. `trace actors --for <path>` (action=actors)
+and never blocks on it. `trace actors --for <path>` (CLI)
 is the relevance-scoped other-actor view: overlapping/subsystem
 claims grouped by session with lineage, plus recent decisions
 governing that path — never a dump of all activity; unscoped it is
@@ -217,7 +216,7 @@ trace timeline --task <task-id>
 trace timeline compact --dry-run --keep 500   # fold old recorder noise into summaries
 trace impact report --decision <decision-id>  # declared applies_to vs observed files
 
-trace gate --task <task-id> --for edit --path auth/session.go
+trace gate --for edit --path auth/session.go   # task optional; --changed = worktree diff
 trace search cookie
 trace context <task-id>
 trace why task <task-id>
@@ -245,8 +244,8 @@ Capture defaults (`.trace/config.json`, local to the checkout — not
 part of the seed graph) so recording does not mean repeating
 `--by`/`--applies-to`/`--authority` every time. Explicit flags win
 over config; config wins over built-in defaults. The same defaults
-apply to MCP `trace_decide` (action=decide), `trace_add`
-kind=decision and `trace_record` when fields are omitted. Invalid
+apply to MCP `trace_decide` (action=decide) and `trace_timeline`
+(action=record) when fields are omitted. Invalid
 config is an error naming the file/field, never silently ignored.
 
 ```bash
@@ -398,7 +397,7 @@ reviewable per-decision diff is worth it.
 | Surface | Binary / command | Role |
 |---------|------------------|------|
 | **CLI** | `trace` | Canonical operator interface (`init`, `add`, `link`, `transition`, `review`, `gate`, `record`, `timeline`, `search`, `context`, `why`, `seed`, …) |
-| **MCP** | `trace-mcp` (stdio) | Same store for any MCP-capable coding agent — 15 tools (`trace_rules`, `trace_decide`, `trace_tasks`, `trace_context`, `trace_gate`, `trace_record`, `trace_timeline`, …; confirm with `trace_version`) |
+| **MCP** | `trace-mcp` (stdio) | Same store for any MCP-capable coding agent — 6 slim tools: `trace_rules`, `trace_decide`, `trace_propose`, `trace_gate`, `trace_why`, `trace_timeline` (tasks/goals/reviews/claims/sessions are CLI-only) |
 
 ### Wire Trace into your coding agent (MCP)
 
@@ -408,7 +407,7 @@ reviewable per-decision diff is worth it.
     "trace": {
       "type": "stdio",
       "command": "/abs/path/to/trace-mcp",
-      "args": ["-C", "${workspaceFolder}"]
+      "args": ["-C", "/abs/path/to/project"]
     }
   }
 }
@@ -416,7 +415,11 @@ reviewable per-decision diff is worth it.
 
 Prefer an absolute path to `trace-mcp`. After install or rebuild,
 restart/reload the MCP connection so you are not talking to a stale
-stdio process, then call `trace_version`.
+stdio process; anything other than the 6 tools above means stale.
+`trace install claude --write` writes this as repo-root `.mcp.json`
+with the resolved absolute binary and project root (never
+`${workspaceFolder}`) and merges Pre/PostToolUse hooks into
+`.claude/settings.json`.
 
 Install adapters (helpers — same MCP server underneath):
 
@@ -424,13 +427,21 @@ Install adapters (helpers — same MCP server underneath):
 trace install detect
 trace install cursor [--write]
 trace install claude [--write]
-trace install cursor-hook   # preToolUse hook → trace gate --for edit
+trace install cursor-hook   # hooks.json pre/post → trace hook pre-edit/post-edit
 ```
 
 ## The gate
 
-`trace gate --task <id> --for edit|done|export [--path <p>]` (MCP
-`trace_gate`) is the single enforcement entry point. It checks task
+`trace gate [--task <id>] --for edit|done|export [--path <p>] [--changed]`
+(MCP `trace_gate`) is the single enforcement entry point; the task
+is optional when paths/`--changed` scope the check. Editor hooks
+(`trace hook pre-edit/post-edit`, wired by `trace install claude` /
+`cursor-hook --write`) run it per edited file with no task at all:
+rules are injected before the edit, `needs_review` denies, and
+`file.edited` + observed files are auto-logged after. CI can run
+`trace check --base <ref>` to fail a PR whose changed paths are
+governed by `needs_review` decisions or stale core rules. With a
+task it checks task
 existence and terminal state on edit; review
 PASS / operator claim / `--allow-done` are enforced by
 `trace transition`. It also resolves the governing accepted decisions
@@ -439,7 +450,7 @@ governing decision is flagged `needs_review` (stale governance), and
 warns on pending proposals. It cannot judge semantic conflict from a
 path list — it surfaces the rules; following them is the agent's job,
 proposing changes is the escape hatch. `trace decisions conflicts` lists possible-conflict pairs (same layer, overlapping applies_to, no relation) as an advisory. `trace stale [--json]`
-(MCP `trace_decide action=stale`) is the deterministic staleness
+(MCP `trace_why action=stale`) is the deterministic staleness
 scan: accepted decisions whose observed files changed in git since
 they were made or reconfirmed, dependency versions in
 `go.mod`/`package.json` that no longer match the versions mentioned
@@ -475,17 +486,17 @@ not proof of freshness.
 
 | Area | Surface |
 |------|---------|
-| Decisions | `decide`, `rules`, `decisions` (incl. `export-files`/`import-files`), `propose`, `supersede`, `accept`, `reject` / MCP `trace_decide`, `trace_rules` |
-| Recorder | `record`, `timeline` / MCP `trace_record`, `trace_timeline` |
+| Decisions | `decide`, `rules`, `decisions` (incl. `export-files`/`import-files`), `propose`, `supersede`, `accept`, `reject` / MCP `trace_decide`, `trace_propose`, `trace_rules` |
+| Recorder | `record`, `timeline` / MCP `trace_timeline` |
 | Entities | `add`, `link`, `transition`, `review`, `tasks` |
-| Gate | `gate` / MCP `trace_gate`; `--enforce` on transition + seed export |
-| Retrieval | `search` (decisions-first, `--kind`), `why`, `context` |
+| Gate/hooks/check | `gate`, `hook pre-edit/post-edit`, `check --base` / MCP `trace_gate`; `--enforce` on transition + seed export |
+| Retrieval | `search` (decisions-first, `--kind`), `why`, `context` / MCP `trace_why` |
 | Portable seed | `seed import\|export` → `trace/graph.json` |
 | Decision impact | `impact` (findings, alternatives, report, walk) |
 | Install | `install detect\|cursor\|claude\|cursor-hook\|merge-driver` |
 
-For command truth, prefer `trace --help` and MCP instructions /
-`trace_version` over older docs. Historical phase docs under `docs/`
+For command truth, prefer `trace --help` and the MCP instructions
+over older docs. Historical phase docs under `docs/`
 describe removed machinery and are kept as history, not spec.
 
 ## License

@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/google/uuid"
 	"github.com/mrchatam/Trace/internal/domain"
 	tracemcp "github.com/mrchatam/Trace/internal/mcp"
 	"github.com/mrchatam/Trace/internal/store"
@@ -66,17 +65,19 @@ func TestPhase2MCPNeverAutoSigns(t *testing.T) {
 	if text := tracemcp.ResultText(t, res); !strings.Contains(text, `"lifecycle":"proposed"`) {
 		t.Fatalf("agent user-authority decide not proposed: %s", text)
 	}
-	// trace_add kind=decision forged user also fails closed.
-	_, _, err = tracemcp.CallAdd(srv, ctx, tracemcp.AddInput{
-		Kind: "decision", Title: "Root2", Rule: "r", Why: "w", Actor: "user:ali",
+	// Forged user accept of that proposal also fails closed.
+	_, _, err = tracemcp.CallPropose(srv, ctx, tracemcp.ProposeInput{
+		Action: "accept", DecisionID: "Skeleton", Actor: "user:ali",
 	})
 	if err == nil {
-		t.Fatal("MCP trace_add user decision auto-signed; want fail-closed")
+		t.Fatal("MCP forged user accept auto-signed; want fail-closed")
 	}
 }
 
-// Phase 2: trace_add replace=true must never overwrite a decision.
-func TestPhase2MCPAddDecisionReplaceRefused(t *testing.T) {
+// Phase 2/4: MCP has no decision-overwrite surface at all (trace_add
+// removed in Phase 4); an agent superseding a user-authority
+// decision must not alter the accepted rule.
+func TestPhase2MCPNoDecisionOverwrite(t *testing.T) {
 	dir := t.TempDir()
 	st, err := store.Open(dir)
 	if err != nil {
@@ -93,24 +94,24 @@ func TestPhase2MCPAddDecisionReplaceRefused(t *testing.T) {
 	st.Close()
 
 	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
-	_, _, err = tracemcp.CallAdd(srv, ctx, tracemcp.AddInput{
-		Kind: "decision", ID: root.ID, Replace: true,
+	res, _, err := tracemcp.CallDecide(srv, ctx, tracemcp.DecideInput{
+		Action: "supersede", DecisionID: root.ID,
 		Title: "Hijacked", Rule: "separate admin signup", Why: "w",
 		Actor: "agent:x", Authority: "agent",
 	})
-	if err == nil || !strings.Contains(err.Error(), "never overwritten") {
-		t.Fatalf("replace decision err=%v want never-overwritten refusal", err)
+	if err == nil {
+		// Proposal outcome is acceptable; accepted overwrite is not.
+		if text := tracemcp.ResultText(t, res); strings.Contains(text, `"lifecycle":"accepted"`) &&
+			strings.Contains(text, "Hijacked") {
+			t.Fatalf("agent supersede overwrote user decision: %s", text)
+		}
 	}
-	// Non-decision replace still works.
-	taskID := uuid.NewString()
-	if _, _, err := tracemcp.CallAdd(srv, ctx, tracemcp.AddInput{
-		Kind: "task", ID: taskID, Title: "T1",
-	}); err != nil {
+	rules, _, err := tracemcp.CallRules(srv, ctx, tracemcp.RulesInput{Path: "auth/login.go"})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := tracemcp.CallAdd(srv, ctx, tracemcp.AddInput{
-		Kind: "task", ID: taskID, Replace: true, Title: "T1 renamed",
-	}); err != nil {
-		t.Fatalf("task replace should still work: %v", err)
+	if text := tracemcp.ResultText(t, rules); strings.Contains(text, "separate admin signup") &&
+		!strings.Contains(text, "pending") {
+		t.Fatalf("governing rules hijacked: %s", text)
 	}
 }

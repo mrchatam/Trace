@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -12,59 +11,85 @@ import (
 	"github.com/mrchatam/Trace/internal/domain"
 )
 
-// DecideInput mirrors `trace decide|propose|supersede|accept|reject` and
-// `trace decisions` (action=tree). Actor is a claimed string, not verified
-// identity: "user"/"user:<name>" claims the user, anything else is an agent.
+// DecideInput: trace_decide actions decide|supersede|retire|
+// relayer|reconfirm|relate|unrelate|retype|tree (Phase 4 slim;
+// propose/accept/reject moved to trace_propose, stale to
+// trace_why, sessions/claims to the CLI).
 type DecideInput struct {
-	Project         string          `json:"project,omitempty" jsonschema:"optional project root override"`
-	Action          string          `json:"action" jsonschema:"decide|propose|supersede|accept|reject|reconfirm|retire|relayer|relate|unrelate|retype|tree|stale|lineage|session_start|session_end|session_show|claim|claim_release|claims|actors"`
-	DecisionID      string          `json:"decision_id,omitempty" jsonschema:"target decision (propose/supersede) or proposal (accept/reject/reconfirm); ref: short id D<n>, UUID, UUID prefix >=6 chars, or exact title"`
-	Title           string          `json:"title,omitempty" jsonschema:"decision title (decide; successor title for propose/supersede)"`
-	Rule            string          `json:"rule,omitempty" jsonschema:"enforceable rule statement"`
-	Why             string          `json:"why,omitempty" jsonschema:"rationale; required for propose/supersede"`
-	Trigger         string          `json:"trigger,omitempty" jsonschema:"change trigger e.g. new_evidence|changed_requirement|better_judgement"`
-	ParentID        string          `json:"parent_id,omitempty" jsonschema:"parent decision ref this refines: short id D<n>, UUID, UUID prefix >=6 chars, or exact title"`
-	Relations       []RelationInput `json:"relations,omitempty" jsonschema:"typed relations from the new decision (action=decide): [{kind: refines|constrains|depends_on|conflicts_with|supersedes, to_id: decision ref}]"`
-	Layer           *float64        `json:"layer,omitempty" jsonschema:"layer (default parent+1 or 0)"`
-	Authority       string          `json:"authority,omitempty" jsonschema:"user|agent|provisional (default: .trace/config.json default_authority, else user decider=user at any layer; agent decider layer0=user, deeper=agent)"`
-	AppliesTo       []string        `json:"applies_to,omitempty" jsonschema:"path globs this decision governs, e.g. auth/** (default: .trace/config.json default_applies_to)"`
-	Model           string          `json:"model,omitempty" jsonschema:"model/agent provenance (default: config default_model)"`
-	Confidence      *float64        `json:"confidence,omitempty" jsonschema:"provenance confidence 0..1"`
-	SessionID       string          `json:"session_id,omitempty" jsonschema:"session lineage id (default TRACE_SESSION_ID/config); lineage/session_show target"`
-	ParentSessionID string          `json:"parent_session_id,omitempty" jsonschema:"parent session id (spawn lineage)"`
-	SpawnedBy       string          `json:"spawned_by,omitempty" jsonschema:"actor that spawned this session"`
-	Actor           string          `json:"actor,omitempty" jsonschema:"claimed actor: user[:name] | agent[:name] (default: .trace/config.json actor)"`
-	Propose         bool            `json:"propose,omitempty" jsonschema:"record as proposal instead of accepted (action=decide)"`
-	TaskID          string          `json:"task_id,omitempty" jsonschema:"task ref (action=claim|actors)"`
-	Path            string          `json:"path,omitempty" jsonschema:"project-relative path or glob (action=claim: claimed path; action=actors: relevance scope)"`
-	ClaimID         string          `json:"claim_id,omitempty" jsonschema:"actor claim id (action=claim_release)"`
-	Note            string          `json:"note,omitempty" jsonschema:"claim note for other actors (action=claim)"`
-	TTLMinutes      *float64        `json:"ttl_minutes,omitempty" jsonschema:"claim lifetime minutes (action=claim; default 120, max 10080)"`
-	SinceHours      *float64        `json:"since_hours,omitempty" jsonschema:"recent-decisions window hours (action=actors; default 168)"`
-	Proof           string          `json:"proof,omitempty" jsonschema:"base64 ed25519 user signature for user-authority actions when identity is enforced (user_public_key configured); MCP never auto-signs — without a valid caller proof, user-authority actions fail closed or become proposals"`
+	Project    string          `json:"project,omitempty" jsonschema:"project root override"`
+	Action     string          `json:"action" jsonschema:"decide|supersede|retire|relayer|reconfirm|relate|unrelate|retype|tree"`
+	DecisionID string          `json:"decision_id,omitempty" jsonschema:"target decision ref"`
+	Title      string          `json:"title,omitempty" jsonschema:"decision/successor title"`
+	Rule       string          `json:"rule,omitempty" jsonschema:"enforceable rule statement"`
+	Why        string          `json:"why,omitempty" jsonschema:"rationale (required: supersede/retire/relayer)"`
+	Trigger    string          `json:"trigger,omitempty" jsonschema:"change trigger"`
+	ParentID   string          `json:"parent_id,omitempty" jsonschema:"parent decision ref"`
+	Relations  []RelationInput `json:"relations,omitempty" jsonschema:"typed edges [{kind,to_id}]"`
+	Layer      *float64        `json:"layer,omitempty" jsonschema:"layer (default parent+1 or 0)"`
+	Authority  string          `json:"authority,omitempty" jsonschema:"user|agent|provisional"`
+	AppliesTo  []string        `json:"applies_to,omitempty" jsonschema:"path globs governed"`
+	Model      string          `json:"model,omitempty" jsonschema:"model provenance"`
+	Confidence *float64        `json:"confidence,omitempty" jsonschema:"confidence 0..1"`
+	Actor      string          `json:"actor,omitempty" jsonschema:"claimed actor user[:name]|agent[:name]"`
+	SessionID  string          `json:"session_id,omitempty" jsonschema:"session lineage id"`
+	Proof      string          `json:"proof,omitempty" jsonschema:"ed25519 user signature; MCP never auto-signs"`
 }
 
-// RelationInput is one typed decision->decision edge (trace_decide).
+// RelationInput is one typed decision->decision edge.
 type RelationInput struct {
-	Kind     string `json:"kind" jsonschema:"refines|constrains|depends_on|conflicts_with|supersedes (new kind for retype)"`
-	FromKind string `json:"from_kind,omitempty" jsonschema:"old kind (action=retype)"`
-	ToID     string `json:"to_id" jsonschema:"target decision ref: short id D<n>, UUID, UUID prefix >=6 chars, or exact title"`
+	Kind     string `json:"kind" jsonschema:"refines|constrains|depends_on|conflicts_with|supersedes"`
+	FromKind string `json:"from_kind,omitempty" jsonschema:"old kind (retype)"`
+	ToID     string `json:"to_id" jsonschema:"target decision ref"`
 }
 
-func (s *Server) toolDecide(ctx context.Context, _ *sdkmcp.CallToolRequest, in DecideInput) (*sdkmcp.CallToolResult, any, error) {
-	abs, st, err := s.openStore(in.Project)
+// ProposeInput: trace_propose actions propose|accept|reject.
+type ProposeInput struct {
+	Project    string   `json:"project,omitempty" jsonschema:"project root override"`
+	Action     string   `json:"action" jsonschema:"propose|accept|reject"`
+	DecisionID string   `json:"decision_id" jsonschema:"decision/proposal ref"`
+	Title      string   `json:"title,omitempty" jsonschema:"successor title (propose)"`
+	Rule       string   `json:"rule,omitempty" jsonschema:"successor rule (propose)"`
+	Why        string   `json:"why,omitempty" jsonschema:"rationale (required: propose)"`
+	Trigger    string   `json:"trigger,omitempty" jsonschema:"change trigger"`
+	Authority  string   `json:"authority,omitempty" jsonschema:"user|agent|provisional"`
+	AppliesTo  []string `json:"applies_to,omitempty" jsonschema:"path globs governed"`
+	Model      string   `json:"model,omitempty" jsonschema:"model provenance"`
+	Confidence *float64 `json:"confidence,omitempty" jsonschema:"confidence 0..1"`
+	Actor      string   `json:"actor,omitempty" jsonschema:"claimed actor user[:name]|agent[:name]"`
+	Proof      string   `json:"proof,omitempty" jsonschema:"ed25519 user signature; MCP never auto-signs"`
+}
+
+// openGovernance opens a writer store + project service with the
+// caller proof in ctx. MCP never auto-signs (Phase 2): a user key
+// on this host must not mint user authority for an agent caller.
+func (s *Server) openGovernance(project, proof string) (string, *domain.Service, func(), error) {
+	abs, st, err := s.openStore(project)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	svc, err := domain.NewForProject(st, abs)
+	if err != nil {
+		st.Close()
+		return "", nil, nil, err
+	}
+	_ = proof
+	return abs, svc, func() { st.Close() }, nil
+}
+
+func marshalOut(out any) (*sdkmcp.CallToolResult, any, error) {
+	b, err := json.Marshal(out)
 	if err != nil {
 		return nil, nil, err
 	}
-	defer st.Close()
-	svc, err := domain.NewForProject(st, abs)
+	return textResult(string(b)), nil, nil
+}
+
+func (s *Server) toolDecide(ctx context.Context, _ *sdkmcp.CallToolRequest, in DecideInput) (*sdkmcp.CallToolResult, any, error) {
+	abs, svc, closeStore, err := s.openGovernance(in.Project, in.Proof)
 	if err != nil {
 		return nil, nil, fmt.Errorf("trace_decide: %w", err)
 	}
-	// MCP never auto-signs: trace-mcp represents an agent caller, so
-	// a user private key merely existing on this host must not mint
-	// user authority. Only an explicit caller-supplied proof counts;
-	// without one, user-authority actions fail closed or propose.
+	defer closeStore()
 	ctx = domain.WithUserProof(ctx, in.Proof)
 
 	var out any
@@ -79,19 +104,12 @@ func (s *Server) toolDecide(ctx context.Context, _ *sdkmcp.CallToolRequest, in D
 			in.Model = cfg.DefaultModel
 		}
 		ident := cfg.ResolveSessionIdentity()
-		if in.SessionID == "" {
-			in.SessionID = ident.SessionID
-		}
-		if in.ParentSessionID == "" {
-			in.ParentSessionID = ident.ParentSessionID
-		}
-		if in.SpawnedBy == "" {
-			in.SpawnedBy = ident.SpawnedBy
-		}
 		di := domain.DecideInput{
 			Title: in.Title, Rule: in.Rule, Why: in.Why, ParentID: in.ParentID,
-			Authority: in.Authority, AppliesTo: in.AppliesTo, Actor: in.Actor, Model: in.Model, Confidence: in.Confidence, Propose: in.Propose, SessionID: in.SessionID, ParentSessionID: in.ParentSessionID, SpawnedBy: in.SpawnedBy,
-			Proof: in.Proof,
+			Authority: in.Authority, AppliesTo: in.AppliesTo, Actor: in.Actor,
+			Model: in.Model, Confidence: in.Confidence, Proof: in.Proof,
+			SessionID:       firstNonEmpty(in.SessionID, ident.SessionID),
+			ParentSessionID: ident.ParentSessionID, SpawnedBy: ident.SpawnedBy,
 		}
 		if in.Layer != nil {
 			layer := int(*in.Layer)
@@ -105,34 +123,8 @@ func (s *Server) toolDecide(ctx context.Context, _ *sdkmcp.CallToolRequest, in D
 			return nil, nil, wrapToolErr("trace_decide", err)
 		}
 		out = map[string]any{"ok": true, "decision": v}
-	case "propose", "supersede":
-		ci := domain.ChangeInput{
-			DecisionID: in.DecisionID, Title: in.Title, Rule: in.Rule, Why: in.Why,
-			Trigger: in.Trigger, Authority: in.Authority, Actor: in.Actor, Model: in.Model, Confidence: in.Confidence, SessionID: in.SessionID, ParentSessionID: in.ParentSessionID, SpawnedBy: in.SpawnedBy,
-			Proof: in.Proof,
-		}
-		if in.AppliesTo != nil {
-			ci.AppliesTo = in.AppliesTo
-		}
-		var v domain.DecisionView
-		var err error
-		if in.Action == "propose" {
-			v, err = svc.ProposeChange(ctx, ci)
-		} else {
-			v, err = svc.Supersede(ctx, ci)
-		}
-		if err != nil {
-			return nil, nil, wrapToolErr("trace_decide", err)
-		}
-		out = map[string]any{"ok": true, "decision": v}
-	case "accept":
-		v, err := svc.AcceptProposal(ctx, in.DecisionID, in.Actor, in.Why)
-		if err != nil {
-			return nil, nil, wrapToolErr("trace_decide", err)
-		}
-		out = map[string]any{"ok": true, "decision": v}
-	case "reject":
-		v, err := svc.RejectProposal(ctx, in.DecisionID, in.Actor, in.Why)
+	case "supersede":
+		v, err := svc.Supersede(ctx, changeInput(in.DecisionID, in.Title, in.Rule, in.Why, in.Trigger, in.Authority, in.AppliesTo, in.Model, in.Confidence, in.Actor, in.Proof))
 		if err != nil {
 			return nil, nil, wrapToolErr("trace_decide", err)
 		}
@@ -158,155 +150,91 @@ func (s *Server) toolDecide(ctx context.Context, _ *sdkmcp.CallToolRequest, in D
 			return nil, nil, wrapToolErr("trace_decide", err)
 		}
 		out = map[string]any{"ok": true, "decision": v}
-	case "relate":
+	case "relate", "unrelate", "retype":
 		if len(in.Relations) != 1 {
-			return nil, nil, fmt.Errorf("trace_decide: action=relate requires exactly one relations entry {kind,to_id} with decision_id as from")
+			return nil, nil, fmt.Errorf("trace_decide: action=%s requires exactly one relations entry {kind,to_id}", in.Action)
 		}
 		rel := in.Relations[0]
-		if err := svc.AddDecisionRelation(ctx, in.DecisionID, rel.Kind, rel.ToID, in.Actor, in.Why); err != nil {
-			return nil, nil, wrapToolErr("trace_decide", err)
+		var err error
+		switch in.Action {
+		case "relate":
+			err = svc.AddDecisionRelation(ctx, in.DecisionID, rel.Kind, rel.ToID, in.Actor, in.Why)
+		case "unrelate":
+			err = svc.RemoveDecisionRelation(ctx, in.DecisionID, rel.Kind, rel.ToID, in.Actor, in.Why)
+		case "retype":
+			if rel.FromKind == "" {
+				return nil, nil, fmt.Errorf("trace_decide: action=retype requires relations[0].from_kind")
+			}
+			err = svc.RetypeDecisionRelation(ctx, in.DecisionID, rel.FromKind, rel.Kind, rel.ToID, in.Actor, in.Why)
 		}
-		out = map[string]any{"ok": true, "from": in.DecisionID, "kind": rel.Kind, "to": rel.ToID}
-	case "unrelate":
-		if len(in.Relations) != 1 {
-			return nil, nil, fmt.Errorf("trace_decide: action=unrelate requires exactly one relations entry {kind,to_id} with decision_id as from")
-		}
-		rel := in.Relations[0]
-		if err := svc.RemoveDecisionRelation(ctx, in.DecisionID, rel.Kind, rel.ToID, in.Actor, in.Why); err != nil {
-			return nil, nil, wrapToolErr("trace_decide", err)
-		}
-		out = map[string]any{"ok": true, "from": in.DecisionID, "kind": rel.Kind, "to": rel.ToID, "removed": true}
-	case "retype":
-		if len(in.Relations) != 1 || in.Relations[0].FromKind == "" {
-			return nil, nil, fmt.Errorf("trace_decide: action=retype requires exactly one relations entry {from_kind,kind,to_id} with decision_id as from")
-		}
-		rel := in.Relations[0]
-		if err := svc.RetypeDecisionRelation(ctx, in.DecisionID, rel.FromKind, rel.Kind, rel.ToID, in.Actor, in.Why); err != nil {
-			return nil, nil, wrapToolErr("trace_decide", err)
-		}
-		out = map[string]any{"ok": true, "from": in.DecisionID, "from_kind": rel.FromKind, "to_kind": rel.Kind, "to": rel.ToID}
-	case "stale":
-		rep, err := svc.Staleness(ctx, domain.StaleOptions{Root: abs})
 		if err != nil {
 			return nil, nil, wrapToolErr("trace_decide", err)
 		}
-		out = map[string]any{"ok": true, "stale": rep}
+		out = map[string]any{"ok": true, "from": in.DecisionID, "kind": rel.Kind, "to": rel.ToID}
 	case "tree":
 		tree, err := svc.DecisionTree(ctx)
 		if err != nil {
 			return nil, nil, wrapToolErr("trace_decide", err)
 		}
 		out = map[string]any{"ok": true, "tree": tree}
-	case "lineage":
-		out2, err := svc.LineageForDecision(in.DecisionID)
-		if err != nil {
-			return nil, nil, wrapToolErr("trace_decide", err)
-		}
-		out = map[string]any{"ok": true, "lineage": out2}
-	case "session_start":
-		cfg, _, err := config.Load(abs)
-		if err != nil {
-			return nil, nil, fmt.Errorf("trace_decide: %w", err)
-		}
-		ident := cfg.ResolveSessionIdentity()
-		pick := func(a, b string) string {
-			if a != "" {
-				return a
-			}
-			return b
-		}
-		sess, err := svc.StartSession(domain.SessionInput{
-			ID: pick(in.SessionID, ident.SessionID), Actor: pick(in.Actor, ident.Actor),
-			Model: pick(in.Model, ident.Model), ParentSessionID: pick(in.ParentSessionID, ident.ParentSessionID),
-			SpawnedBy: pick(in.SpawnedBy, ident.SpawnedBy), Summary: in.Why,
-		})
-		if err != nil {
-			return nil, nil, wrapToolErr("trace_decide", err)
-		}
-		out = map[string]any{"ok": true, "session": sess}
-	case "session_end":
-		sess, err := svc.EndSession(in.SessionID, in.Actor, in.Why)
-		if err != nil {
-			return nil, nil, wrapToolErr("trace_decide", err)
-		}
-		out = map[string]any{"ok": true, "session": sess}
-	case "session_show":
-		out2, err := svc.LineageForSession(in.SessionID)
-		if err != nil {
-			return nil, nil, wrapToolErr("trace_decide", err)
-		}
-		out = map[string]any{"ok": true, "lineage": out2}
-	case "claim", "claim_release", "claims", "actors":
-		cfg, _, err := config.Load(abs)
-		if err != nil {
-			return nil, nil, fmt.Errorf("trace_decide: %w", err)
-		}
-		ident := cfg.ResolveSessionIdentity()
-		pick := func(a, b string) string {
-			if a != "" {
-				return a
-			}
-			return b
-		}
-		sessionID, actor := pick(in.SessionID, ident.SessionID), pick(in.Actor, ident.Actor)
-		switch in.Action {
-		case "claim":
-			var ttl time.Duration
-			if in.TTLMinutes != nil {
-				ttl = time.Duration(*in.TTLMinutes * float64(time.Minute))
-			}
-			res, err := svc.ClaimWork(domain.ClaimWorkInput{
-				SessionID: sessionID, Actor: actor, TaskID: in.TaskID,
-				Path: in.Path, Note: in.Note, TTL: ttl,
-			})
-			if err != nil {
-				return nil, nil, wrapToolErr("trace_decide", err)
-			}
-			out = map[string]any{"ok": true, "claim_result": res}
-		case "claim_release":
-			c, err := svc.ReleaseClaim(in.ClaimID, sessionID)
-			if err != nil {
-				return nil, nil, wrapToolErr("trace_decide", err)
-			}
-			out = map[string]any{"ok": true, "claim": c}
-		case "claims":
-			claims, err := svc.ActiveClaims()
-			if err != nil {
-				return nil, nil, wrapToolErr("trace_decide", err)
-			}
-			out = map[string]any{"ok": true, "claims": claims, "count": len(claims)}
-		case "actors":
-			var window time.Duration
-			if in.SinceHours != nil {
-				window = time.Duration(*in.SinceHours * float64(time.Hour))
-			}
-			res, err := svc.Actors(domain.ActorsInput{
-				Path: in.Path, TaskID: in.TaskID,
-				ExcludeSession: sessionID, ExcludeActor: actor, Window: window,
-			})
-			if err != nil {
-				return nil, nil, wrapToolErr("trace_decide", err)
-			}
-			out = map[string]any{"ok": true, "actors_result": res}
-		}
 	default:
 		return nil, nil, fmt.Errorf("trace_decide: action %q must be %s", in.Action, join(decideActions))
 	}
-	b, err := json.Marshal(out)
+	return marshalOut(out)
+}
+
+func (s *Server) toolPropose(ctx context.Context, _ *sdkmcp.CallToolRequest, in ProposeInput) (*sdkmcp.CallToolResult, any, error) {
+	_, svc, closeStore, err := s.openGovernance(in.Project, in.Proof)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("trace_propose: %w", err)
 	}
-	return textResult(string(b)), nil, nil
+	defer closeStore()
+	ctx = domain.WithUserProof(ctx, in.Proof)
+
+	var v domain.DecisionView
+	switch in.Action {
+	case "propose":
+		v, err = svc.ProposeChange(ctx, changeInput(in.DecisionID, in.Title, in.Rule, in.Why, in.Trigger, in.Authority, in.AppliesTo, in.Model, in.Confidence, in.Actor, in.Proof))
+	case "accept":
+		v, err = svc.AcceptProposal(ctx, in.DecisionID, in.Actor, in.Why)
+	case "reject":
+		v, err = svc.RejectProposal(ctx, in.DecisionID, in.Actor, in.Why)
+	default:
+		return nil, nil, fmt.Errorf("trace_propose: action %q must be %s", in.Action, join(proposeActions))
+	}
+	if err != nil {
+		return nil, nil, wrapToolErr("trace_propose", err)
+	}
+	return marshalOut(map[string]any{"ok": true, "decision": v})
+}
+
+func changeInput(decisionID, title, rule, why, trigger, authority string, appliesTo []string, model string, confidence *float64, actor, proof string) domain.ChangeInput {
+	ci := domain.ChangeInput{
+		DecisionID: decisionID, Title: title, Rule: rule, Why: why,
+		Trigger: trigger, Authority: authority, Actor: actor,
+		Model: model, Confidence: confidence, Proof: proof,
+	}
+	if appliesTo != nil {
+		ci.AppliesTo = appliesTo
+	}
+	return ci
+}
+
+func firstNonEmpty(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }
 
 // RulesInput mirrors `trace rules`.
 type RulesInput struct {
-	Project      string `json:"project,omitempty" jsonschema:"optional project root override"`
+	Project      string `json:"project,omitempty" jsonschema:"project root override"`
 	Path         string `json:"path,omitempty" jsonschema:"project-relative path being edited"`
-	TaskID       string `json:"task_id,omitempty" jsonschema:"task ref: short id T<n>, UUID, UUID prefix >=6 chars, or exact title"`
-	Core         bool   `json:"core,omitempty" jsonschema:"return always-on core rules (layer 0 / user-authority) + markdown block instead of path packet"`
-	Budget       *int   `json:"budget,omitempty" jsonschema:"relevance budget in estimated chars: trim low-relevance rules to fit, always keep layer-0/user-authority/needs_review, explain trims in dropped[] with scores + sufficiency signal"`
-	BudgetTokens *int   `json:"budget_tokens,omitempty" jsonschema:"relevance budget in approx tokens (4 chars/token); alternative to budget, not both"`
+	TaskID       string `json:"task_id,omitempty" jsonschema:"task ref"`
+	Core         bool   `json:"core,omitempty" jsonschema:"always-on core rules instead of path packet"`
+	Budget       *int   `json:"budget,omitempty" jsonschema:"relevance budget, est. chars"`
+	BudgetTokens *int   `json:"budget_tokens,omitempty" jsonschema:"relevance budget, approx tokens"`
 }
 
 func (s *Server) toolRules(ctx context.Context, _ *sdkmcp.CallToolRequest, in RulesInput) (*sdkmcp.CallToolResult, any, error) {
@@ -336,19 +264,11 @@ func (s *Server) toolRules(ctx context.Context, _ *sdkmcp.CallToolRequest, in Ru
 		if err != nil {
 			return nil, nil, wrapToolErr("trace_rules", err)
 		}
-		b, err := json.Marshal(map[string]any{"ok": true, "core_rules": rules, "markdown": domain.RenderCoreRules(rules)})
-		if err != nil {
-			return nil, nil, err
-		}
-		return textResult(string(b)), nil, nil
+		return marshalOut(map[string]any{"ok": true, "core_rules": rules, "markdown": domain.RenderCoreRules(rules)})
 	}
 	res, err := domain.New(st).RulesForBudget(ctx, in.Path, in.TaskID, budgetChars)
 	if err != nil {
 		return nil, nil, wrapToolErr("trace_rules", err)
 	}
-	b, err := json.Marshal(map[string]any{"ok": true, "rules_result": res})
-	if err != nil {
-		return nil, nil, err
-	}
-	return textResult(string(b)), nil, nil
+	return marshalOut(map[string]any{"ok": true, "rules_result": res})
 }

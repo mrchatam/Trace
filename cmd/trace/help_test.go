@@ -11,8 +11,9 @@ func TestHelpIncludesCoreCommands(t *testing.T) {
 		"search <query>",
 		"merge-driver",
 		"add task --from-discovery <id>",
-		"gate --task <id>",
-		"gate --task",
+		"gate [--task <id>]",
+		"hook pre-edit|post-edit",
+		"check --base <ref>",
 		"decisions conflicts",
 	}
 	for _, want := range checks {

@@ -73,32 +73,19 @@ func schemaFor[In any](constraints map[string]propConstraint) *jsonschema.Schema
 	return schema
 }
 
-// Shared vocabularies. Tool descriptions are generated from these so a
-// description and its schema enum cannot drift apart (#159).
+// Shared vocabularies (Phase 4 slim surface). Tool descriptions are
+// generated from these so a description and its schema enum cannot
+// drift apart (#159).
 
 var (
-	reviewActions    = []string{"create", "set"}
-	reviewResults    = []string{"PASS", "FAIL", "UNCERTAIN"}
-	regressionAction = []string{"list"}
-	impactActions    = []string{"finding", "alternative", "report", "walk"}
-	impactOps        = []string{"add", "list", "recommend"}
-	gateFors         = []string{"edit", "done", "export"}
-	decideActions    = []string{"decide", "propose", "supersede", "accept", "reject", "reconfirm", "retire", "relayer", "relate", "unrelate", "retype", "tree", "stale", "lineage", "session_start", "session_end", "session_show", "claim", "claim_release", "claims", "actors"}
-	authorities      = []string{"user", "agent", "provisional"}
-	linkRels         = []string{
-		"goal-task", "decision-task", "discovery-plan-change", "discovery-mentions-task",
-		"claim-evidence", "scope-member", "api-contract", "implements", "blocks",
-	}
-	contextFormats = []string{"json", "markdown", "both"}
-	matchers       = []string{"and", "ops"}
-	searchKinds    = []string{"all", "decision", "task", "symbol"}
-	workStates     = []string{
-		"PENDING", "IN_PROGRESS", "AWAITING_REVIEW", "BLOCKED", "FAILED", "DONE", "STALE", "SKIPPED",
-	}
-	addKinds = []string{
-		"discovery", "task", "goal", "decision", "assumption", "plan-change", "claim", "evidence",
-	}
-	provenanceStatus = []string{"ACTIVE", "STALE", "SUPERSEDED"}
+	decideActions   = []string{"decide", "supersede", "retire", "relayer", "reconfirm", "relate", "unrelate", "retype", "tree"}
+	proposeActions  = []string{"propose", "accept", "reject"}
+	whyActions      = []string{"why", "impact", "stale", "search"}
+	timelineActions = []string{"record", "list"}
+	gateFors        = []string{"edit", "done", "export"}
+	authorities     = []string{"user", "agent", "provisional"}
+	matchers        = []string{"and", "ops"}
+	searchKinds     = []string{"all", "decision", "task", "symbol"}
 )
 
 // join renders a vocabulary for use in a description or a schema tag.

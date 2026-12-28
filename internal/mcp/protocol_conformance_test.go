@@ -52,7 +52,7 @@ func TestProtocolNegotiation(t *testing.T) {
 }
 
 // TestProtocolListsTheLockedToolSet proves the advertised catalog is exactly
-// the locked fifteen-name set — the stale-server check an agent performs
+// the locked six-name set — the stale-server check an agent performs
 // after a rebuild. The wire listing is sorted by the SDK, so compare as sets;
 // RegisteredToolNames is the registration order used elsewhere.
 func TestProtocolListsTheLockedToolSet(t *testing.T) {
@@ -129,8 +129,8 @@ func TestProtocolRejectsUnknownParams(t *testing.T) {
 	session = connectProbe(t, dir)
 
 	res, err := session.CallTool(ctx, &sdkmcp.CallToolParams{
-		Name:      "trace_search",
-		Arguments: map[string]any{"query": "hello", "totally_unknown_param": 1},
+		Name:      "trace_why",
+		Arguments: map[string]any{"action": "search", "query": "hello", "totally_unknown_param": 1},
 	})
 	if err != nil {
 		t.Fatalf("an invalid argument is a tool error, not a transport error: %v", err)
@@ -196,8 +196,8 @@ func TestProtocolConcurrentReadersShareOneProject(t *testing.T) {
 			defer wg.Done()
 			session := connectProbe(t, dir)
 			res, err := session.CallTool(context.Background(), &sdkmcp.CallToolParams{
-				Name:      "trace_version",
-				Arguments: map[string]any{},
+				Name:      "trace_rules",
+				Arguments: map[string]any{"core": true},
 			})
 			if err != nil {
 				errCh <- err
