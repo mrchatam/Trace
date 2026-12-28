@@ -1,0 +1,40 @@
+---
+globs: internal/messaging/**,internal/delivery/**,internal/orders/**,internal/billing/**,internal/shipping/**,internal/storage/**
+alwaysApply: false
+---
+
+## C03 — Customer delivery is asynchronous via transactional outbox
+
+Customer-facing side effects (emails, webhook deliveries, shipment notifications) are recorded as outbox rows in the same store write as the business change that caused them, and a separate worker process delivers them with bounded retries and backoff, dead-lettering after a bounded number of attempts. API requests never wait for, or fail because of, email/webhook delivery; there is no inline `delivery_failed` behavior. Delivery is at-least-once with stable webhook event ids. Carrier label purchase and tracking-refresh carrier reads are not customer delivery and stay synchronous/manual (C22/C07). Supersedes ADR-0003/0004/0005; see ADR-0029.
+
+Why: A committed change must never lose its notifications, and a slow or down mail/webhook provider must never fail or stall the business request that caused them.
+
+## C04 — Customer emails queue in the outbox
+
+Order confirmation, shipment, invoice, receipt, refund, return, overdue-invoice reminder and low-stock admin alert emails are rendered and queued as outbox rows inside the triggering service call's store write; the delivery worker sends them. Never send email inline from a service or handler. The recipient address lives only in the tenant-scoped outbox row and is scrubbed once delivered.
+
+Why: Implements asynchronous delivery for email: the business change and its notification commit together, and provider failures retry in the worker instead of failing the operator's request.
+
+## C05 — Webhooks queue per endpoint, worker delivers with bounded retries
+
+Webhook events queue as one outbox row per subscribed endpoint, with endpoint and payload snapshotted at queue time; the worker POSTs each with at most 5 attempts and exponential backoff, then dead-letters. No inline delivery from services/handlers. Every event type a customer can observe (order, shipment, invoice including invoice.reminder_sent, return lifecycle, inventory.low_stock) is emitted through the same outbox path. Admins list deliveries newest-first by cursor (pending/delivered/failed/dead, ids and timestamps only, never URL/payload) and manually retry a failed or dead-lettered delivery by requeueing the exact same row/event id for the worker — never inline, never resending a delivered event (ADR-0032).
+
+Why: Implements asynchronous delivery for webhooks while keeping request latency independent of receiver health.
+
+## C06 — Webhook signing, stable event ids, worker retries only transient failures
+
+Every webhook attempt is HMAC-SHA256 signed with the configured secret (X-Fleetdesk-Signature), carries a stable event id that does not change across attempts, and the worker retries only network errors and 5xx responses — a 4xx dead-letters immediately. Payloads contain ids and exact amounts only, never customer addresses, emails or secrets.
+
+Why: Receivers verify signatures and dedupe on the stable event id; retrying a 4xx or changing the id per attempt breaks both.
+
+## C07 — Shipment notifications queue in the outbox; tracking refresh is a manual inline sweep
+
+Shipment-created/exception notifications (email + webhook) queue in the outbox inside ShipOrder/MarkException. Tracking refresh is a carrier read, not customer delivery: it polls the carrier inline inside the manually invoked refresh request and applies the result before returning. Do not add a tracking poller or scheduled refresh.
+
+Why: Shipment notifications follow asynchronous customer delivery; tracking refresh stays an explicit operator action with fresh carrier data.
+
+## C22 — Carrier label purchase is synchronous and exactly once
+
+Buying a carrier label is a synchronous purchase attempted exactly once per ship request; its failure returns to the caller and no shipment is marked shipped without a label. Retries are only for safe carrier reads (rate quote, tracking) with bounded attempts — never retry a label-purchase POST, never buy labels in the background, and never mark shipped optimistically before the carrier confirms.
+
+Why: A retried purchase can buy two labels and bill the tenant twice; an optimistic shipped state lies to the customer. Exactly-once purchase is the only safe shape.

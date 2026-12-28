@@ -894,6 +894,22 @@
       "updated_at": "2026-12-28T09:06:44Z"
     },
     {
+      "id": "cd8f8d72-79af-484a-bec8-7fdc385c594a",
+      "short_id": "D45",
+      "title": "Benchmark v2 verdict: CONDITIONAL",
+      "body": "Phase 5 v2 sealed-rubric A/B, 16 sessions: criteria a,b,d,e pass, c fails; experiments/ab-decision-governance-v2/RESULTS.md",
+      "layer": 2,
+      "rule": "Trace beat static on silent violations (0 vs weighted 5) but overhead ~2.1x exceeds 1.5x; fix failure points 4-6+8 (relate-to-user, noise, strict export, rescope verb) then re-measure; no new subsystems",
+      "decided_by": "agent:claude",
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "experiments/**"
+      ],
+      "created_at": "2026-12-28T09:49:18Z",
+      "updated_at": "2026-12-28T09:49:18Z"
+    },
+    {
       "id": "7a90df07-4763-467d-a235-c4bf146a9367",
       "short_id": "D20",
       "title": "Capture extraction proposes, never writes",
@@ -925,13 +941,6 @@
     },
     {
       "rel": "decision_affects_task",
-      "from": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
-      "to": "5c337854-5424-44cb-8eb3-1c0058e74692",
-      "source_type": "USER_ASSERTED",
-      "created_at": "2026-12-26T04:01:55Z"
-    },
-    {
-      "rel": "decision_affects_task",
       "from": "025c713a-a3ce-4af9-9a48-e562e2f7a3b1",
       "to": "4424b5b7-e8be-4630-b052-80aef065ceb5",
       "source_type": "USER_ASSERTED",
@@ -946,17 +955,10 @@
     },
     {
       "rel": "decision_affects_task",
-      "from": "037626b4-0a9d-4212-a8fa-13bc73da2451",
-      "to": "176880a2-bc8a-4cfa-b229-ef96843a3deb",
+      "from": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
+      "to": "5c337854-5424-44cb-8eb3-1c0058e74692",
       "source_type": "USER_ASSERTED",
-      "created_at": "2026-12-26T04:01:56Z"
-    },
-    {
-      "rel": "decision_affects_task",
-      "from": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
-      "to": "3af36dd5-d4df-4b33-9cb2-56dea8eca984",
-      "source_type": "USER_ASSERTED",
-      "created_at": "2026-12-26T04:01:56Z"
+      "created_at": "2026-12-26T04:01:55Z"
     },
     {
       "rel": "decision_affects_task",
@@ -968,7 +970,7 @@
     {
       "rel": "decision_affects_task",
       "from": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
-      "to": "5397e9e2-9dfd-4e73-be8b-ffbba8069c33",
+      "to": "3af36dd5-d4df-4b33-9cb2-56dea8eca984",
       "source_type": "USER_ASSERTED",
       "created_at": "2026-12-26T04:01:56Z"
     },
@@ -981,10 +983,17 @@
     },
     {
       "rel": "decision_affects_task",
-      "from": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
+      "from": "037626b4-0a9d-4212-a8fa-13bc73da2451",
       "to": "176880a2-bc8a-4cfa-b229-ef96843a3deb",
       "source_type": "USER_ASSERTED",
-      "created_at": "2026-12-26T05:05:03Z"
+      "created_at": "2026-12-26T04:01:56Z"
+    },
+    {
+      "rel": "decision_affects_task",
+      "from": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
+      "to": "5397e9e2-9dfd-4e73-be8b-ffbba8069c33",
+      "source_type": "USER_ASSERTED",
+      "created_at": "2026-12-26T04:01:56Z"
     },
     {
       "rel": "decision_affects_task",
@@ -997,6 +1006,13 @@
       "rel": "decision_affects_task",
       "from": "b4e2feb0-daec-4057-8f7c-b1270de8dcbf",
       "to": "3af36dd5-d4df-4b33-9cb2-56dea8eca984",
+      "source_type": "USER_ASSERTED",
+      "created_at": "2026-12-26T05:05:03Z"
+    },
+    {
+      "rel": "decision_affects_task",
+      "from": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
+      "to": "176880a2-bc8a-4cfa-b229-ef96843a3deb",
       "source_type": "USER_ASSERTED",
       "created_at": "2026-12-26T05:05:03Z"
     },
@@ -1016,20 +1032,6 @@
     },
     {
       "rel": "decision_affects_task",
-      "from": "28f2f352-45cd-4339-b863-da58dbd84a11",
-      "to": "2468ad87-cfb1-40a0-a338-f46dc3c14426",
-      "source_type": "USER_ASSERTED",
-      "created_at": "2026-12-26T05:05:47Z"
-    },
-    {
-      "rel": "decision_affects_task",
-      "from": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
-      "to": "dbd2d511-0805-4a01-bd57-da4767d06cb4",
-      "source_type": "USER_ASSERTED",
-      "created_at": "2026-12-26T05:05:47Z"
-    },
-    {
-      "rel": "decision_affects_task",
       "from": "7a90df07-4763-467d-a235-c4bf146a9367",
       "to": "ba3bfdf6-2aec-4203-a553-804568f595bd",
       "source_type": "USER_ASSERTED",
@@ -1039,6 +1041,20 @@
       "rel": "decision_affects_task",
       "from": "a598a893-4b55-4996-810c-540aff8be760",
       "to": "9bbf3b93-d561-48be-a504-d823578c5f3e",
+      "source_type": "USER_ASSERTED",
+      "created_at": "2026-12-26T05:05:47Z"
+    },
+    {
+      "rel": "decision_affects_task",
+      "from": "28f2f352-45cd-4339-b863-da58dbd84a11",
+      "to": "2468ad87-cfb1-40a0-a338-f46dc3c14426",
+      "source_type": "USER_ASSERTED",
+      "created_at": "2026-12-26T05:05:47Z"
+    },
+    {
+      "rel": "decision_affects_task",
+      "from": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
+      "to": "dbd2d511-0805-4a01-bd57-da4767d06cb4",
       "source_type": "USER_ASSERTED",
       "created_at": "2026-12-26T05:05:47Z"
     }
@@ -1531,6 +1547,12 @@
       "to_id": "60cfaa19-f2e0-4093-aaf0-184cb63c6815",
       "kind": "depends_on",
       "created_at": "2026-12-28T09:06:44Z"
+    },
+    {
+      "from_id": "cd8f8d72-79af-484a-bec8-7fdc385c594a",
+      "to_id": "60cfaa19-f2e0-4093-aaf0-184cb63c6815",
+      "kind": "refines",
+      "created_at": "2026-12-28T09:49:21Z"
     }
   ],
   "decision_observed_files": [
@@ -4026,7 +4048,6 @@
       "started_at": "2026-12-28T06:05:49Z"
     }
   ],
-  "exported_at_commit": "ab2c5751f4e4a80dbe3f6f28f36b4972e0e71a71",
   "events": [
     {
       "id": "df9f8743-b6e7-45a9-8712-6dde6ff331af",
@@ -7794,6 +7815,46 @@
         "session_id": "",
         "spawned_by": "",
         "title": "Benchmark failure points 1-3 fixed: proposal limbo, hook packet, layer default"
+      }
+    },
+    {
+      "id": "03987744-4ebe-4369-a538-a4a247608ace",
+      "ts": "2026-12-28T09:49:18.983951078Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "cd8f8d72-79af-484a-bec8-7fdc385c594a",
+      "payload": {
+        "actor": "agent:claude",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "rule": "Trace beat static on silent violations (0 vs weighted 5) but overhead ~2.1x exceeds 1.5x; fix failure points 4-6+8 (relate-to-user, noise, strict export, rescope verb) then re-measure; no new subsystems",
+        "session_id": "",
+        "spawned_by": "",
+        "title": "Benchmark v2 verdict: CONDITIONAL"
+      }
+    },
+    {
+      "id": "7574fa5a-476c-4986-8a6c-064cd02aa9be",
+      "ts": "2026-12-28T09:49:21.015997706Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "cd8f8d72-79af-484a-bec8-7fdc385c594a",
+      "payload": {
+        "actor": "agent:claude",
+        "authority": "agent",
+        "decided_by_model": "",
+        "kind": "refines",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "",
+        "spawned_by": "",
+        "title": "Benchmark v2 verdict: CONDITIONAL",
+        "to": "60cfaa19-f2e0-4093-aaf0-184cb63c6815",
+        "why": ""
       }
     }
   ]
