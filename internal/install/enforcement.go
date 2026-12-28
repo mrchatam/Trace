@@ -17,36 +17,26 @@ const (
 	cursorHooksJSONRel  = ".cursor/hooks.json"
 )
 
-// ParentOrchestratorRule documents the parent-orchestrator TRACE_TASK_ID ownership
-// contract (INT-04 / FM-04). This is a document-level constant; the enforcement
-// implementation is the existing CursorLoopGateHookScript preToolUse path.
-//
-// failClosed policy (Option A): When TRACE_TASK_ID is absent and
-// .trace/config.json has enforce=strict, deny the edit. off/warn/missing
-// preserve default-off allow. Option B (parent-orchestrator detection) is out.
-const ParentOrchestratorRule = `Parent orchestrator TRACE_TASK_ID ownership (INT-04 / FM-04):
+// ParentOrchestratorRule documents task-optional governance
+// (Phase 4): hooks and the gate are path-scoped, TRACE_TASK_ID is
+// an optional seed-task link, never a precondition for editing.
+const ParentOrchestratorRule = `Parent orchestrator — task-optional governance (Phase 4):
 
-1. The parent orchestrator MUST set TRACE_TASK_ID to the active seed task UUID
-   before any product-code edit and before delegating work to any subagent.
-2. Parent owns the Trace graph for the active task: gap pass, discoveries, and
-   decisions. Do not complete an edit path by offloading graph-only work to
-   workers while the parent edits without TRACE_TASK_ID / gate.
-3. Worker inheritance: before each worker, set TRACE_TASK_ID and
-   TRACE_PROJECT_ROOT; put workspace path + task UUID in every worker prompt;
-   workers must export the same env before product edits. Do not assume Cursor
-   Multitask inherits parent env automatically.
-4. preToolUse deny fires when a Write/edit is attempted without an active
-   TRACE_TASK_ID under enforce=strict — enforced via CursorLoopGateHookScript
-   (.cursor/hooks/trace-loop-gate.sh). Option A applies per process to that
-   process's TRACE_TASK_ID.
-5. failClosed (Option A): When TRACE_TASK_ID is absent AND .trace/config.json
-   enforce=strict, deny the edit rather than allowing untracked work.
-   off/warn/missing/invalid enforce still allow (default-off preserved).
-6. Multitask limit: Trace cannot product-enforce worker env inheritance or
-   detect "parent orchestrator" (Option B deferred). Rules + Option A hook are
-   the harness choke points; orchestrators still verify board order.
-
-Implementation path: see CursorLoopGateHookScript in internal/install/enforcement.go.`
+1. Hooks govern by path: pre-edit injects governing decisions and
+   denies needs_review governance; post-edit logs file.edited +
+   observed affects. No TRACE_TASK_ID is required to edit.
+2. When a seed task is active, set TRACE_TASK_ID to its short id or
+   UUID so records/decisions link to it; workers inherit it via env.
+   Absence of a task never blocks governed work by itself.
+3. Parent owns the Trace graph for the active task: gap pass,
+   discoveries, and decisions. Do not offload graph-only work to
+   workers while the parent edits unrecorded.
+4. Worker inheritance: pass TRACE_TASK_ID (when set),
+   TRACE_PARENT_SESSION_ID and TRACE_SPAWNED_BY in every worker
+   prompt; do not assume the harness inherits parent env.
+5. failClosed stays false in installed hook config so a hook crash
+   never locks the editor out; a needs_review deny still travels in
+   the hook JSON permission field.`
 
 // ContinuityLoopMarkdown is the shared agent-decision continuity loop
 // installed into every agent instruction surface (AGENTS.md, CLAUDE.md,
@@ -65,18 +55,16 @@ as rules with reasons, instead of re-deciding or silently undoing them.
    governing decisions, ancestors first — including decisions previous
    agents recorded. Never silently break or drift from one: if reality
    contradicts a decision, propose a change with why
-   (` + "`trace propose <id> --why …`" + ` / MCP ` + "`trace_decide action=propose`" + `)
+   (` + "`trace propose <id> --why …`" + ` / MCP ` + "`trace_propose action=propose`" + `)
    and keep following the current rule until it is accepted.
    ` + "`needs_review`" + ` rules must be re-confirmed before you rely on them.
-2. **Session lineage:** start with ` + "`trace session start`" + ` (MCP
-   ` + "`trace_decide action=session_start`" + `); spawning a child agent, pass
+2. **Session lineage:** start with ` + "`trace session start`" + `; spawning a child agent, pass
    ` + "`TRACE_PARENT_SESSION_ID=<your session> TRACE_SPAWNED_BY=agent:<you>`" + `
    so its decisions/events carry the spawn chain. ` + "`trace whoami`" + `
    shows effective identity; ` + "`trace decisions lineage <ref>`" + ` traces a
    decision to actor/model/session chain. Concurrent actors:
-   ` + "`trace actors --for <path>`" + ` (MCP ` + "`trace_decide action=actors`" + `)
-   shows other sessions' relevant claims + recent decisions;
-   ` + "`trace claim --path <p>`" + ` (action=claim) announces your presence
+   ` + "`trace actors --for <path>`" + ` shows other sessions' relevant
+   claims + recent decisions; ` + "`trace claim --path <p>`" + ` announces your presence
    until expiry — gate overlap warns, never blocks; session end
    releases your claims.
 3. **Decide as you shape:** when you settle a project-shaping choice
@@ -90,14 +78,15 @@ as rules with reasons, instead of re-deciding or silently undoing them.
    rejects, with the reason recorded. Changing an agent decision:
    supersede it with a recorded why, never edit history away.
 4. **Record consequential actions:** ` + "`trace record`" + ` / MCP
-   ` + "`trace_record`" + ` each consequential action as it happens
+   ` + "`trace_timeline action=record`" + ` each consequential action as it happens
    (session.started/ended, tool.call, command.run, file.edited).
-   Trace does not capture what nobody reports.
-5. **Gate before done:** ` + "`trace gate --for done`" + ` (add
+   Installed hooks report edits automatically; Trace does not
+   capture what nobody reports.
+5. **Gate before done:** ` + "`trace gate --for done --changed`" + ` (add
    ` + "`--task \"$TRACE_TASK_ID\"`" + ` when a seed task is active) and resolve
    ` + "`violations[]`" + `, including ` + "`needs_review`" + ` governance, before
-   marking work DONE. Before edits under an active task, also
-   ` + "`trace gate --task \"$TRACE_TASK_ID\" --for edit`" + `.
+   marking work DONE. Installed pre-edit hooks gate each edit by
+   path; without hooks, run ` + "`trace gate --for edit --path <p>`" + ` first.
 
 Secondary task mechanics: when a Trace seed task is active, set
 ` + "`TRACE_TASK_ID`" + ` to its UUID; ` + "`--enforce`" + ` on DONE / seed export and
@@ -128,42 +117,6 @@ alwaysApply: true
 
 func claudeFallbackRulesContent() string {
 	return "# Trace continuity loop (installed by trace install claude --write)\n\n" + ContinuityLoopMarkdown() + "\n" + GapPassPrompt + "\n" + ParentOrchestratorRule + "\n"
-}
-
-// CursorLoopGateHookScript is the preToolUse shell script body.
-// Option A failClosed: empty TRACE_TASK_ID + enforce=strict → deny; otherwise
-// empty task allows (default-off). Task set → existing gate path.
-func CursorLoopGateHookScript() string {
-	return `#!/usr/bin/env bash
-set -euo pipefail
-input="$(cat)"
-task_id="${TRACE_TASK_ID:-}"
-root="${TRACE_PROJECT_ROOT:-$PWD}"
-if [[ -z "$task_id" ]]; then
-  # Option A: failClosed only when enforce=strict (mirror LoadEnforceMode fail-open).
-  cfg="$root/.trace/config.json"
-  if [[ -f "$cfg" ]] && grep -q '"enforce"[[:space:]]*:[[:space:]]*"strict"' "$cfg" 2>/dev/null; then
-    echo '{"permission":"deny","user_message":"TRACE_TASK_ID required when .trace/config.json enforce=strict. Set TRACE_TASK_ID to the active seed task UUID before editing.","agent_message":"Set TRACE_TASK_ID to the active seed task UUID before editing product code."}'
-    exit 2
-  fi
-  echo '{"permission":"allow"}'
-  exit 0
-fi
-if ! command -v trace >/dev/null 2>&1; then
-  echo '{"permission":"allow"}'
-  exit 0
-fi
-if trace -C "$root" gate --task "$task_id" --for edit >/dev/null 2>&1; then
-  echo '{"permission":"allow"}'
-  exit 0
-fi
-msg="Trace gate blocked edit for task ${task_id}. Run: trace gate --task ${task_id} --for edit"
-# JSON string escape (quotes/backslashes); avoid bash %q which is not JSON.
-msg_json=${msg//\\/\\\\}
-msg_json=${msg_json//\"/\\\"}
-printf '{"permission":"deny","user_message":"%s","agent_message":"Resolve gate violations (trace gate --for edit) before editing product code."}\n' "$msg_json"
-exit 2
-`
 }
 
 // UpsertAgentsMD merges the enforcement block into AGENTS.md under root.

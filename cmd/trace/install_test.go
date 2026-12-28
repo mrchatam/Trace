@@ -324,11 +324,18 @@ func TestInstallClaudeDashCWriteUsesProjectRoot(t *testing.T) {
 	if code != exitOK {
 		t.Fatalf("write under -C projectDir: want exitOK got %d stderr %q", code, stderr)
 	}
-	want := filepath.Join(projectDir, ".claude", "trace-mcp.json")
-	if _, err := os.Stat(want); err != nil {
-		t.Fatalf("expected write at %s: %v", want, err)
+	want := filepath.Join(projectDir, ".mcp.json")
+	raw, err := os.ReadFile(want)
+	if err != nil {
+		t.Fatalf("expected .mcp.json at %s: %v", want, err)
 	}
-	decoy := filepath.Join(cwdDir, ".claude", "trace-mcp.json")
+	if !strings.Contains(string(raw), projectDir) || strings.Contains(string(raw), "${workspaceFolder}") {
+		t.Fatalf(".mcp.json must pin absolute root: %s", raw)
+	}
+	if _, err := os.Stat(filepath.Join(projectDir, ".claude", "settings.json")); err != nil {
+		t.Fatalf("expected settings hooks: %v", err)
+	}
+	decoy := filepath.Join(cwdDir, ".mcp.json")
 	if _, err := os.Stat(decoy); !os.IsNotExist(err) {
 		t.Fatalf("cwdDir must stay untouched, stat %s: %v", decoy, err)
 	}
@@ -394,7 +401,7 @@ func TestInstallUninstallClaudeDashCUsesProjectRoot(t *testing.T) {
 	if code != exitOK {
 		t.Fatalf("write under -C: want exitOK got %d stderr %q", code, stderr)
 	}
-	projectFile := filepath.Join(projectDir, ".claude", "trace-mcp.json")
+	projectFile := filepath.Join(projectDir, ".mcp.json")
 	if _, err := os.Stat(projectFile); err != nil {
 		t.Fatalf("expected project write: %v", err)
 	}
@@ -403,7 +410,7 @@ func TestInstallUninstallClaudeDashCUsesProjectRoot(t *testing.T) {
 	if err := os.MkdirAll(decoyDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	decoy := filepath.Join(decoyDir, "trace-mcp.json")
+	decoy := filepath.Join(cwdDir, ".mcp.json")
 	if err := os.WriteFile(decoy, []byte(`{"decoy":true}`+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -413,7 +420,7 @@ func TestInstallUninstallClaudeDashCUsesProjectRoot(t *testing.T) {
 		t.Fatalf("uninstall under -C: want exitOK got %d stderr %q", code, stderr)
 	}
 	if _, err := os.Stat(projectFile); !os.IsNotExist(err) {
-		t.Fatalf("projectDir trace-mcp.json should be removed, stat: %v", err)
+		t.Fatalf("projectDir .mcp.json should be removed, stat: %v", err)
 	}
 	raw, err := os.ReadFile(decoy)
 	if err != nil {

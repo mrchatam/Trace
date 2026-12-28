@@ -210,3 +210,57 @@ func TestGateActorClaimWarning(t *testing.T) {
 		t.Fatalf("gate after release: %+v err=%v", res, err)
 	}
 }
+
+// Phase 4: the gate is task-optional when paths scope it; neither
+// task nor paths is a violation, never a silent pass.
+func TestGateTaskOptionalPathScoped(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	svc := domain.New(st)
+	auth, err := svc.Decide(ctx, domain.DecideInput{
+		Title: "Unified auth", Rule: "one signup/login", Why: "one identity",
+		Authority: "user", Actor: "user:ali", AppliesTo: []string{"auth/**"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := svc.Decide(ctx, domain.DecideInput{
+		Title: "Admin route group", Rule: "admin is a role", Why: "one session",
+		ParentID: auth.ID, Actor: "agent:x", AppliesTo: []string{"auth/admin/**"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Path-only edit: allowed, rules surface, observed logged.
+	res, err := gate.Evaluate(ctx, st, gate.Input{For: gate.ForEdit, Paths: []string{"auth/login.go"}})
+	if err != nil || !res.Allowed || len(res.Rules) != 1 {
+		t.Fatalf("path-only edit: %+v err=%v", res, err)
+	}
+	obs, err := st.ListDecisionObservedFiles(auth.ID)
+	if err != nil || len(obs) != 1 || obs[0].Path != "auth/login.go" {
+		t.Fatalf("observed=%+v err=%v", obs, err)
+	}
+	// Neither task nor paths: violation.
+	res, err = gate.Evaluate(ctx, st, gate.Input{For: gate.ForDone})
+	if err != nil || res.Allowed || len(res.Violations) != 1 ||
+		res.Violations[0].ReasonCode != "task_or_paths_required" {
+		t.Fatalf("unscoped gate: %+v err=%v", res, err)
+	}
+	// needs_review blocks path-only too.
+	if _, err := svc.Supersede(ctx, domain.ChangeInput{
+		DecisionID: auth.ID, Title: "Unified auth v2", Why: "SSO", Actor: "user:ali",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	res, err = gate.Evaluate(ctx, st, gate.Input{For: gate.ForEdit, Paths: []string{"auth/admin/page.go"}})
+	if err != nil || res.Allowed {
+		t.Fatalf("path-only needs_review must block: %+v err=%v", res, err)
+	}
+	if _, err := svc.ReconfirmDecision(ctx, child.ID, "agent:x"); err != nil {
+		t.Fatal(err)
+	}
+	res, err = gate.Evaluate(ctx, st, gate.Input{For: gate.ForDone, Paths: []string{"auth/admin/page.go"}})
+	if err != nil || !res.Allowed {
+		t.Fatalf("after reconfirm path-only done: %+v err=%v", res, err)
+	}
+}

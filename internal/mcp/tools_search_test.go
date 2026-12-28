@@ -52,9 +52,9 @@ func TestSearchAndModeNotesOperatorRewrite(t *testing.T) {
 	dir, ctx := searchFixture(t)
 	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
 
-	res, _, err := tracemcp.CallSearch(srv, ctx, tracemcp.SearchInput{Query: "zeppelin OR cache"})
+	res, _, err := tracemcp.CallWhy(srv, ctx, tracemcp.WhyInput{Action: "search", Query: "zeppelin OR cache"})
 	if err != nil {
-		t.Fatalf("trace_search: %v", err)
+		t.Fatalf("trace_why search: %v", err)
 	}
 	got := decodeSearch(t, tracemcp.ResultText(t, res))
 	if int(got["count"].(float64)) != 0 {
@@ -75,9 +75,9 @@ func TestSearchOpsModeReturnsUnion(t *testing.T) {
 	dir, ctx := searchFixture(t)
 	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
 
-	res, _, err := tracemcp.CallSearch(srv, ctx, tracemcp.SearchInput{Query: "zeppelin OR cache", Matcher: "ops"})
+	res, _, err := tracemcp.CallWhy(srv, ctx, tracemcp.WhyInput{Action: "search", Query: "zeppelin OR cache", Matcher: "ops"})
 	if err != nil {
-		t.Fatalf("trace_search: %v", err)
+		t.Fatalf("trace_why search: %v", err)
 	}
 	got := decodeSearch(t, tracemcp.ResultText(t, res))
 	if int(got["count"].(float64)) != 2 {
@@ -95,7 +95,7 @@ func TestSearchOpsModeReturnsUnion(t *testing.T) {
 func TestSearchRejectsUnknownMatcher(t *testing.T) {
 	dir, ctx := searchFixture(t)
 	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
-	_, _, err := tracemcp.CallSearch(srv, ctx, tracemcp.SearchInput{Query: "cache", Matcher: "regex"})
+	_, _, err := tracemcp.CallWhy(srv, ctx, tracemcp.WhyInput{Action: "search", Query: "cache", Matcher: "regex"})
 	if err == nil || !strings.Contains(err.Error(), "matcher must be and or ops") {
 		t.Fatalf("want a closed-vocabulary error, got %v", err)
 	}
@@ -105,9 +105,9 @@ func TestSearchRejectsUnknownMatcher(t *testing.T) {
 func TestSearchResponseEchoesEffectiveLimit(t *testing.T) {
 	dir, ctx := searchFixture(t)
 	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
-	res, _, err := tracemcp.CallSearch(srv, ctx, tracemcp.SearchInput{Query: "cache", Limit: 5000})
+	res, _, err := tracemcp.CallWhy(srv, ctx, tracemcp.WhyInput{Action: "search", Query: "cache", Limit: 5000})
 	if err != nil {
-		t.Fatalf("trace_search: %v", err)
+		t.Fatalf("trace_why search: %v", err)
 	}
 	got := decodeSearch(t, tracemcp.ResultText(t, res))
 	if int(got["limit"].(float64)) != 64 {

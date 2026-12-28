@@ -499,7 +499,8 @@
       "rule": "Search ranks decisions first (--kind symbol is the code-lookup escape hatch), explore/neighborhood/project-graph surfaces stay removed, and the context packet is governing rules plus linked provenance only — no graph expansion; compose search, then why, then impact instead of adding retrieval surfaces",
       "decided_by": "agent:muse",
       "change_authority": "agent",
-      "lifecycle": "accepted",
+      "lifecycle": "superseded",
+      "superseded_by_id": "e3ed2d67-ca7a-41dd-95ca-e9e1681ce9ef",
       "applies_to": [
         "internal/compiler/**",
         "internal/mcp/tools_context.go",
@@ -507,7 +508,7 @@
         "internal/retrieval/**"
       ],
       "created_at": "2026-12-26T05:03:13Z",
-      "updated_at": "2026-12-26T05:03:13Z"
+      "updated_at": "2026-12-28T08:18:42Z"
     },
     {
       "id": "808497c8-7241-47bd-88da-514548592306",
@@ -822,6 +823,42 @@
       ],
       "created_at": "2026-12-28T06:24:08Z",
       "updated_at": "2026-12-28T06:24:08Z"
+    },
+    {
+      "id": "e3ed2d67-ca7a-41dd-95ca-e9e1681ce9ef",
+      "short_id": "D41",
+      "title": "Slim MCP: 6 governance tools, decisions-first",
+      "body": "Phase 4 refocus: the 15-tool/139-field surface cost ~5k tokens per session and duplicated CLI operator surfaces; governance needs rules/decide/propose/gate/why/timeline only, hooks carry per-edit enforcement",
+      "parent_id": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
+      "layer": 2,
+      "rule": "MCP surface is exactly 6 tools (trace_rules, trace_decide, trace_propose, trace_gate, trace_why, trace_timeline) with prose under the 7500-char token budget; search stays decisions-first under trace_why, explore/context/tasks/reviews/claims/sessions are CLI-only, and no retrieval/graph-expansion surface returns",
+      "decided_by": "agent:muse",
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "internal/mcp/**"
+      ],
+      "created_at": "2026-12-28T08:18:42Z",
+      "updated_at": "2026-12-28T08:18:42Z"
+    },
+    {
+      "id": "c6bfd249-13c0-4679-a18d-0fe369dbf543",
+      "short_id": "D42",
+      "title": "Phase 4 automatic governance: hooks, task-optional gate, CI check",
+      "body": "Ali refocus plan Phase 4: enforcement depended on agents remembering TRACE_TASK_ID and calling tools; hooks make the continuity loop automatic per edited file, slim MCP cuts token cost, CI check catches stale governance in PRs",
+      "layer": 2,
+      "rule": "Governance is automatic and path-scoped: trace hook pre-edit injects governing rules and denies needs_review, post-edit auto-logs file.edited + observed files (hook-reported, never unreported capture per D2); gate/check need no task when paths or --changed scope them; install claude writes repo-root .mcp.json with absolute binary+root and merges settings hooks, cursor-hook wires hooks.json pre/post; trace check --base fails CI on needs_review or stale core rules; MCP claims/sessions (D30) are CLI-only now, advisory semantics unchanged",
+      "decided_by": "agent:muse",
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "cmd/trace/**",
+        "internal/gate/**",
+        "internal/install/**",
+        "internal/mcp/**"
+      ],
+      "created_at": "2026-12-28T08:18:42Z",
+      "updated_at": "2026-12-28T08:18:42Z"
     },
     {
       "id": "7a90df07-4763-467d-a235-c4bf146a9367",
@@ -1425,6 +1462,30 @@
       "to_id": "74103a37-97a7-4b8c-8c8c-76185c5a841b",
       "kind": "depends_on",
       "created_at": "2026-12-28T06:24:08Z"
+    },
+    {
+      "from_id": "c6bfd249-13c0-4679-a18d-0fe369dbf543",
+      "to_id": "7d6370d4-4042-41b0-adb2-cd81a4e66f8c",
+      "kind": "depends_on",
+      "created_at": "2026-12-28T08:18:42Z"
+    },
+    {
+      "from_id": "e3ed2d67-ca7a-41dd-95ca-e9e1681ce9ef",
+      "to_id": "b4e2feb0-daec-4057-8f7c-b1270de8dcbf",
+      "kind": "supersedes",
+      "created_at": "2026-12-28T08:18:42Z"
+    },
+    {
+      "from_id": "c6bfd249-13c0-4679-a18d-0fe369dbf543",
+      "to_id": "da2f45c7-0355-4993-b553-be313e0a39d1",
+      "kind": "refines",
+      "created_at": "2026-12-28T08:18:45Z"
+    },
+    {
+      "from_id": "c6bfd249-13c0-4679-a18d-0fe369dbf543",
+      "to_id": "e3ed2d67-ca7a-41dd-95ca-e9e1681ce9ef",
+      "kind": "depends_on",
+      "created_at": "2026-12-28T08:18:45Z"
     }
   ],
   "decision_observed_files": [
@@ -3440,7 +3501,7 @@
       "started_at": "2026-12-28T06:05:49Z"
     }
   ],
-  "exported_at_commit": "ca9f6ef38e067740eab62de6098915fbce9898ee",
+  "exported_at_commit": "bf7e051792df3f0a526fb73013749e5015c82a1d",
   "events": [
     {
       "id": "df9f8743-b6e7-45a9-8712-6dde6ff331af",
@@ -7066,6 +7127,110 @@
         "session_id": "",
         "spawned_by": "",
         "title": "Refocus Phase 3: pure Go, heuristics cut, WAL readers"
+      }
+    },
+    {
+      "id": "80bd4227-b38b-45f0-8a13-99a96171b50b",
+      "ts": "2026-12-28T08:18:42.259143035Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "e3ed2d67-ca7a-41dd-95ca-e9e1681ce9ef",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "",
+        "spawned_by": "",
+        "supersedes": "b4e2feb0-daec-4057-8f7c-b1270de8dcbf",
+        "title": "Slim MCP: 6 governance tools, decisions-first",
+        "trigger": "",
+        "why": "Phase 4 refocus: the 15-tool/139-field surface cost ~5k tokens per session and duplicated CLI operator surfaces; governance needs rules/decide/propose/gate/why/timeline only, hooks carry per-edit enforcement"
+      }
+    },
+    {
+      "id": "3f9d4111-26b6-4eaf-8b1d-a001c1f31181",
+      "ts": "2026-12-28T08:18:42.271368553Z",
+      "type": "decision.superseded",
+      "entity_type": "decision",
+      "entity_id": "b4e2feb0-daec-4057-8f7c-b1270de8dcbf",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 2,
+        "lifecycle": "superseded",
+        "needs_review": [],
+        "parent_session_id": "",
+        "session_id": "",
+        "spawned_by": "",
+        "superseded_by": "e3ed2d67-ca7a-41dd-95ca-e9e1681ce9ef",
+        "title": "Retrieval demoted: decisions-first, no explore",
+        "trigger": "",
+        "why": "Phase 4 refocus: the 15-tool/139-field surface cost ~5k tokens per session and duplicated CLI operator surfaces; governance needs rules/decide/propose/gate/why/timeline only, hooks carry per-edit enforcement"
+      }
+    },
+    {
+      "id": "f4b6df18-ab49-4a44-89d3-1eeac4819719",
+      "ts": "2026-12-28T08:18:42.363392766Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "c6bfd249-13c0-4679-a18d-0fe369dbf543",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "rule": "Governance is automatic and path-scoped: trace hook pre-edit injects governing rules and denies needs_review, post-edit auto-logs file.edited + observed files (hook-reported, never unreported capture per D2); gate/check need no task when paths or --changed scope them; install claude writes repo-root .mcp.json with absolute binary+root and merges settings hooks, cursor-hook wires hooks.json pre/post; trace check --base fails CI on needs_review or stale core rules; MCP claims/sessions (D30) are CLI-only now, advisory semantics unchanged",
+        "session_id": "",
+        "spawned_by": "",
+        "title": "Phase 4 automatic governance: hooks, task-optional gate, CI check"
+      }
+    },
+    {
+      "id": "126f264b-1a7c-4664-857f-4f7f32102574",
+      "ts": "2026-12-28T08:18:45.37349094Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "c6bfd249-13c0-4679-a18d-0fe369dbf543",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "decided_by_model": "",
+        "kind": "depends_on",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "",
+        "spawned_by": "",
+        "title": "Phase 4 automatic governance: hooks, task-optional gate, CI check",
+        "to": "e3ed2d67-ca7a-41dd-95ca-e9e1681ce9ef",
+        "why": ""
+      }
+    },
+    {
+      "id": "9e944297-25ff-44ea-8f01-18d4431145df",
+      "ts": "2026-12-28T08:18:45.515457433Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "c6bfd249-13c0-4679-a18d-0fe369dbf543",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "decided_by_model": "",
+        "kind": "refines",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "",
+        "spawned_by": "",
+        "title": "Phase 4 automatic governance: hooks, task-optional gate, CI check",
+        "to": "da2f45c7-0355-4993-b553-be313e0a39d1",
+        "why": ""
       }
     }
   ]

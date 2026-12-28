@@ -132,7 +132,7 @@ func cmdInstallCursor(projectRoot string, args []string) int {
 func cmdInstallClaude(projectRoot string, args []string) int {
 	fs := flag.NewFlagSet("install claude", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	write := fs.Bool("write", false, "write .claude/trace-mcp.json when marker present")
+	write := fs.Bool("write", false, "merge .mcp.json + .claude/settings.json hooks when marker present")
 	bin := fs.String("bin", "trace-mcp", "trace-mcp binary (PATH name or absolute path)")
 	args = flagsFirst(args, map[string]bool{"write": false, "bin": true})
 	if err := fs.Parse(args); err != nil {
@@ -151,6 +151,7 @@ func cmdInstallClaude(projectRoot string, args []string) int {
 	opts := install.InstallOpts{
 		Write:       *write,
 		Bin:         *bin,
+		TraceBin:    selfExecutable(),
 		ProjectRoot: projectRoot,
 		Out:         os.Stdout,
 		ErrOut:      os.Stderr,
@@ -165,7 +166,7 @@ func cmdInstallClaude(projectRoot string, args []string) int {
 func cmdInstallCursorHook(projectRoot string, args []string) int {
 	fs := flag.NewFlagSet("install cursor-hook", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	write := fs.Bool("write", false, "install preToolUse hook calling trace gate")
+	write := fs.Bool("write", false, "install preToolUse/postToolUse/afterFileEdit hooks calling trace hook")
 	args = flagsFirst(args, map[string]bool{"write": false})
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
@@ -182,6 +183,7 @@ func cmdInstallCursorHook(projectRoot string, args []string) int {
 	}
 	opts := install.InstallOpts{
 		Write:       *write,
+		TraceBin:    selfExecutable(),
 		ProjectRoot: projectRoot,
 		ErrOut:      os.Stderr,
 	}
@@ -190,4 +192,13 @@ func cmdInstallCursorHook(projectRoot string, args []string) int {
 		return exitFail
 	}
 	return exitOK
+}
+
+// selfExecutable is this trace binary's path, pinned into installed
+// hook commands so hooks do not depend on PATH.
+func selfExecutable() string {
+	if exe, err := os.Executable(); err == nil {
+		return exe
+	}
+	return "trace"
 }

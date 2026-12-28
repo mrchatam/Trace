@@ -8,6 +8,7 @@ import (
 	"os"
 
 	"github.com/mrchatam/Trace/internal/gate"
+	"github.com/mrchatam/Trace/internal/gitcli"
 	"github.com/mrchatam/Trace/internal/store"
 )
 
@@ -18,17 +19,18 @@ const exitGateBlocked = 1
 func cmdGate(root string, args []string) int {
 	fs := flag.NewFlagSet("gate", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	taskID := fs.String("task", "", "task UUID")
+	taskID := fs.String("task", "", "task ref (optional when --path/--changed given)")
 	forWhat := fs.String("for", "edit", "gate moment: edit|done|export")
 	var paths stringList
 	fs.Var(&paths, "path", "project-relative path the action touches (repeatable)")
+	changed := fs.Bool("changed", false, "govern git-changed paths (tracked vs HEAD + untracked)")
 	session := fs.String("session", "", "own session id (default: env/config; own claims do not warn)")
 	actor := fs.String("actor", "", "own actor (default: env/config)")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
-	if *taskID == "" {
-		fmt.Fprintf(os.Stderr, "usage: trace gate --task <id> [--for edit|done|export] [--path <p>]\n")
+	if *taskID == "" && len(paths) == 0 && !*changed {
+		fmt.Fprintf(os.Stderr, "usage: trace gate [--task <id>] [--for edit|done|export] [--path <p>] [--changed]\n")
 		return exitUsage
 	}
 	gf, err := gate.ParseFor(*forWhat)
@@ -40,6 +42,14 @@ func cmdGate(root string, args []string) int {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "gate: %v\n", err)
 		return exitFail
+	}
+	if *changed {
+		changedPaths, err := gitcli.WorktreeChangedPaths(context.Background(), abs)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "gate: --changed: %v\n", err)
+			return exitFail
+		}
+		paths = append(paths, changedPaths...)
 	}
 	// Edit gate with paths logs observed affects (a write); every
 	// other gate moment is a pure read and must not block on a writer.

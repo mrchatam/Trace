@@ -4,11 +4,17 @@
 // policy inputs. Today it checks only task/review-adjacent state that
 // can be decided from the store alone:
 //
-//   - edit:   the task exists and is not in a terminal work state.
-//   - done:   the task exists. Review PASS / operator claim /
-//     allow-done hatch are enforced by domain.TransitionTask, not here,
-//     because only the transition call knows which claim is being made.
-//   - export: the task exists.
+//   - edit:   when a task is given it exists and is not terminal.
+//   - done:   when a task is given it exists. Review PASS / operator
+//     claim / allow-done hatch are enforced by domain.TransitionTask,
+//     not here, because only the transition call knows which claim
+//     is being made.
+//   - export: when a task is given it exists.
+//
+// Phase 4: TaskID is optional when Paths are given — governance is
+// path-scoped first (hooks and CI have paths, not seed tasks). With
+// neither task nor paths there is nothing to govern, which is a
+// violation, not a silent pass.
 //
 // Decision-rules enforcement: Evaluate resolves governing accepted
 // decisions for Input.Paths (plus task-linked decisions) and returns
@@ -102,47 +108,60 @@ func Evaluate(ctx context.Context, st *store.Store, in Input) (Result, error) {
 	}
 	res := Result{For: string(forWhat), TaskID: in.TaskID, Violations: []Violation{}}
 
-	// Task ref may be a short id (T<n>), UUID, UUID prefix, or exact title.
-	taskID, err := st.ResolveRef("task", in.TaskID)
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) || store.IsAmbiguousRef(err) {
-			res.Violations = append(res.Violations, Violation{
-				Code:       "gate_failed",
-				For:        string(forWhat),
-				Message:    fmt.Sprintf("gate failed: %v", err),
-				ReasonCode: "task_not_found",
-				Remedy:     "list tasks with `trace tasks` (MCP trace_tasks) and retry with a real task id (short id T<n>, UUID, or exact title)",
-			})
-			return res, nil
-		}
-		return Result{}, fmt.Errorf("gate: resolve task: %w", err)
-	}
-	in.TaskID = taskID
-	res.TaskID = taskID
-	task, err := st.GetTask(in.TaskID)
-	if err != nil {
-		return Result{}, fmt.Errorf("gate: load task: %w", err)
+	if in.TaskID == "" && len(in.Paths) == 0 {
+		res.Violations = append(res.Violations, Violation{
+			Code:       "gate_failed",
+			For:        string(forWhat),
+			Message:    "gate failed: no task and no paths — nothing to govern",
+			ReasonCode: "task_or_paths_required",
+			Remedy:     "pass --task <id>, --path <p> (repeatable), or --changed for git-changed paths",
+		})
+		return res, nil
 	}
 
-	switch forWhat {
-	case ForEdit:
-		if isTerminal(task.WorkState) {
-			res.Violations = append(res.Violations, Violation{
-				Code:       "task_terminal",
-				For:        string(forWhat),
-				Message:    fmt.Sprintf("edit blocked: task %q is %s (terminal)", in.TaskID, task.WorkState),
-				ReasonCode: "task_terminal",
-				Remedy:     "reopen the task with `trace transition` or pick a non-terminal task",
-			})
-			return res, nil
+	if in.TaskID != "" {
+		// Task ref may be a short id (T<n>), UUID, UUID prefix, or exact title.
+		taskID, err := st.ResolveRef("task", in.TaskID)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) || store.IsAmbiguousRef(err) {
+				res.Violations = append(res.Violations, Violation{
+					Code:       "gate_failed",
+					For:        string(forWhat),
+					Message:    fmt.Sprintf("gate failed: %v", err),
+					ReasonCode: "task_not_found",
+					Remedy:     "list tasks with `trace tasks` and retry with a real task id (short id T<n>, UUID, or exact title)",
+				})
+				return res, nil
+			}
+			return Result{}, fmt.Errorf("gate: resolve task: %w", err)
 		}
-	case ForDone:
-		// Existence + governance checks below; no code index exists
-		// to drift (Phase 3 removed tree-sitter indexing).
-	case ForExport:
-		// Existence is the whole export gate today.
-	}
+		in.TaskID = taskID
+		res.TaskID = taskID
+		task, err := st.GetTask(in.TaskID)
+		if err != nil {
+			return Result{}, fmt.Errorf("gate: load task: %w", err)
+		}
 
+		switch forWhat {
+		case ForEdit:
+			if isTerminal(task.WorkState) {
+				res.Violations = append(res.Violations, Violation{
+					Code:       "task_terminal",
+					For:        string(forWhat),
+					Message:    fmt.Sprintf("edit blocked: task %q is %s (terminal)", in.TaskID, task.WorkState),
+					ReasonCode: "task_terminal",
+					Remedy:     "reopen the task with `trace transition` or pick a non-terminal task",
+				})
+				return res, nil
+			}
+		case ForDone:
+			// Existence + governance checks below; no code index exists
+			// to drift (Phase 3 removed tree-sitter indexing).
+		case ForExport:
+			// Existence is the whole export gate today.
+		}
+
+	}
 	// Decision governance: surface governing rules; block on stale
 	// (needs_review) governance; warn on pending proposals.
 	svc := domain.New(st)
@@ -175,10 +194,12 @@ func Evaluate(ctx context.Context, st *store.Store, in Input) (Result, error) {
 		}
 		res.Warnings = append(res.Warnings, rr.Warnings...)
 	}
-	if rr, err := svc.RulesFor(ctx, "", in.TaskID); err == nil {
-		collect(rr)
-	} else {
-		return Result{}, fmt.Errorf("gate: rules for task: %w", err)
+	if in.TaskID != "" {
+		if rr, err := svc.RulesFor(ctx, "", in.TaskID); err == nil {
+			collect(rr)
+		} else {
+			return Result{}, fmt.Errorf("gate: rules for task: %w", err)
+		}
 	}
 	for _, path := range in.Paths {
 		rr, err := svc.RulesFor(ctx, path, "")

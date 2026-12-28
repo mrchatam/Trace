@@ -1,43 +1,42 @@
 package install
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 )
 
-const (
-	cursorHookCommandRel = ".cursor/hooks/trace-loop-gate.sh"
-	cursorHookMatcher    = "Write|StrReplace|ApplyPatch|EditNotebook"
-)
+const cursorHookMatcher = "Write|StrReplace|ApplyPatch|EditNotebook"
 
-// HookDriftNote documents the Cursor upgrade schema compatibility verification
-// steps agents and operators must follow after any Cursor upgrade (INT-11).
+// HookDriftNote documents the Cursor upgrade schema compatibility
+// verification steps after any Cursor upgrade (INT-11).
 //
-// Schema field to watch: the preToolUse entry format in .cursor/hooks.json.
-// Policy failClosed is implemented in CursorLoopGateHookScript (Option A:
-// enforce=strict + empty TRACE_TASK_ID → deny). Cursor hooks.json keeps
-// failClosed: false so hook crashes do not lock out default-off projects.
+// Phase 4 wiring: .cursor/hooks.json preToolUse runs
+// `trace hook pre-edit`, postToolUse and afterFileEdit run
+// `trace hook post-edit`; the harness hook JSON reaches the binary
+// on stdin untouched (the legacy shell script discarded the path
+// and demanded TRACE_TASK_ID). failClosed stays false so a hook
+// crash never locks the editor out; needs_review governance still
+// denies via the JSON permission field.
 const HookDriftNote = `Hook drift verification (INT-11) — run after each Cursor upgrade:
 
-1. Run ` + "`trace install --check`" + ` (or ` + "`trace install cursor-hook`" + ` without --write) to
+1. Run ` + "`trace install detect`" + ` (or ` + "`trace install cursor-hook`" + ` without --write) to
    verify .cursor/hooks.json schema compatibility.
-2. Schema field to watch: preToolUse entry format in .cursor/hooks.json
-   (each entry: {"command": "...", "matcher": "...", "failClosed": false}).
-   Cursor failClosed stays false; script-level Option A deny applies when
-   .trace/config.json enforce=strict and TRACE_TASK_ID is absent.
-3. Escalation: if schema drift is detected, re-run ` + "`trace install`" + ` (with --write)
-   to regenerate hooks.json from the current template.`
+2. Schema fields to watch: preToolUse/postToolUse/afterFileEdit entry
+   format in .cursor/hooks.json (each entry:
+   {"command": "... trace hook pre-edit|post-edit", "matcher": "...",
+   "failClosed": false}).
+3. Escalation: if schema drift is detected, re-run
+   ` + "`trace install cursor-hook --write`" + ` to regenerate the Trace
+   entries from the current template.`
 
 type cursorHookTarget struct{}
 
 func (cursorHookTarget) ID() string   { return TargetCursorHook }
 func (cursorHookTarget) Tier() string { return TierConditional }
 
-func (cursorHookTarget) Detect(opts InstallOpts) DetectResult {
+func (c cursorHookTarget) Detect(opts InstallOpts) DetectResult {
 	root := projectRoot(opts)
 	if hasCursorDir(root) {
 		return DetectResult{Detected: true, Reason: "found .cursor/ under " + root}
@@ -57,35 +56,30 @@ func (c cursorHookTarget) Install(opts InstallOpts) error {
 
 	if !opts.Write {
 		fmt.Fprint(errOut, EnforcementRulesMarkdown())
-		fmt.Fprintf(errOut, "install: cursor-hook preToolUse → trace gate --for edit (requires .cursor/ under project)\n")
+		fmt.Fprintf(errOut, "install: cursor-hook preToolUse → %s; postToolUse/afterFileEdit → %s (requires .cursor/ under project)\n",
+			hookCommand(opts, root, "pre-edit"), hookCommand(opts, root, "post-edit"))
 		return nil
 	}
 
 	if !hasCursorDir(root) {
 		return fmt.Errorf("install: cursor-hook is CONDITIONAL — require .cursor/ under %s", root)
 	}
-
-	scriptPath := filepath.Join(root, cursorHookScriptRel)
-	if err := os.MkdirAll(filepath.Dir(scriptPath), 0o755); err != nil {
+	if err := upsertCursorHooksJSON(opts, root); err != nil {
 		return err
 	}
-	if err := os.WriteFile(scriptPath, []byte(CursorLoopGateHookScript()), 0o755); err != nil {
-		return err
-	}
-	if err := upsertCursorHooksJSON(root); err != nil {
-		return err
-	}
+	// Legacy shell script is superseded by the Go hook command.
+	_ = os.Remove(filepath.Join(root, cursorHookScriptRel))
 	if err := UpsertAgentsMD(root); err != nil {
 		return err
 	}
-	fmt.Fprintf(errOut, "install: wrote %s\n", scriptPath)
+	fmt.Fprintf(errOut, "install: wrote %s (preToolUse/postToolUse/afterFileEdit → trace hook)\n",
+		filepath.Join(root, cursorHooksJSONRel))
 	return nil
 }
 
 func (c cursorHookTarget) Uninstall(opts InstallOpts) error {
 	root := projectRoot(opts)
-	scriptPath := filepath.Join(root, cursorHookScriptRel)
-	_ = os.Remove(scriptPath)
+	_ = os.Remove(filepath.Join(root, cursorHookScriptRel))
 	if err := removeTraceHookFromHooksJSON(root); err != nil {
 		return err
 	}
@@ -93,109 +87,118 @@ func (c cursorHookTarget) Uninstall(opts InstallOpts) error {
 }
 
 func hasTraceHookInHooksJSON(root string) bool {
-	path := filepath.Join(root, cursorHooksJSONRel)
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(filepath.Join(root, cursorHooksJSONRel))
 	if err != nil {
 		return false
 	}
-	return strings.Contains(string(raw), "trace-loop-gate.sh")
+	return isTraceHookCommand(string(raw))
 }
 
-func upsertCursorHooksJSON(root string) error {
-	path := filepath.Join(root, cursorHooksJSONRel)
-	var doc map[string]any
-	if raw, err := os.ReadFile(path); err == nil {
-		if err := json.Unmarshal(raw, &doc); err != nil {
-			return fmt.Errorf("invalid JSON in %s: %w", path, err)
+// cursorHookEvents maps hooks.json events to hook verbs.
+var cursorHookEvents = map[string]string{
+	"preToolUse":    "pre-edit",
+	"postToolUse":   "post-edit",
+	"afterFileEdit": "post-edit",
+}
+
+func stripTraceCursorEntries(list []any) []any {
+	out := make([]any, 0, len(list))
+	for _, item := range list {
+		m, ok := item.(map[string]any)
+		if ok {
+			if cmd, _ := m["command"].(string); isTraceHookCommand(cmd) {
+				continue
+			}
 		}
-	} else if !os.IsNotExist(err) {
-		return err
+		out = append(out, item)
 	}
-	if doc == nil {
-		doc = map[string]any{}
+	return out
+}
+
+func upsertCursorHooksJSON(opts InstallOpts, root string) error {
+	path := filepath.Join(root, cursorHooksJSONRel)
+	doc, err := readJSONDoc(path)
+	if err != nil {
+		return err
 	}
 	hooks, _ := doc["hooks"].(map[string]any)
 	if hooks == nil {
 		hooks = map[string]any{}
 		doc["hooks"] = hooks
 	}
-	pre, _ := hooks["preToolUse"].([]any)
-	if pre == nil {
-		pre = []any{}
-	}
-	entry := map[string]any{
-		"command":    cursorHookCommandRel,
-		"matcher":    cursorHookMatcher,
-		"failClosed": false,
-	}
-	filtered := make([]any, 0, len(pre)+1)
-	for _, item := range pre {
-		m, ok := item.(map[string]any)
-		if !ok {
-			filtered = append(filtered, item)
-			continue
+	for event, verb := range cursorHookEvents {
+		list, _ := hooks[event].([]any)
+		list = stripTraceCursorEntries(list)
+		entry := map[string]any{
+			"command":    hookCommand(opts, root, verb),
+			"matcher":    cursorHookMatcher,
+			"failClosed": false,
 		}
-		cmd, _ := m["command"].(string)
-		if strings.Contains(cmd, "trace-loop-gate.sh") {
-			continue
-		}
-		filtered = append(filtered, item)
+		hooks[event] = append(list, entry)
 	}
-	filtered = append(filtered, entry)
-	hooks["preToolUse"] = filtered
-	out, err := json.MarshalIndent(doc, "", "  ")
-	if err != nil {
-		return err
-	}
-	out = append(out, '\n')
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(path, out, 0o644)
+	return writeJSONDoc(path, doc)
 }
 
 func removeTraceHookFromHooksJSON(root string) error {
 	path := filepath.Join(root, cursorHooksJSONRel)
-	raw, err := os.ReadFile(path)
-	if err != nil {
+	if _, err := os.Stat(path); err != nil {
 		if os.IsNotExist(err) {
 			return nil
 		}
 		return err
 	}
-	var doc map[string]any
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return fmt.Errorf("invalid JSON in %s: %w", path, err)
+	doc, err := readJSONDoc(path)
+	if err != nil {
+		return err
 	}
 	hooks, _ := doc["hooks"].(map[string]any)
 	if hooks == nil {
 		return nil
 	}
-	pre, _ := hooks["preToolUse"].([]any)
-	if pre == nil {
-		return nil
-	}
-	filtered := make([]any, 0, len(pre))
-	for _, item := range pre {
-		m, ok := item.(map[string]any)
-		if !ok {
-			filtered = append(filtered, item)
+	changed := false
+	for event := range cursorHookEvents {
+		list, _ := hooks[event].([]any)
+		if list == nil {
 			continue
 		}
-		cmd, _ := m["command"].(string)
-		if strings.Contains(cmd, "trace-loop-gate.sh") {
+		kept := stripTraceCursorEntries(list)
+		if len(kept) != len(list) {
+			changed = true
+		}
+		if len(kept) == 0 {
+			delete(hooks, event)
+		} else {
+			hooks[event] = kept
+		}
+	}
+	// Legacy installs only had preToolUse; also sweep any other
+	// event lists carrying our command.
+	for event, raw := range hooks {
+		if _, known := cursorHookEvents[event]; known {
 			continue
 		}
-		filtered = append(filtered, item)
+		list, _ := raw.([]any)
+		if list == nil {
+			continue
+		}
+		kept := stripTraceCursorEntries(list)
+		if len(kept) != len(list) {
+			changed = true
+			if len(kept) == 0 {
+				delete(hooks, event)
+			} else {
+				hooks[event] = kept
+			}
+		}
 	}
-	if len(filtered) == len(pre) {
+	if !changed {
 		return nil
 	}
-	hooks["preToolUse"] = filtered
-	out, err := json.MarshalIndent(doc, "", "  ")
-	if err != nil {
-		return err
+	if len(hooks) == 0 {
+		delete(doc, "hooks")
 	}
-	out = append(out, '\n')
-	return os.WriteFile(path, out, 0o644)
+	if len(doc) == 0 {
+		return os.Remove(path)
+	}
+	return writeJSONDoc(path, doc)
 }

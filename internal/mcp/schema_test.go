@@ -8,10 +8,7 @@ import (
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/mrchatam/Trace/internal/domain"
-
 	tracemcp "github.com/mrchatam/Trace/internal/mcp"
-	"github.com/mrchatam/Trace/internal/store"
 )
 
 // toolListSchemas connects an in-memory client to the server and returns the
@@ -57,8 +54,8 @@ func toolListSchemas(t *testing.T) map[string]map[string]any {
 // must carry real enum/range keywords, not only free-text descriptions.
 func TestToolSchemasCarryEnumsAndRanges(t *testing.T) {
 	schemas := toolListSchemas(t)
-	if len(schemas) != 15 {
-		t.Fatalf("want 15 tools, got %d", len(schemas))
+	if len(schemas) != 6 {
+		t.Fatalf("want 6 tools, got %d", len(schemas))
 	}
 
 	enumCases := []struct {
@@ -66,14 +63,13 @@ func TestToolSchemasCarryEnumsAndRanges(t *testing.T) {
 		want       []string
 	}{
 		{"trace_gate", "for", []string{"edit", "done", "export"}},
-		{"trace_review", "result", []string{"PASS", "FAIL", "UNCERTAIN"}},
-		{"trace_search", "matcher", []string{"and", "ops"}},
-		{"trace_search", "kind", []string{"all", "decision", "task", "symbol"}},
-		{"trace_tasks", "work_state", []string{"PENDING", "IN_PROGRESS", "AWAITING_REVIEW", "BLOCKED", "FAILED", "DONE", "STALE", "SKIPPED"}},
-		{"trace_transition", "to_state", []string{"DONE", "BLOCKED", "FAILED"}},
-		{"trace_context", "format", []string{"json", "markdown", "both"}},
-		{"trace_decide", "action", []string{"decide", "propose", "supersede", "accept", "reject", "reconfirm", "retire", "relayer", "relate", "tree"}},
+		{"trace_why", "action", []string{"why", "impact", "stale", "search"}},
+		{"trace_why", "matcher", []string{"and", "ops"}},
+		{"trace_why", "kind", []string{"all", "decision", "task", "symbol"}},
+		{"trace_decide", "action", []string{"decide", "supersede", "retire", "relayer", "reconfirm", "relate", "unrelate", "retype", "tree"}},
 		{"trace_decide", "authority", []string{"user", "agent", "provisional"}},
+		{"trace_propose", "action", []string{"propose", "accept", "reject"}},
+		{"trace_timeline", "action", []string{"record", "list"}},
 	}
 	for _, tc := range enumCases {
 		t.Run(tc.tool+"."+tc.prop, func(t *testing.T) {
@@ -100,10 +96,9 @@ func TestToolSchemasCarryEnumsAndRanges(t *testing.T) {
 		tool, prop string
 		min, max   float64
 	}{
-		{"trace_search", "limit", 1, 64},
-		{"trace_tasks", "limit", 1, 500},
-		{"trace_context", "depth", 1, 2},
-		{"trace_context", "max_layer", 1, 3},
+		{"trace_why", "limit", 1, 64},
+		{"trace_timeline", "limit", 1, 500},
+		{"trace_decide", "confidence", 0, 1},
 	}
 	for _, tc := range rangeCases {
 		t.Run(tc.tool+"."+tc.prop+" range", func(t *testing.T) {
@@ -160,48 +155,6 @@ func TestServerExposesEveryToolDescription(t *testing.T) {
 	}
 }
 
-// TestListEnvelopeIsUniform proves #157: the list-shaped responses all carry
-// ok/items/count/truncated.
-func TestListEnvelopeIsUniform(t *testing.T) {
-	dir, ctx := writeFixture(t)
-	srv := addServer(t, dir)
-	seedEnvelopeFixture(t, dir)
-
-	cases := []struct {
-		name string
-		call func() (any, any, error)
-	}{
-		{"trace_tasks", func() (any, any, error) {
-			return tracemcp.CallTasks(srv, ctx, tracemcp.TasksInput{})
-		}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			res, _, err := tc.call()
-			if err != nil {
-				t.Fatal(err)
-			}
-			raw := tracemcp.ResultText(t, res)
-			var env map[string]any
-			if err := json.Unmarshal([]byte(raw), &env); err != nil {
-				t.Fatalf("must be an object envelope: %v\n%s", err, raw)
-			}
-			for _, key := range []string{"ok", "items", "count", "truncated"} {
-				if _, ok := env[key]; !ok {
-					t.Fatalf("envelope missing %q: %s", key, raw)
-				}
-			}
-			items, ok := env["items"].([]any)
-			if !ok {
-				t.Fatalf("items must be an array (empty list must be [] not null): %s", raw)
-			}
-			if int(env["count"].(float64)) != len(items) {
-				t.Fatalf("count %v must equal len(items) %d: %s", env["count"], len(items), raw)
-			}
-		})
-	}
-}
-
 func propSchema(t *testing.T, schema map[string]any, prop string) map[string]any {
 	t.Helper()
 	props, ok := schema["properties"].(map[string]any)
@@ -213,30 +166,4 @@ func propSchema(t *testing.T, schema map[string]any, prop string) map[string]any
 		t.Fatalf("schema has no property %q: %v", prop, props)
 	}
 	return raw
-}
-
-// seedEnvelopeFixture writes a goal, a linked task, one change and one
-// regression, then releases the store lock so the MCP server can open the same
-// project. It returns the task id.
-func seedEnvelopeFixture(t *testing.T, dir string) string {
-	t.Helper()
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	svc := domain.New(st)
-	ctx := context.Background()
-
-	goal, err := svc.CreateGoal(ctx, domain.GoalInput{Title: "envelope goal"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	task, err := svc.CreateTask(ctx, domain.TaskInput{Title: "envelope task", GoalID: &goal.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return task.ID
 }

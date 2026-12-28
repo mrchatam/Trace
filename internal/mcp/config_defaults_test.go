@@ -9,7 +9,7 @@ import (
 	tracemcp "github.com/mrchatam/Trace/internal/mcp"
 )
 
-// MCP decide/add-decision/record take .trace/config.json defaults for
+// MCP decide/timeline-record take .trace/config.json defaults for
 // omitted actor/authority/applies_to; explicit fields win; invalid
 // config is an error, never silently ignored.
 func TestMCPConfigDefaults(t *testing.T) {
@@ -32,8 +32,8 @@ func TestMCPConfigDefaults(t *testing.T) {
 			t.Fatalf("decide defaults missing %s: %s", want, got)
 		}
 	}
-	res, _, err = tracemcp.CallRecord(srv, ctx, tracemcp.RecordInput{
-		Type: "agent.note", SessionID: "s1", Summary: "hi",
+	res, _, err = tracemcp.CallTimeline(srv, ctx, tracemcp.TimelineInput{
+		Action: "record", Type: "agent.note", SessionID: "s1", Summary: "hi",
 	})
 	if err != nil {
 		t.Fatal(err)

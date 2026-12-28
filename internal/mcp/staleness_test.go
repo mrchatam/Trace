@@ -11,7 +11,7 @@ import (
 	"github.com/mrchatam/Trace/internal/store"
 )
 
-// trace_decide action=stale mirrors `trace stale`.
+// trace_why action=stale mirrors `trace stale` (Phase 4).
 func TestMCPStaleAction(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"),
@@ -32,7 +32,7 @@ func TestMCPStaleAction(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	res, _, err := tracemcp.CallDecide(srv, ctx, tracemcp.DecideInput{Action: "stale"})
+	res, _, err := tracemcp.CallWhy(srv, ctx, tracemcp.WhyInput{Action: "stale"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -7,7 +7,7 @@ graph, planner, or deliberation loop (removed; do not reintroduce).
 
 ## Stack
 
-- **Go** module `github.com/mrchatam/Trace`; CLI `trace`, MCP `trace-mcp` (stdio, 15 tools)
+- **Go** module `github.com/mrchatam/Trace`; CLI `trace`, MCP `trace-mcp` (stdio, 6 tools)
 - SQLite under `.trace/trace.db` only (gitignored); never open or create project-root `trace.db`
 - Pure Go (`CGO_ENABLED=0` both binaries, no tree-sitter/indexing); Git via CLI behind a VCS interface; SQLite WAL, read-only handles for read paths
 - Gate seam: `internal/gate` (`trace gate` / MCP `trace_gate`) — returns governing rules, blocks on needs_review governance
@@ -29,12 +29,17 @@ graph, planner, or deliberation loop (removed; do not reintroduce).
 
 ## Agent workflow on this repo
 
+Hooks inject governing rules before edits and auto-log after
+(`trace hook pre-edit/post-edit`, task-optional). Otherwise:
 `trace_rules` for paths you will touch (follow governing decisions;
-propose changes, never drift) → `trace_tasks` → `trace_context` →
-`trace_gate` (for=edit, with paths) before edits → `trace_record`
-consequential actions → `trace_review` before DONE. Record settled
-project-shaping choices with `trace_decide`. Compose discovery as `trace_search` → `trace_why` →
-`trace_impact`; never dump the full graph.
+propose changes, never drift) → `trace_gate` (for=edit, paths, no
+task needed) before edits → record consequential actions with
+`trace_timeline` action=record → `trace_gate` for=done changed=true
+before done; CI runs `trace check --base <ref>`. Record settled
+project-shaping choices with `trace_decide`, changes to user rules
+with `trace_propose`. Compose discovery as `trace_why`
+action=search → why → impact; never dump the full graph. CLI keeps
+tasks/goals/reviews/claims/sessions for operators.
 
 <!-- trace:core-rules:start -->
 ## Governing decisions (Trace core rules)

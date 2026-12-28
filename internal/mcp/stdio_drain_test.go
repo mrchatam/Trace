@@ -63,7 +63,7 @@ func TestStdioEOFDrainsQueuedRequests(t *testing.T) {
 	dir := seedRulesProject(t)
 	input := mcpInitialize + mcpInitialized +
 		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}` + "\n" +
-		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"trace_version","arguments":{}}}` + "\n" +
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"trace_rules","arguments":{"core":true}}}` + "\n" +
 		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"trace_rules","arguments":{"path":"auth/login.tsx"}}}` + "\n"
 	var out bytes.Buffer
 	srv := NewServer(Options{ProjectRoot: dir})

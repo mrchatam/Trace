@@ -38,6 +38,9 @@ type InstallOpts struct {
 	Write bool
 	// Bin is the trace-mcp binary path/name (Cursor).
 	Bin string
+	// TraceBin is the trace CLI binary path/name for hook commands.
+	// Empty derives the sibling of Bin (trace-mcp -> trace) or "trace".
+	TraceBin string
 	// MCPJSON overrides the Cursor mcp.json path (tests / --mcp-json).
 	MCPJSON string
 	// ProjectRoot is the project directory for marker checks (claude). Empty → ".".

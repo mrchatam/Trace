@@ -91,7 +91,7 @@ func TestInstallCursorIncludesLoopGateRule(t *testing.T) {
 	if !strings.Contains(body, "Worker inheritance") {
 		t.Error("cursor rules missing Worker inheritance guidance (FM-04)")
 	}
-	if !(strings.Contains(body, "trace gate --task") && strings.Contains(body, "--for done") && !strings.Contains(body, "trace gap")) {
+	if !(strings.Contains(body, "trace gate --for done --changed") && !strings.Contains(body, "trace gap")) {
 		t.Fatalf("missing gate done command guidance: %s", body)
 	}
 }
@@ -130,7 +130,7 @@ func TestInstallAgentsMDEnforcementBlock(t *testing.T) {
 	if !strings.Contains(body, "Parent orchestrator") {
 		t.Error("AGENTS.md missing Parent orchestrator rule (INT-04 / FM-04)")
 	}
-	if !(strings.Contains(body, "trace gate --task") && strings.Contains(body, "--for done") && !strings.Contains(body, "trace gap")) {
+	if !(strings.Contains(body, "trace gate --for done --changed") && !strings.Contains(body, "trace gap")) {
 		t.Fatalf("missing gate done command guidance: %s", body)
 	}
 }
@@ -265,7 +265,7 @@ func TestInstallClaudeIncludesLoopGateRule(t *testing.T) {
 		}
 		if strings.Contains(body, "mandatory gap pass") &&
 			strings.Contains(body, "TRACE_TASK_ID") &&
-			(strings.Contains(body, "trace gate --task") && strings.Contains(body, "--for done") && !strings.Contains(body, "trace gap")) {
+			(strings.Contains(body, "trace gate --for done --changed") && !strings.Contains(body, "trace gap")) {
 			foundGapPass = true
 		}
 	}
@@ -325,95 +325,24 @@ func TestInstallCursorHookCallsGate(t *testing.T) {
 	if err := tgt.Install(install.InstallOpts{
 		Write:       true,
 		ProjectRoot: root,
+		TraceBin:    "/opt/trace",
 		ErrOut:      os.Stderr,
 	}); err != nil {
 		t.Fatalf("Install: %v", err)
 	}
-	raw, err := os.ReadFile(filepath.Join(root, ".cursor", "hooks", "trace-loop-gate.sh"))
+	raw, err := os.ReadFile(filepath.Join(root, ".cursor", "hooks.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	body := string(raw)
-	if !strings.Contains(body, "gate") {
-		t.Fatalf("missing gate in script: %s", body)
+	for _, want := range []string{"hook pre-edit", "hook post-edit", "preToolUse", "postToolUse", "afterFileEdit"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("hooks.json missing %q: %s", want, body)
+		}
 	}
-	if !strings.Contains(body, "--for edit") {
-		t.Fatalf("missing --for edit in script: %s", body)
+	if strings.Contains(body, "TRACE_TASK_ID") || strings.Contains(body, "trace-loop-gate") {
+		t.Fatalf("hooks must be task-optional Go commands: %s", body)
 	}
-	// Option A: empty-task branch must gate on enforce=strict (not always-allow).
-	if !strings.Contains(body, `"enforce"`) || !strings.Contains(body, "strict") {
-		t.Fatalf("script missing Option A strict config check: %s", body)
-	}
-}
-
-func TestCursorLoopGateFailClosedStrictNoTask(t *testing.T) {
-	root := t.TempDir()
-	scriptPath := writeLoopGateScript(t, root)
-	if err := os.MkdirAll(filepath.Join(root, ".trace"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, ".trace", "config.json"), []byte(`{"enforce":"strict"}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	out, code := runLoopGateHook(t, root, scriptPath, "", nil)
-	assertPermissionJSON(t, out, "deny")
-	if code == 0 {
-		t.Fatalf("strict+no-task: want non-zero exit, got 0 stdout=%s", out)
-	}
-}
-
-func TestCursorLoopGateAllowNonStrictNoTask(t *testing.T) {
-	cases := []struct {
-		name   string
-		config string // empty = missing file
-	}{
-		{name: "missing", config: ""},
-		{name: "off", config: `{"enforce":"off"}`},
-		{name: "warn", config: `{"enforce":"warn"}`},
-		{name: "invalid", config: `{"enforce":"nope"}`},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			root := t.TempDir()
-			scriptPath := writeLoopGateScript(t, root)
-			if tc.config != "" {
-				if err := os.MkdirAll(filepath.Join(root, ".trace"), 0o755); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(filepath.Join(root, ".trace", "config.json"), []byte(tc.config), 0o644); err != nil {
-					t.Fatal(err)
-				}
-			}
-			out, code := runLoopGateHook(t, root, scriptPath, "", nil)
-			assertPermissionJSON(t, out, "allow")
-			if code != 0 {
-				t.Fatalf("%s+no-task: want exit 0, got %d stdout=%s", tc.name, code, out)
-			}
-		})
-	}
-}
-
-func TestCursorLoopGateScriptPreservesGatePathWhenTaskSet(t *testing.T) {
-	body := install.CursorLoopGateHookScript()
-	if !strings.Contains(body, "gate") || !strings.Contains(body, "--for edit") {
-		t.Fatalf("task-set path must still call gate --for edit:\n%s", body)
-	}
-	// Empty-task allow must remain reachable for non-strict (default-off).
-	if !strings.Contains(body, `{"permission":"allow"}`) {
-		t.Fatal("script must still emit allow JSON for non-strict empty task")
-	}
-}
-
-func writeLoopGateScript(t *testing.T, root string) string {
-	t.Helper()
-	scriptPath := filepath.Join(root, ".cursor", "hooks", "trace-loop-gate.sh")
-	if err := os.MkdirAll(filepath.Dir(scriptPath), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(scriptPath, []byte(install.CursorLoopGateHookScript()), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	return scriptPath
 }
 
 func TestInstallCursorHookPreToolUseMatcher(t *testing.T) {
@@ -443,7 +372,7 @@ func TestInstallCursorHookPreToolUseMatcher(t *testing.T) {
 			continue
 		}
 		cmd, _ := m["command"].(string)
-		if strings.Contains(cmd, "trace-loop-gate.sh") {
+		if strings.Contains(cmd, "hook pre-edit") {
 			found = true
 			break
 		}
@@ -505,8 +434,8 @@ func TestInstallCursorHookUninstallRemovesScript(t *testing.T) {
 	}
 	raw, err := os.ReadFile(filepath.Join(root, ".cursor", "hooks.json"))
 	if err == nil {
-		if strings.Contains(string(raw), "trace-loop-gate.sh") {
-			t.Fatalf("hooks.json entry should be removed: %s", raw)
+		if strings.Contains(string(raw), "hook pre-edit") || strings.Contains(string(raw), "hook post-edit") {
+			t.Fatalf("hooks.json entries should be removed: %s", raw)
 		}
 	}
 }
@@ -537,8 +466,8 @@ func TestInstallEnforcementIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Count(string(raw), "trace-loop-gate.sh") != 1 {
-		t.Fatalf("want single hook entry after idempotent installs: %s", raw)
+	if strings.Count(string(raw), "hook pre-edit") != 1 || strings.Count(string(raw), "hook post-edit") != 2 {
+		t.Fatalf("want single pre-edit + two post-edit entries after idempotent installs: %s", raw)
 	}
 }
 
@@ -581,35 +510,24 @@ func TestGapPassPromptNonEmpty(t *testing.T) {
 }
 
 func TestParentOrchestratorRuleNonEmpty(t *testing.T) {
-	if install.ParentOrchestratorRule == "" {
+	rule := install.ParentOrchestratorRule
+	if rule == "" {
 		t.Fatal("ParentOrchestratorRule must be non-empty")
 	}
-	if !strings.Contains(install.ParentOrchestratorRule, "TRACE_TASK_ID") {
-		t.Fatalf("ParentOrchestratorRule must reference TRACE_TASK_ID")
+	for _, want := range []string{
+		"task-optional", "TRACE_TASK_ID", "pre-edit", "post-edit",
+		"failClosed", "Worker inheritance", "graph-only",
+	} {
+		if !strings.Contains(rule, want) {
+			t.Fatalf("ParentOrchestratorRule must mention %q: %s", want, rule)
+		}
 	}
-	if !strings.Contains(install.ParentOrchestratorRule, "preToolUse") {
-		t.Fatalf("ParentOrchestratorRule must reference preToolUse deny path")
-	}
-	if !strings.Contains(install.ParentOrchestratorRule, "failClosed") {
-		t.Fatalf("ParentOrchestratorRule must contain failClosed semantics")
-	}
-	// FM-04: parent owns graph; workers get task via prompt+env; Multitask limits documented.
-	if !strings.Contains(install.ParentOrchestratorRule, "offloading graph") &&
-		!strings.Contains(install.ParentOrchestratorRule, "graph-only") {
-		t.Fatalf("ParentOrchestratorRule must forbid offloading graph-only work to workers: %s", install.ParentOrchestratorRule)
-	}
-	if !strings.Contains(install.ParentOrchestratorRule, "Worker inheritance") {
-		t.Fatalf("ParentOrchestratorRule must document Worker inheritance")
-	}
-	if !strings.Contains(install.ParentOrchestratorRule, "Multitask") {
-		t.Fatalf("ParentOrchestratorRule must document Multitask limits")
-	}
-	if !strings.Contains(install.ParentOrchestratorRule, "Option B") {
-		t.Fatalf("ParentOrchestratorRule must note Option B deferred")
+	if strings.Contains(rule, "MUST set TRACE_TASK_ID") {
+		t.Fatalf("task must be optional in Phase 4: %s", rule)
 	}
 	block := install.AgentsEnforcementBlock()
-	if !strings.Contains(block, "Parent orchestrator") {
-		t.Fatal("AgentsEnforcementBlock must include ParentOrchestratorRule (FM-04)")
+	if !strings.Contains(block, "task-optional governance") {
+		t.Fatal("AgentsEnforcementBlock must include ParentOrchestratorRule")
 	}
 }
 

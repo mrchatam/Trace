@@ -7,24 +7,68 @@ import (
 	"go/build"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 
-	"github.com/mrchatam/Trace/internal/compiler"
 	"github.com/mrchatam/Trace/internal/domain"
 	tracemcp "github.com/mrchatam/Trace/internal/mcp"
 	"github.com/mrchatam/Trace/internal/retrieval"
 	"github.com/mrchatam/Trace/internal/store"
 )
 
-func TestTraceWhyAndContextCallLibrary(t *testing.T) {
+// Phase 4 slim surface: exactly 6 tools, in registration order.
+func TestToolNamesRegistered(t *testing.T) {
+	names := tracemcp.RegisteredToolNames()
+	want := []string{
+		"trace_rules", "trace_decide", "trace_propose",
+		"trace_gate", "trace_why", "trace_timeline",
+	}
+	if len(names) != len(want) {
+		t.Fatalf("want %d tools, got %d: %v", len(want), len(names), names)
+	}
+	for i, n := range want {
+		if names[i] != n {
+			t.Fatalf("tool[%d]=%q want %q", i, names[i], n)
+		}
+	}
+	removed := map[string]bool{
+		"trace_context": true, "trace_add": true, "trace_link": true,
+		"trace_transition": true, "trace_review": true, "trace_tasks": true,
+		"trace_impact": true, "trace_version": true, "trace_search": true,
+		"trace_record": true, "trace_explore": true, "trace_plan": true,
+		"trace_loop": true, "trace_index": true, "trace_install": true,
+	}
+	for _, n := range names {
+		if removed[n] {
+			t.Fatalf("removed tool registered: %s", n)
+		}
+	}
+}
+
+func TestServerInstructionsSlimLoop(t *testing.T) {
+	instr := tracemcp.ServerInstructions()
+	for _, want := range []string{
+		"trace_rules", "trace_gate", "trace_decide", "trace_propose",
+		"trace_timeline", "trace_why", "needs_review", "never auto-signs",
+		"stale",
+	} {
+		if !strings.Contains(instr, want) {
+			t.Fatalf("instructions missing %q", want)
+		}
+	}
+	for _, gone := range []string{"trace_tasks", "trace_context", "trace_review", "trace_record", "9/15"} {
+		if strings.Contains(instr, gone) {
+			t.Fatalf("instructions still reference removed surface %q", gone)
+		}
+	}
+}
+
+func TestTraceWhyCallsLibrary(t *testing.T) {
 	dir := t.TempDir()
 	st, err := store.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-
 	svc := domain.New(st)
 	ctx := context.Background()
 	g, err := svc.CreateGoal(ctx, domain.GoalInput{Title: "G"})
@@ -38,306 +82,248 @@ func TestTraceWhyAndContextCallLibrary(t *testing.T) {
 	if err := svc.LinkGoalTask(ctx, g.ID, task.ID, domain.LinkMeta{}); err != nil {
 		t.Fatal(err)
 	}
+	libWhy, err := retrieval.New(st).Why(ctx, domain.EntityTask, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	st.Close()
 
 	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
-
-	// Direct library baseline (close before MCP tools open the same root).
-	st2, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	libWhy, err := retrieval.New(st2).Why(ctx, domain.EntityTask, task.ID)
-	if err != nil {
-		st2.Close()
-		t.Fatal(err)
-	}
-	libPkt, err := compiler.New(st2).WithRetrieval(retrieval.New(st2)).TaskContext(ctx, task.ID, compiler.ContextOptions{})
-	if err != nil {
-		st2.Close()
-		t.Fatal(err)
-	}
-	libJSON, err := libPkt.JSON()
-	if err != nil {
-		st2.Close()
-		t.Fatal(err)
-	}
-	st2.Close()
-
-	whyRes, _, err := callWhy(srv, ctx, tracemcp.WhyInput{EntityType: domain.EntityTask, ID: task.ID})
+	res, _, err := tracemcp.CallWhy(srv, ctx, tracemcp.WhyInput{EntityType: domain.EntityTask, ID: task.ID})
 	if err != nil {
 		t.Fatalf("trace_why: %v", err)
 	}
-	whyText := mustText(t, whyRes)
 	var mcpWhy retrieval.WhyResult
-	if err := json.Unmarshal([]byte(whyText), &mcpWhy); err != nil {
-		t.Fatalf("why json: %v\n%s", err, whyText)
-	}
-	if mcpWhy.SeedID != libWhy.SeedID || mcpWhy.SeedType != libWhy.SeedType {
-		t.Fatalf("why seed mismatch: mcp=%+v lib=%+v", mcpWhy, libWhy)
-	}
-	if len(mcpWhy.Steps) == 0 {
-		t.Fatal("why: expected steps from library")
-	}
-
-	ctxRes, _, err := callContext(srv, ctx, tracemcp.ContextInput{TaskID: task.ID, Depth: 1, Format: "json"})
-	if err != nil {
-		t.Fatalf("trace_context: %v", err)
-	}
-	ctxText := mustText(t, ctxRes)
-	var mcpPkt map[string]any
-	if err := json.Unmarshal([]byte(ctxText), &mcpPkt); err != nil {
-		t.Fatalf("context json: %v\n%s", err, ctxText)
-	}
-	var libMap map[string]any
-	if err := json.Unmarshal(libJSON, &libMap); err != nil {
+	if err := json.Unmarshal([]byte(mustText(t, res)), &mcpWhy); err != nil {
 		t.Fatal(err)
 	}
-	if mcpPkt["task_id"] != libMap["task_id"] {
-		t.Fatalf("context task_id: mcp=%v lib=%v", mcpPkt["task_id"], libMap["task_id"])
-	}
-	if mcpPkt["schema_version"] != libMap["schema_version"] {
-		t.Fatalf("context schema_version mismatch")
+	if mcpWhy.SeedID != libWhy.SeedID || len(mcpWhy.Steps) == 0 {
+		t.Fatalf("why mismatch: mcp=%+v lib=%+v", mcpWhy, libWhy)
 	}
 }
 
-func TestMCPContextQueryMerged(t *testing.T) {
-	dir := t.TempDir()
+func TestMCPGateTaskAndPathOnly(t *testing.T) {
+	dir, ctx := writeFixture(t)
+	st, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := domain.New(st).CreateTask(ctx, domain.TaskInput{Title: "gate task"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	srv := addServer(t, dir)
+
+	for name, in := range map[string]tracemcp.GateInput{
+		"task":      {TaskID: task.ID, For: "edit", Paths: []string{"main.go"}},
+		"path-only": {For: "edit", Paths: []string{"main.go"}},
+		"done-path": {For: "done", Paths: []string{"main.go"}},
+	} {
+		res, _, err := tracemcp.CallGate(srv, ctx, in)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var got map[string]any
+		if err := json.Unmarshal([]byte(mustText(t, res)), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got["allowed"] != true {
+			t.Fatalf("%s gate verdict: %v", name, got)
+		}
+	}
+	// Missing task is a violation verdict, not a tool error.
+	res, _, err := tracemcp.CallGate(srv, ctx, tracemcp.GateInput{TaskID: "nope", For: "edit"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(mustText(t, res)), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["allowed"] != false {
+		t.Fatalf("missing task must not be allowed: %v", got)
+	}
+	// Neither task nor paths is a usage error.
+	if _, _, err := tracemcp.CallGate(srv, ctx, tracemcp.GateInput{For: "edit"}); err == nil {
+		t.Fatal("gate with no task/paths must error")
+	}
+}
+
+func TestMCPDecideProposeRules(t *testing.T) {
+	dir, ctx := writeFixture(t)
+	srv := addServer(t, dir)
+	res, _, err := tracemcp.CallDecide(srv, ctx, tracemcp.DecideInput{
+		Action: "decide", Title: "Unified auth", Rule: "one login for all roles",
+		Why: "avoid split signup", Actor: "user", AppliesTo: []string{"auth/**"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := mustText(t, res); !strings.Contains(text, `"lifecycle":"accepted"`) {
+		t.Fatalf("decide: %s", text)
+	}
+	res, _, err = tracemcp.CallRules(srv, ctx, tracemcp.RulesInput{Path: "auth/login.go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := mustText(t, res); !strings.Contains(text, "Unified auth") {
+		t.Fatalf("rules: %s", text)
+	}
+	// Agent proposes a change; current rule still binds; user accepts.
+	res, _, err = tracemcp.CallPropose(srv, ctx, tracemcp.ProposeInput{
+		Action: "propose", DecisionID: "D1", Title: "Unified auth v2",
+		Rule: "one login + SSO", Why: "enterprise", Actor: "agent:x",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := mustText(t, res); !strings.Contains(text, `"lifecycle":"proposed"`) {
+		t.Fatalf("propose: %s", text)
+	}
+	res, _, err = tracemcp.CallPropose(srv, ctx, tracemcp.ProposeInput{
+		Action: "accept", DecisionID: "Unified auth v2", Actor: "user",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := mustText(t, res); !strings.Contains(text, `"lifecycle":"accepted"`) {
+		t.Fatalf("accept: %s", text)
+	}
+	// Tree lists decisions.
+	res, _, err = tracemcp.CallDecide(srv, ctx, tracemcp.DecideInput{Action: "tree"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := mustText(t, res); !strings.Contains(text, "Unified auth") {
+		t.Fatalf("tree: %s", text)
+	}
+}
+
+func TestMCPWhySearchImpactTimeline(t *testing.T) {
+	dir, ctx := writeFixture(t)
 	st, err := store.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	svc := domain.New(st)
-	ctx := context.Background()
-	task, err := svc.CreateTask(ctx, domain.TaskInput{Title: "MCP query merge task"})
+	task, err := svc.CreateTask(ctx, domain.TaskInput{Title: "MCP search task zephyrmcpsearch"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	const token = "mcpg1querytokenABC"
-	dec, err := svc.CreateDecision(ctx, domain.DecisionInput{Title: "Unlinked decision " + token})
+	dec, err := svc.CreateDecision(ctx, domain.DecisionInput{Title: "break API"})
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AddImpactFinding(ctx, dec.ID, domain.ImpactFindingInput{
+		ImpactClass: domain.ImpactClassDestructive,
+		Kind:        domain.FindingKindWorkAtRisk,
+		Body:        "callers break",
+	}); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()
+	srv := addServer(t, dir)
 
-	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
-
-	without, _, err := callContext(srv, ctx, tracemcp.ContextInput{TaskID: task.ID, Depth: 1, Format: "json"})
+	res, _, err := tracemcp.CallWhy(srv, ctx, tracemcp.WhyInput{Action: "search", Query: "zephyrmcpsearch"})
 	if err != nil {
-		t.Fatalf("trace_context without query: %v", err)
-	}
-	var pktNoQuery compiler.Packet
-	if err := json.Unmarshal([]byte(mustText(t, without)), &pktNoQuery); err != nil {
 		t.Fatal(err)
 	}
-	for _, it := range pktNoQuery.Items {
-		if it.EntityID == dec.ID {
-			t.Fatalf("unlinked decision must not appear without query")
-		}
+	var resp struct {
+		OK    bool            `json:"ok"`
+		Hits  []retrieval.Hit `json:"hits"`
+		Count int             `json:"count"`
 	}
-
-	with, _, err := callContext(srv, ctx, tracemcp.ContextInput{TaskID: task.ID, Depth: 1, Format: "json", Query: token})
-	if err != nil {
-		t.Fatalf("trace_context with query: %v", err)
-	}
-	var pktQuery compiler.Packet
-	if err := json.Unmarshal([]byte(mustText(t, with)), &pktQuery); err != nil {
+	if err := json.Unmarshal([]byte(mustText(t, res)), &resp); err != nil {
 		t.Fatal(err)
 	}
 	found := false
-	for _, it := range pktQuery.Items {
-		if it.EntityType == "decision" && it.EntityID == dec.ID {
+	for _, h := range resp.Hits {
+		if h.EntityType == "task" && h.EntityID == task.ID {
 			found = true
-			break
 		}
 	}
-	if !found {
-		t.Fatalf("expected query-merged decision in MCP packet; items=%+v", pktQuery.Items)
+	if !resp.OK || !found {
+		t.Fatalf("search hits: %+v", resp)
 	}
 
-	_, _, err = callContext(srv, ctx, tracemcp.ContextInput{Query: token})
-	if err == nil || !strings.Contains(err.Error(), "task_id is required") {
-		t.Fatalf("expected empty task_id rejection, got %v", err)
+	res, _, err = tracemcp.CallWhy(srv, ctx, tracemcp.WhyInput{Action: "impact", ID: dec.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal([]byte(mustText(t, res)), &m); err != nil {
+		t.Fatal(err)
+	}
+	if m["overall_class"] != "DESTRUCTIVE" {
+		t.Fatalf("overall_class: %v", m["overall_class"])
+	}
+
+	if _, _, err := tracemcp.CallTimeline(srv, ctx, tracemcp.TimelineInput{
+		Action: "record", Type: "agent.note", Summary: "hello timeline",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	res, _, err = tracemcp.CallTimeline(srv, ctx, tracemcp.TimelineInput{Action: "list"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := mustText(t, res); !strings.Contains(text, "hello timeline") {
+		t.Fatalf("timeline list: %s", text)
 	}
 }
 
-func TestMCPContextMaxLayer2(t *testing.T) {
-	dir := t.TempDir()
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	svc := domain.New(st)
+func TestMCPVirginProjectDoesNotMkdir(t *testing.T) {
 	ctx := context.Background()
-	goal, err := svc.CreateGoal(ctx, domain.GoalInput{Title: "MCP G8 goal"})
+	dir := t.TempDir()
+	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
+	_, _, err := tracemcp.CallDecide(srv, ctx, tracemcp.DecideInput{
+		Action: "decide", Title: "G", Rule: "r", Why: "w", Actor: "agent:x",
+	})
+	mustNotInitialized(t, err)
+	assertNoTraceDir(t, dir)
+
+	bound := t.TempDir()
+	st, err := store.Open(bound)
 	if err != nil {
-		t.Fatal(err)
-	}
-	taskA, err := svc.CreateTask(ctx, domain.TaskInput{Title: "MCP primary"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	taskB, err := svc.CreateTask(ctx, domain.TaskInput{Title: "MCP sibling"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := svc.LinkGoalTask(ctx, goal.ID, taskA.ID, domain.LinkMeta{}); err != nil {
-		t.Fatal(err)
-	}
-	if err := svc.LinkGoalTask(ctx, goal.ID, taskB.ID, domain.LinkMeta{}); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()
+	virgin := t.TempDir()
+	srv = tracemcp.NewServer(tracemcp.Options{ProjectRoot: bound})
+	_, _, err = tracemcp.CallRules(srv, ctx, tracemcp.RulesInput{Project: virgin, Core: true})
+	mustNotInitialized(t, err)
+	assertNoTraceDir(t, virgin)
+}
 
-	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
-	res, _, err := callContext(srv, ctx, tracemcp.ContextInput{
-		TaskID:   taskA.ID,
-		Depth:    2,
-		MaxLayer: 2,
-		Format:   "json",
-	})
-	if err != nil {
-		t.Fatalf("trace_context max_layer=2: %v", err)
-	}
-	var pkt compiler.Packet
-	if err := json.Unmarshal([]byte(mustText(t, res)), &pkt); err != nil {
-		t.Fatal(err)
-	}
-	var sawL2 bool
-	for _, it := range pkt.Items {
-		if it.Layer == 2 {
-			sawL2 = true
-			break
+func TestMCPInitializedOtherRootIsolated(t *testing.T) {
+	ctx := context.Background()
+	rootA, rootB := t.TempDir(), t.TempDir()
+	for _, root := range []string{rootA, rootB} {
+		st, err := store.Open(root)
+		if err != nil {
+			t.Fatal(err)
 		}
+		st.Close()
 	}
-	if !sawL2 {
-		t.Fatalf("MCP max_layer=2 expected layer-2 items; got %+v", pkt.Items)
-	}
-}
-
-func TestParityWriteTools(t *testing.T) {
-	dir := t.TempDir()
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	st.Close()
-	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
-	ctx := context.Background()
-
-	addRes, _, err := callAdd(srv, ctx, tracemcp.AddInput{Kind: "goal", Title: "Goal"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	goalID := mustOKID(t, mustText(t, addRes))
-
-	addRes, _, err = callAdd(srv, ctx, tracemcp.AddInput{Kind: "task", Title: "Task", GoalID: goalID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	taskID := mustOKID(t, mustText(t, addRes))
-
-	_, _, err = callLink(srv, ctx, tracemcp.LinkInput{Rel: "goal-task", From: goalID, To: taskID})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	addRes, _, err = callAdd(srv, ctx, tracemcp.AddInput{Kind: "discovery", Title: "Disc"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	discID := mustOKID(t, mustText(t, addRes))
-	_, _, err = callLink(srv, ctx, tracemcp.LinkInput{Rel: "discovery-mentions-task", From: discID, To: taskID})
-	if err != nil {
-		t.Fatalf("discovery-mentions-task: %v", err)
-	}
-
-	revRes, _, err := callReview(srv, ctx, tracemcp.ReviewInput{
-		Action: "create", Title: "R", TaskID: taskID,
+	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: rootA})
+	res, _, err := tracemcp.CallDecide(srv, ctx, tracemcp.DecideInput{
+		Project: rootB, Action: "decide", Title: "from B", Rule: "r", Why: "w",
+		Actor: "agent:x", Authority: "agent",
 	})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("decide on initialized B should succeed: %v", err)
 	}
-	reviewID := mustOKID(t, mustText(t, revRes))
-
-	_, _, err = callReview(srv, ctx, tracemcp.ReviewInput{
-		Action: "set", ID: reviewID, Result: "PASS", Reason: "ok",
-	})
+	if text := mustText(t, res); !strings.Contains(text, "from B") {
+		t.Fatalf("decide B: %s", text)
+	}
+	// A does not see B's decision.
+	res, _, err = tracemcp.CallDecide(srv, ctx, tracemcp.DecideInput{Action: "tree"})
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	_, _, err = callTransition(srv, ctx, tracemcp.TransitionInput{
-		TaskID: taskID, ToState: store.WorkStateInProgress, Reason: "start",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, _, err = callTransition(srv, ctx, tracemcp.TransitionInput{
-		TaskID: taskID, ToState: store.WorkStateDone, Reason: "done via review",
-	})
-	if err == nil {
-		t.Fatal("DONE after PASS without as_operator must fail")
-	}
-	_, _, err = callTransition(srv, ctx, tracemcp.TransitionInput{
-		TaskID: taskID, ToState: store.WorkStateDone, Reason: "done via review", AsOperator: true,
-	})
-	if err != nil {
-		t.Fatalf("DONE after PASS + as_operator: %v", err)
-	}
-}
-
-// TestAsOperatorSchemaIdentityDocs locks DF-44: as_operator schema is conscious flag≠identity.
-func TestAsOperatorSchemaIdentityDocs(t *testing.T) {
-	typ := reflect.TypeOf(tracemcp.TransitionInput{})
-	f, ok := typ.FieldByName("AsOperator")
-	if !ok {
-		t.Fatal("TransitionInput.AsOperator missing")
-	}
-	tag := f.Tag.Get("jsonschema")
-	if !strings.Contains(tag, "flag≠identity") && !strings.Contains(tag, "not verified") {
-		t.Fatalf("as_operator jsonschema must mention flag≠identity / not verified: %q", tag)
-	}
-	if !strings.Contains(tag, "conscious") {
-		t.Fatalf("as_operator jsonschema must mention conscious: %q", tag)
-	}
-}
-
-func TestTransitionAllowDoneEmitsWarning(t *testing.T) {
-	dir := t.TempDir()
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	st.Close()
-	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
-	ctx := context.Background()
-
-	addRes, _, err := callAdd(srv, ctx, tracemcp.AddInput{Kind: "task", Title: "hatch"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	taskID := mustOKID(t, mustText(t, addRes))
-	_, _, err = callTransition(srv, ctx, tracemcp.TransitionInput{
-		TaskID: taskID, ToState: store.WorkStateInProgress, Reason: "start",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	res, _, err := callTransition(srv, ctx, tracemcp.TransitionInput{
-		TaskID: taskID, ToState: store.WorkStateDone, Reason: "escape", AllowDone: true,
-	})
-	if err != nil {
-		t.Fatalf("allow_done: %v", err)
-	}
-	text := mustText(t, res)
-	var env map[string]any
-	if err := json.Unmarshal([]byte(text), &env); err != nil {
-		t.Fatal(err)
-	}
-	warn, _ := env["warning"].(string)
-	if warn == "" || !strings.Contains(warn, "allow_done") {
-		t.Fatalf("expected non-empty allow_done warning, got %#v", env)
+	if text := mustText(t, res); strings.Contains(text, "from B") {
+		t.Fatalf("root A leaked B decision: %s", text)
 	}
 }
 
@@ -354,665 +340,34 @@ func TestImportBoundaryNoLibraryImportsMCP(t *testing.T) {
 	}
 	mcpImport := "github.com/mrchatam/Trace/internal/mcp"
 	mcpCmd := "github.com/mrchatam/Trace/cmd/trace-mcp"
-
 	for _, pkgPath := range forbiddenImporters {
 		dir := filepath.Join(root, strings.TrimPrefix(pkgPath, "github.com/mrchatam/Trace/"))
 		pkgs, err := build.ImportDir(dir, 0)
 		if err != nil {
-			// cmd/trace is package main; ImportDir still works
 			t.Fatalf("import %s: %v", pkgPath, err)
 		}
-		for _, imp := range pkgs.Imports {
+		for _, imp := range append(pkgs.Imports, pkgs.TestImports...) {
 			if imp == mcpImport || imp == mcpCmd || strings.HasPrefix(imp, mcpImport+"/") {
 				t.Fatalf("%s must not import %s (G19)", pkgPath, imp)
 			}
 		}
-		for _, imp := range pkgs.TestImports {
-			if imp == mcpImport || imp == mcpCmd {
-				t.Fatalf("%s test must not import %s (G19)", pkgPath, imp)
-			}
-		}
 	}
-}
-
-func TestMCPVirginProjectDoesNotMkdir(t *testing.T) {
-	ctx := context.Background()
-
-	t.Run("virgin defaultRoot", func(t *testing.T) {
-		dir := t.TempDir()
-		srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
-		_, _, err := callAdd(srv, ctx, tracemcp.AddInput{Kind: "goal", Title: "G"})
-		mustNotInitialized(t, err)
-		// trace_version is the stale-server probe: it answers on a virgin
-		// project and must still not create anything (#152).
-		vres, _, verr := callVersion(srv, ctx, tracemcp.VersionInput{})
-		if verr != nil {
-			t.Fatalf("trace_version must not require a store: %v", verr)
-		}
-		var vm map[string]any
-		if err := json.Unmarshal([]byte(mustText(t, vres)), &vm); err != nil {
-			t.Fatal(err)
-		}
-		if vm["project_initialized"] != false {
-			t.Fatalf("project_initialized = %v, want false", vm["project_initialized"])
-		}
-		assertNoTraceDir(t, dir)
-	})
-
-	t.Run("initialized defaultRoot plus virgin project override", func(t *testing.T) {
-		bound := t.TempDir()
-		st, err := store.Open(bound)
-		if err != nil {
-			t.Fatal(err)
-		}
-		st.Close()
-		virgin := t.TempDir()
-		srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: bound})
-		_, _, err = callAdd(srv, ctx, tracemcp.AddInput{Project: virgin, Kind: "goal", Title: "G"})
-		mustNotInitialized(t, err)
-		assertNoTraceDir(t, virgin)
-	})
-
-	t.Run("empty trace dir no db", func(t *testing.T) {
-		dir := t.TempDir()
-		if err := os.Mkdir(filepath.Join(dir, ".trace"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
-		_, _, err := callAdd(srv, ctx, tracemcp.AddInput{Kind: "goal", Title: "G"})
-		mustNotInitialized(t, err)
-		assertNoTraceDB(t, dir)
-	})
-}
-
-func TestMCPInitializedOtherRootIsolated(t *testing.T) {
-	ctx := context.Background()
-	rootA := t.TempDir()
-	stA, err := store.Open(rootA)
-	if err != nil {
-		t.Fatal(err)
-	}
-	stA.Close()
-
-	rootB := t.TempDir()
-	stB, err := store.Open(rootB)
-	if err != nil {
-		t.Fatal(err)
-	}
-	stB.Close()
-
-	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: rootA})
-	res, _, err := callAdd(srv, ctx, tracemcp.AddInput{Project: rootB, Kind: "goal", Title: "from B"})
-	if err != nil {
-		t.Fatalf("add on initialized B should succeed: %v", err)
-	}
-	if mustOKID(t, mustText(t, res)) == "" {
-		t.Fatal("expected goal id from B")
-	}
-
-}
-
-func TestToolNamesRegistered(t *testing.T) {
-	srv := tracemcp.NewServer(tracemcp.Options{})
-	if srv.MCP() == nil {
-		t.Fatal("nil MCP server")
-	}
-	names := tracemcp.RegisteredToolNames()
-	want := []string{
-		"trace_why", "trace_context", "trace_add",
-		"trace_link", "trace_transition", "trace_review",
-		"trace_tasks", "trace_impact", "trace_version",
-		"trace_search", "trace_gate",
-	}
-	if len(names) != 15 {
-		t.Fatalf("want 15 tools, got %d: %v", len(names), names)
-	}
-	for i, n := range want {
-		if names[i] != n {
-			t.Fatalf("tool[%d]=%q want %q", i, names[i], n)
-		}
-	}
-}
-
-func TestServerInstructionsNonEmpty(t *testing.T) {
-	instr := tracemcp.ServerInstructions()
-	if strings.TrimSpace(instr) == "" {
-		t.Fatal("ServerInstructions must be non-empty")
-	}
-	if !strings.Contains(instr, "moat-first") {
-		t.Fatalf("expected moat-first heading, got %q", instr)
-	}
-}
-
-func TestServerInstructionsMoatLead(t *testing.T) {
-	instr := tracemcp.ServerInstructions()
-	moat := []string{"trace_tasks", "trace_context", "trace_gate", "trace_review"}
-	prev := -1
-	for _, tool := range moat {
-		idx := strings.Index(instr, tool)
-		if idx < 0 {
-			t.Fatalf("missing moat tool %q in instructions", tool)
-		}
-		if idx <= prev {
-			t.Fatalf("moat tool %q out of order (idx=%d prev=%d)", tool, idx, prev)
-		}
-		prev = idx
-	}
-	if !strings.Contains(instr, "query") {
-		t.Fatal("instructions should mention optional trace_context query")
-	}
-}
-
-func TestServerInstructionsComposeRecipe(t *testing.T) {
-	instr := tracemcp.ServerInstructions()
-	if !strings.Contains(strings.ToLower(instr), "compose") {
-		t.Fatal("instructions should mention compose-first recipe")
-	}
-	compose := []string{"trace_search", "trace_why", "trace_impact"}
-	prev := -1
-	for _, tool := range compose {
-		idx := strings.Index(instr, tool)
-		if idx < 0 {
-			t.Fatalf("missing compose tool %q in instructions", tool)
-		}
-		if idx <= prev {
-			t.Fatalf("compose tool %q out of order (idx=%d prev=%d)", tool, idx, prev)
-		}
-		prev = idx
-	}
-}
-
-func TestServerInstructionsStaleHygiene(t *testing.T) {
-	instr := tracemcp.ServerInstructions()
-	for _, want := range []string{"trace_version", "9/15", "stale", "reload"} {
-		if !strings.Contains(instr, want) {
-			t.Fatalf("instructions missing stale hygiene token %q", want)
-		}
-	}
-}
-
-func TestTraceAddDescriptionMentionsPromotionPath(t *testing.T) {
-	desc := tracemcp.TraceAddDescriptionForTest()
-	if !strings.Contains(desc, "(discovery|task|goal|decision|assumption|plan-change|claim|evidence)") {
-		t.Fatalf("trace_add description should list discovery first: %q", desc)
-	}
-	for _, want := range []string{
-		"BLOCKING discovery",
-		"trace_add kind=task",
-		"Prefer the task/promotion path",
-		"discovery-only",
-		"before product edits",
-	} {
-		if !strings.Contains(desc, want) {
-			t.Fatalf("trace_add description missing %q: %q", want, desc)
-		}
-	}
-}
-
-func TestTraceAddKindSchemaListsDiscoveryFirst(t *testing.T) {
-	f, ok := reflect.TypeOf(tracemcp.AddInput{}).FieldByName("Kind")
-	if !ok {
-		t.Fatal("AddInput.Kind missing")
-	}
-	tag := f.Tag.Get("jsonschema")
-	want := "discovery|task|goal|decision|assumption|plan-change|claim|evidence"
-	if tag != want {
-		t.Fatalf("AddInput.Kind jsonschema=%q want %q", tag, want)
-	}
-}
-
-func TestMCPSearchRegistered(t *testing.T) {
-	dir := t.TempDir()
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	svc := domain.New(st)
-	ctx := context.Background()
-	task, err := svc.CreateTask(ctx, domain.TaskInput{Title: "MCP search task zephyrmcpsearch"})
-	if err != nil {
-		st.Close()
-		t.Fatal(err)
-	}
-	st.Close()
-
-	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
-	names := tracemcp.RegisteredToolNames()
-	found := false
-	for _, n := range names {
-		if n == "trace_search" {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("trace_search not in catalog: %v", names)
-	}
-
-	res, _, err := callSearch(srv, ctx, tracemcp.SearchInput{Query: "zephyrmcpsearch"})
-	if err != nil {
-		t.Fatalf("trace_search: %v", err)
-	}
-	text := mustText(t, res)
-	var resp struct {
-		OK    bool            `json:"ok"`
-		Hits  []retrieval.Hit `json:"hits"`
-		Count int             `json:"count"`
-	}
-	if err := json.Unmarshal([]byte(text), &resp); err != nil {
-		t.Fatalf("json: %v\n%s", err, text)
-	}
-	if !resp.OK || resp.Count < 1 {
-		t.Fatalf("expected hits: %+v", resp)
-	}
-	foundTask := false
-	for _, h := range resp.Hits {
-		if h.EntityType == "task" && h.EntityID == task.ID {
-			foundTask = true
-			break
-		}
-	}
-	if !foundTask {
-		t.Fatalf("expected task %s in hits: %+v", task.ID, resp.Hits)
-	}
-}
-
-func seedMCPGoalTaskPlan(t *testing.T, st *store.Store) (goalID, taskID string) {
-	t.Helper()
-	ctx := context.Background()
-	dsvc := domain.New(st)
-	g, err := dsvc.CreateGoal(ctx, domain.GoalInput{Title: "MCP goal"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	task, err := dsvc.CreateTask(ctx, domain.TaskInput{Title: "MCP seed", GoalID: &g.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return g.ID, task.ID
-}
-func TestMCPGate(t *testing.T) {
-	dir := t.TempDir()
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	dsvc := domain.New(st)
-	g, err := dsvc.CreateGoal(ctx, domain.GoalInput{Title: "gate goal"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	task, err := dsvc.CreateTask(ctx, domain.TaskInput{Title: "gate task", GoalID: &g.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	st.Close()
-
-	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
-	res, _, err := callGate(srv, ctx, tracemcp.GateInput{TaskID: task.ID, For: "edit", Paths: []string{"main.go"}})
-	if err != nil {
-		t.Fatalf("trace_gate: %v", err)
-	}
-	var got map[string]any
-	if err := json.Unmarshal([]byte(mustText(t, res)), &got); err != nil {
-		t.Fatal(err)
-	}
-	if got["allowed"] != true || got["for"] != "edit" || got["task_id"] != task.ID {
-		t.Fatalf("gate verdict: %v", got)
-	}
-	// Missing task is a violation verdict, not a tool error.
-	res, _, err = callGate(srv, ctx, tracemcp.GateInput{TaskID: "nope", For: "edit"})
-	if err != nil {
-		t.Fatalf("trace_gate missing task: %v", err)
-	}
-	if err := json.Unmarshal([]byte(mustText(t, res)), &got); err != nil {
-		t.Fatal(err)
-	}
-	if got["allowed"] != false {
-		t.Fatalf("missing task must not be allowed: %v", got)
-	}
-}
-func TestVersionAnswersWithoutStore(t *testing.T) {
-	dir := t.TempDir()
-	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
-	res, _, err := callVersion(srv, context.Background(), tracemcp.VersionInput{})
-	if err != nil {
-		t.Fatalf("trace_version must not require a store: %v", err)
-	}
-	var m map[string]any
-	if err := json.Unmarshal([]byte(mustText(t, res)), &m); err != nil {
-		t.Fatal(err)
-	}
-	if m["ok"] != true || m["name"] != "trace" {
-		t.Fatalf("version payload: %v", m)
-	}
-	if m["project_initialized"] != false {
-		t.Fatalf("project_initialized = %v, want false on a virgin dir", m["project_initialized"])
-	}
-	assertNoTraceDir(t, dir)
-
-	// An initialized project reports true.
-	init2 := t.TempDir()
-	st, err := store.Open(init2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	st.Close()
-	srv2 := tracemcp.NewServer(tracemcp.Options{ProjectRoot: init2})
-	res2, _, err := callVersion(srv2, context.Background(), tracemcp.VersionInput{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var m2 map[string]any
-	if err := json.Unmarshal([]byte(mustText(t, res2)), &m2); err != nil {
-		t.Fatal(err)
-	}
-	if m2["project_initialized"] != true {
-		t.Fatalf("project_initialized = %v, want true", m2["project_initialized"])
-	}
-}
-
-func TestTraceTasksParity(t *testing.T) {
-	dir := t.TempDir()
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	svc := domain.New(st)
-	ctx := context.Background()
-	g, err := svc.CreateGoal(ctx, domain.GoalInput{Title: "G"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	task, err := svc.CreateTask(ctx, domain.TaskInput{Title: "T", GoalID: &g.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// A real goal with no tasks yields the authoritative empty list.
-	empty2, err := svc.CreateGoal(ctx, domain.GoalInput{Title: "G2-empty"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	st.Close()
-
-	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
-	res, _, err := callTasks(srv, ctx, tracemcp.TasksInput{})
-	if err != nil {
-		t.Fatalf("trace_tasks: %v", err)
-	}
-	text := mustText(t, res)
-	var page map[string]any
-	if err := json.Unmarshal([]byte(text), &page); err != nil {
-		t.Fatalf("tasks json: %v\n%s", err, text)
-	}
-	rows, _ := page["items"].([]any)
-	if len(rows) != 1 {
-		t.Fatalf("want 1 task, got %s", text)
-	}
-	row0, _ := rows[0].(map[string]any)
-	for _, k := range []string{"id", "title", "work_state", "goal_id"} {
-		if _, ok := row0[k]; !ok {
-			t.Fatalf("missing key %q in %v", k, row0)
-		}
-	}
-	if row0["id"] != task.ID || row0["title"] != "T" {
-		t.Fatalf("row mismatch: %v", row0)
-	}
-
-	filtered, _, err := callTasks(srv, ctx, tracemcp.TasksInput{GoalID: g.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var fpage map[string]any
-	if err := json.Unmarshal([]byte(mustText(t, filtered)), &fpage); err != nil {
-		t.Fatal(err)
-	}
-	frows, _ := fpage["items"].([]any)
-	if len(frows) != 1 {
-		t.Fatalf("goal filter: %v", frows)
-	}
-	empty, _, err := callTasks(srv, ctx, tracemcp.TasksInput{GoalID: empty2.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var epage map[string]any
-	if err := json.Unmarshal([]byte(mustText(t, empty)), &epage); err != nil {
-		t.Fatal(err)
-	}
-	erows, _ := epage["items"].([]any)
-	if len(erows) != 0 {
-		t.Fatalf("want empty filter result, got %v", erows)
-	}
-	// A well-formed but nonexistent goal_id is refused, not an authoritative
-	// empty list (#154 class): a typo must not read as "goal has no tasks".
-	if _, _, err := callTasks(srv, ctx, tracemcp.TasksInput{GoalID: "00000000-0000-0000-0000-000000000000"}); err == nil {
-		t.Fatal("nonexistent goal_id must fail closed")
-	} else if !strings.Contains(err.Error(), "no goal") {
-		t.Fatalf("error must name the missing goal, got %v", err)
-	}
-}
-
-func TestTraceVersion(t *testing.T) {
-	dir := t.TempDir()
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	st.Close()
-	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
-	res, _, err := callVersion(srv, context.Background(), tracemcp.VersionInput{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var m map[string]any
-	if err := json.Unmarshal([]byte(mustText(t, res)), &m); err != nil {
-		t.Fatal(err)
-	}
-	if m["ok"] != true || m["name"] != "trace" {
-		t.Fatalf("version payload: %v", m)
-	}
-	ver, _ := m["version"].(string)
-	if ver == "" || (ver != "0.0.0-dev" && !strings.HasPrefix(ver, "0.0.0-dev+")) {
-		// ldflags override or default[+sha]
-		if !strings.Contains(ver, ".") {
-			t.Fatalf("version payload: %v", m)
-		}
-	}
-	// With VCS info, must not stay bare 0.0.0-dev (#87).
-	if commit, ok := m["commit"].(string); ok && commit != "" && ver == "0.0.0-dev" {
-		t.Fatalf("commit %q present but version still bare 0.0.0-dev: %v", commit, m)
-	}
-}
-
-func TestRegisteredToolNames_TailOrder(t *testing.T) {
-	names := tracemcp.RegisteredToolNames()
-	if len(names) != 15 {
-		t.Fatalf("want 15 tools, got %d", len(names))
-	}
-	if names[len(names)-3] != "trace_decide" {
-		t.Fatalf("third-last tool=%q want trace_decide", names[len(names)-3])
-	}
-	if names[len(names)-2] != "trace_rules" {
-		t.Fatalf("penultimate tool=%q want trace_rules", names[len(names)-2])
-	}
-	if names[len(names)-1] != "trace_timeline" {
-		t.Fatalf("last tool=%q want trace_timeline", names[len(names)-1])
-	}
-}
-
-func TestMCPGatePassesWithoutPlan(t *testing.T) {
-	dir := t.TempDir()
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	st.Close()
-	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
-	ctx := context.Background()
-	addRes, _, err := callAdd(srv, ctx, tracemcp.AddInput{Kind: "goal", Title: "Greenfield goal"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	goalID := mustOKID(t, mustText(t, addRes))
-	addRes, _, err = callAdd(srv, ctx, tracemcp.AddInput{Kind: "task", Title: "Greenfield task", GoalID: goalID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	taskID := mustOKID(t, mustText(t, addRes))
-	res, _, err := callGate(srv, ctx, tracemcp.GateInput{TaskID: taskID, For: "edit"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got map[string]any
-	if err := json.Unmarshal([]byte(mustText(t, res)), &got); err != nil {
-		t.Fatal(err)
-	}
-	if got["allowed"] != true {
-		t.Fatalf("edit gate must pass without any plan: %v", got)
-	}
-}
-
-func TestImportBoundaryMCPNoPlanImpactIndexTools(t *testing.T) {
-	hasImpact := false
-	for _, name := range tracemcp.RegisteredToolNames() {
-		switch name {
-		case "trace_plan", "trace_loop":
-			t.Fatalf("removed tool registered: %s", name)
-		case "trace_index":
-			t.Fatalf("forbidden tool registered: %s", name)
-		case "trace_install":
-			t.Fatalf("forbidden tool registered: %s", name)
-		case "trace_impact":
-			hasImpact = true
-		}
-		if strings.Contains(name, "install") {
-			t.Fatalf("forbidden install MCP name: %s", name)
-		}
-		if name == "trace_index" {
-			t.Fatalf("forbidden tool registered: %s", name)
-		}
-	}
-	if !hasImpact {
-		t.Fatal("trace_impact must be registered")
-	}
-}
-
-// TestMCPTraceImpactReport locks DF-72: action=report returns snake_case overall_class.
-func TestMCPTraceImpactReport(t *testing.T) {
-	dir := t.TempDir()
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	svc := domain.New(st)
-	ctx := context.Background()
-	dec, err := svc.CreateDecision(ctx, domain.DecisionInput{Title: "break API"})
-	if err != nil {
-		st.Close()
-		t.Fatal(err)
-	}
-	if _, err := svc.AddImpactFinding(ctx, dec.ID, domain.ImpactFindingInput{
-		ImpactClass: domain.ImpactClassDestructive,
-		Kind:        domain.FindingKindWorkAtRisk,
-		Body:        "callers break",
-	}); err != nil {
-		st.Close()
-		t.Fatal(err)
-	}
-	st.Close()
-
-	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
-	res, _, err := callImpact(srv, ctx, tracemcp.ImpactInput{
-		Action: "report", Decision: dec.ID,
-	})
-	if err != nil {
-		t.Fatalf("trace_impact report: %v", err)
-	}
-	text := mustText(t, res)
-	var m map[string]any
-	if err := json.Unmarshal([]byte(text), &m); err != nil {
-		t.Fatalf("json: %v\n%s", err, text)
-	}
-	if m["ok"] != true {
-		t.Fatalf("ok: %v", m)
-	}
-	if m["overall_class"] != "DESTRUCTIVE" {
-		t.Fatalf("overall_class: %v", m["overall_class"])
-	}
-	findings, ok := m["findings"].([]any)
-	if !ok || len(findings) != 1 {
-		t.Fatalf("findings: %v", m["findings"])
-	}
-	f := findings[0].(map[string]any)
-	if f["impact_class"] != "DESTRUCTIVE" {
-		t.Fatalf("findings[].impact_class: %v", f)
-	}
-	if strings.Contains(text, `"ImpactClass"`) {
-		t.Fatalf("PascalCase ImpactClass: %s", text)
-	}
-
-}
-
-// --- helpers that invoke unexported tool methods via exported input types ---
-// Handlers are package-internal; tests live in mcp_test and call through a thin
-// exported test seam in the mcp package (see export_test.go).
-
-func callWhy(s *tracemcp.Server, ctx context.Context, in tracemcp.WhyInput) (any, any, error) {
-	return tracemcp.CallWhy(s, ctx, in)
-}
-func callContext(s *tracemcp.Server, ctx context.Context, in tracemcp.ContextInput) (any, any, error) {
-	return tracemcp.CallContext(s, ctx, in)
-}
-func callAdd(s *tracemcp.Server, ctx context.Context, in tracemcp.AddInput) (any, any, error) {
-	return tracemcp.CallAdd(s, ctx, in)
-}
-func callLink(s *tracemcp.Server, ctx context.Context, in tracemcp.LinkInput) (any, any, error) {
-	return tracemcp.CallLink(s, ctx, in)
-}
-func callTransition(s *tracemcp.Server, ctx context.Context, in tracemcp.TransitionInput) (any, any, error) {
-	return tracemcp.CallTransition(s, ctx, in)
-}
-func callReview(s *tracemcp.Server, ctx context.Context, in tracemcp.ReviewInput) (any, any, error) {
-	return tracemcp.CallReview(s, ctx, in)
-}
-func callTasks(s *tracemcp.Server, ctx context.Context, in tracemcp.TasksInput) (any, any, error) {
-	return tracemcp.CallTasks(s, ctx, in)
-}
-func callVersion(s *tracemcp.Server, ctx context.Context, in tracemcp.VersionInput) (any, any, error) {
-	return tracemcp.CallVersion(s, ctx, in)
-}
-func callImpact(s *tracemcp.Server, ctx context.Context, in tracemcp.ImpactInput) (any, any, error) {
-	return tracemcp.CallImpact(s, ctx, in)
-}
-func callSearch(s *tracemcp.Server, ctx context.Context, in tracemcp.SearchInput) (any, any, error) {
-	return tracemcp.CallSearch(s, ctx, in)
-}
-func callGate(s *tracemcp.Server, ctx context.Context, in tracemcp.GateInput) (any, any, error) {
-	return tracemcp.CallGate(s, ctx, in)
 }
 
 func mustNotInitialized(t *testing.T, err error) {
 	t.Helper()
 	if err == nil {
-		t.Fatal("want ErrNotInitialized, got nil")
+		t.Fatal("expected not-initialized error")
 	}
 	if !errors.Is(err, store.ErrNotInitialized) && !strings.Contains(err.Error(), "not initialized") {
-		t.Fatalf("want ErrNotInitialized (or wrap), got %v", err)
+		t.Fatalf("want ErrNotInitialized, got %v", err)
 	}
 }
 
 func assertNoTraceDir(t *testing.T, root string) {
 	t.Helper()
 	if _, err := os.Stat(filepath.Join(root, ".trace")); !os.IsNotExist(err) {
-		t.Fatalf("did not want .trace/ under %s: %v", root, err)
-	}
-}
-
-func assertNoTraceDB(t *testing.T, root string) {
-	t.Helper()
-	if _, err := os.Stat(filepath.Join(root, ".trace", "trace.db")); !os.IsNotExist(err) {
-		t.Fatalf("did not want trace.db under %s: %v", root, err)
+		t.Fatalf(".trace must not be created in virgin project, stat err=%v", err)
 	}
 }
 
@@ -1021,211 +376,20 @@ func mustText(t *testing.T, res any) string {
 	return tracemcp.ResultText(t, res)
 }
 
-// TestMCPImpactWalkPathSeed locks the path-form file seed on the MCP surface:
-// a file:<path> seed walks identically to the uuid form (A/B, same store),
-// echoes the resolved uuid, and an unresolved path errors naming the accepted
-// form instead of leaking the store's no-rows error.
-func TestMCPImpactWalkPathSeed(t *testing.T) {
-	dir := t.TempDir()
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a, err := st.UpsertFile("a.go", "ha", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := st.UpsertFile("b.go", "hb", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.ReplaceFileImports("b.go", []store.Import{{ImportedPath: "a.go"}}); err != nil {
-		t.Fatal(err)
-	}
-	st.Close()
-
-	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
-	ctx := context.Background()
-
-	// B: path form.
-	res, _, err := callImpact(srv, ctx, tracemcp.ImpactInput{
-		Action: "walk", Seeds: []string{"file:a.go"}, Depth: 1,
-	})
-	if err != nil {
-		t.Fatalf("trace_impact walk path seed: %v", err)
-	}
-	var mPath map[string]any
-	if err := json.Unmarshal([]byte(mustText(t, res)), &mPath); err != nil {
-		t.Fatal(err)
-	}
-	if mPath["ok"] != true {
-		t.Fatalf("ok: %v", mPath)
-	}
-	blast, _ := mPath["blast"].([]any)
-	if len(blast) != 1 {
-		t.Fatalf("blast: %v", mPath["blast"])
-	}
-	hit := blast[0].(map[string]any)
-	if hit["entity_id"] != b.ID || hit["hop"] != float64(1) {
-		t.Fatalf("want importer B at hop 1: %v", hit)
-	}
-	seeds, _ := mPath["seeds"].([]any)
-	if len(seeds) != 1 || seeds[0].(map[string]any)["entity_id"] != a.ID {
-		t.Fatalf("path seed must echo resolved uuid: %v", mPath["seeds"])
-	}
-
-	// A: uuid form — identical blast.
-	resU, _, err := callImpact(srv, ctx, tracemcp.ImpactInput{
-		Action: "walk", Seeds: []string{"file:" + a.ID}, Depth: 1,
-	})
-	if err != nil {
-		t.Fatalf("trace_impact walk uuid seed: %v", err)
-	}
-	var mUUID map[string]any
-	if err := json.Unmarshal([]byte(mustText(t, resU)), &mUUID); err != nil {
-		t.Fatal(err)
-	}
-	blastU, _ := json.Marshal(mUUID["blast"])
-	blastP, _ := json.Marshal(mPath["blast"])
-	if string(blastU) != string(blastP) {
-		t.Fatalf("path-seed blast differs from uuid-seed blast:\npath=%s\nuuid=%s", blastP, blastU)
-	}
-
-	// Unresolved path: tool error naming the accepted form, not a store leak.
-	_, _, err = callImpact(srv, ctx, tracemcp.ImpactInput{
-		Action: "walk", Seeds: []string{"file:missing.go"}, Depth: 1,
-	})
-	if err == nil {
-		t.Fatal("unresolved path seed must error, not return an empty blast")
-	}
-	if !strings.Contains(err.Error(), "uuid-or-path") {
-		t.Fatalf("error must name accepted form: %v", err)
-	}
-	if strings.Contains(err.Error(), "sql: no rows") {
-		t.Fatalf("store no-rows error leaked: %v", err)
-	}
-}
-
-func mustOKID(t *testing.T, text string) string {
-	t.Helper()
-	var m map[string]any
-	if err := json.Unmarshal([]byte(text), &m); err != nil {
-		t.Fatal(err)
-	}
-	if m["ok"] != true {
-		t.Fatalf("expected ok: %s", text)
-	}
-	id, _ := m["id"].(string)
-	if id == "" {
-		t.Fatalf("missing id: %s", text)
-	}
-	return id
-}
-
 func moduleRoot(t *testing.T) string {
 	t.Helper()
-	wd, err := os.Getwd()
+	dir, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := wd
 	for {
 		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
 			return dir
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			t.Fatal("go.mod not found")
+			t.Fatal("go.mod not found above cwd")
 		}
 		dir = parent
-	}
-}
-
-func TestTraceContextFormatBothIncludesWarning(t *testing.T) {
-	dir := t.TempDir()
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	svc := domain.New(st)
-	ctx := context.Background()
-	task, err := svc.CreateTask(ctx, domain.TaskInput{Title: "Both warn"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	st.Close()
-	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
-	res, _, err := callContext(srv, ctx, tracemcp.ContextInput{TaskID: task.ID, Depth: 1, Format: "both"})
-	if err != nil {
-		t.Fatalf("trace_context both: %v", err)
-	}
-	text := mustText(t, res)
-	if !strings.Contains(text, "WARNING") || !strings.Contains(text, "prefer") {
-		snip := text
-		if len(snip) > 400 {
-			snip = snip[:400]
-		}
-		t.Fatalf("format=both response missing prefer-json warning: %s", snip)
-	}
-	if !strings.Contains(text, "warnings") {
-		snip := text
-		if len(snip) > 400 {
-			snip = snip[:400]
-		}
-		t.Fatalf("format=both JSON should include warnings field: %s", snip)
-	}
-	// JSON portion before markdown separator should unmarshal with warnings.
-	jsonPart := text
-	if i := strings.Index(text, "\n---\n"); i >= 0 {
-		jsonPart = text[:i]
-	}
-	var pkt compiler.Packet
-	if err := json.Unmarshal([]byte(jsonPart), &pkt); err != nil {
-		t.Fatalf("unmarshal both JSON: %v", err)
-	}
-	if len(pkt.Warnings) == 0 || !strings.Contains(pkt.Warnings[0], "prefer") {
-		t.Fatalf("packet warnings=%v", pkt.Warnings)
-	}
-}
-
-func TestMCPDecideAndRules(t *testing.T) {
-	dir := t.TempDir()
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	st.Close()
-	srv := tracemcp.NewServer(tracemcp.Options{ProjectRoot: dir})
-	ctx := context.Background()
-	res, _, err := tracemcp.CallDecide(srv, ctx, tracemcp.DecideInput{
-		Action: "decide", Title: "Unified auth", Rule: "one signup/login",
-		Why: "one identity", Authority: "user", Actor: "user:ali",
-		AppliesTo: []string{"auth/**", "app/**/signup*"},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(mustText(t, res), "Unified auth") {
-		t.Fatalf("decide result: %s", mustText(t, res))
-	}
-	res, _, err = tracemcp.CallRules(srv, ctx, tracemcp.RulesInput{Path: "app/admin/signup/page.tsx"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(mustText(t, res), "one signup/login") {
-		t.Fatalf("rules result missing governing rule: %s", mustText(t, res))
-	}
-}
-
-// Explore was removed (T32): instructions must not resurrect it, and the
-// registry must not list it.
-func TestNoExploreTool(t *testing.T) {
-	for _, n := range tracemcp.RegisteredToolNames() {
-		if n == "trace_explore" {
-			t.Fatal("trace_explore must stay removed")
-		}
-	}
-	if strings.Contains(tracemcp.ServerInstructions(), "trace_explore") {
-		t.Fatal("instructions must not mention removed trace_explore")
 	}
 }

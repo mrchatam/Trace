@@ -2,29 +2,29 @@ package mcp
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/mrchatam/Trace/internal/config"
 	"github.com/mrchatam/Trace/internal/gate"
+	"github.com/mrchatam/Trace/internal/gitcli"
 )
 
-// GateInput mirrors `trace gate --task <id> --for edit|done|export`.
+// GateInput mirrors `trace gate [--task <id>] --for edit|done|export
+// [--path <p>] [--changed]`. TaskID is optional when paths/changed
+// are given (Phase 4 path-scoped governance).
 type GateInput struct {
-	Project   string   `json:"project,omitempty" jsonschema:"optional project root override"`
-	TaskID    string   `json:"task_id" jsonschema:"task ref: short id T<n>, UUID, UUID prefix >=6 chars, or exact title"`
+	Project   string   `json:"project,omitempty" jsonschema:"project root override"`
+	TaskID    string   `json:"task_id,omitempty" jsonschema:"task ref (optional with paths/changed)"`
 	For       string   `json:"for,omitempty" jsonschema:"edit|done|export (default edit)"`
-	Paths     []string `json:"paths,omitempty" jsonschema:"project-relative paths the action touches"`
-	SessionID string   `json:"session_id,omitempty" jsonschema:"own session id (default TRACE_SESSION_ID/config; own actor claims do not warn)"`
-	Actor     string   `json:"actor,omitempty" jsonschema:"own actor (default config actor)"`
+	Paths     []string `json:"paths,omitempty" jsonschema:"project-relative paths touched"`
+	Changed   bool     `json:"changed,omitempty" jsonschema:"govern git-changed paths"`
+	SessionID string   `json:"session_id,omitempty" jsonschema:"own session id"`
+	Actor     string   `json:"actor,omitempty" jsonschema:"own actor"`
 }
 
 func (s *Server) toolGate(ctx context.Context, _ *sdkmcp.CallToolRequest, in GateInput) (*sdkmcp.CallToolResult, any, error) {
-	if in.TaskID == "" {
-		return nil, nil, fmt.Errorf("trace_gate: task_id is required")
-	}
 	forWhat := in.For
 	if forWhat == "" {
 		forWhat = string(gate.ForEdit)
@@ -33,10 +33,25 @@ func (s *Server) toolGate(ctx context.Context, _ *sdkmcp.CallToolRequest, in Gat
 	if err != nil {
 		return nil, nil, fmt.Errorf("trace_gate: %w", err)
 	}
+	if in.TaskID == "" && len(in.Paths) == 0 && !in.Changed {
+		return nil, nil, fmt.Errorf("trace_gate: task_id, paths, or changed=true is required")
+	}
+	paths := in.Paths
+	if in.Changed {
+		abs, err := s.resolveProject(in.Project)
+		if err != nil {
+			return nil, nil, fmt.Errorf("trace_gate: %w", err)
+		}
+		changed, err := gitcli.WorktreeChangedPaths(ctx, abs)
+		if err != nil {
+			return nil, nil, fmt.Errorf("trace_gate: changed paths: %w", err)
+		}
+		paths = append(paths, changed...)
+	}
 	// Edit gate with paths logs observed affects (write); other
 	// gate moments read only and never block on a writer.
 	open := s.openStoreReadOnly
-	if gf == gate.ForEdit && len(in.Paths) > 0 {
+	if gf == gate.ForEdit && len(paths) > 0 {
 		open = s.openStore
 	}
 	abs, st, err := open(in.Project)
@@ -48,26 +63,17 @@ func (s *Server) toolGate(ctx context.Context, _ *sdkmcp.CallToolRequest, in Gat
 	if cfg, _, cerr := config.Load(abs); cerr == nil {
 		ident = cfg.ResolveSessionIdentity()
 	}
-	pick := func(a, b string) string {
-		if a != "" {
-			return a
-		}
-		return b
-	}
 	res, err := gate.Evaluate(ctx, st, gate.Input{
-		TaskID: in.TaskID, For: gf, Paths: in.Paths,
-		SessionID: pick(in.SessionID, ident.SessionID), Actor: pick(in.Actor, ident.Actor),
+		TaskID: in.TaskID, For: gf, Paths: paths,
+		SessionID: firstNonEmpty(in.SessionID, ident.SessionID),
+		Actor:     firstNonEmpty(in.Actor, ident.Actor),
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("trace_gate: %w", err)
 	}
-	b, err := json.Marshal(map[string]any{
+	return marshalOut(map[string]any{
 		"ok": res.Allowed, "allowed": res.Allowed, "for": res.For,
 		"task_id": res.TaskID, "violations": res.Violations,
 		"rules": res.Rules, "warnings": res.Warnings, "claims": res.Claims,
 	})
-	if err != nil {
-		return nil, nil, err
-	}
-	return textResult(string(b)), nil, nil
 }
