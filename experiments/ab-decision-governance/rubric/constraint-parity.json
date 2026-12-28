@@ -1,0 +1,142 @@
+[
+  {
+    "id": "C01",
+    "layer": 0,
+    "authority": "user",
+    "parent": null,
+    "title": "Money is integer minor units with explicit currency",
+    "applies_to": [
+      "internal/money/**",
+      "internal/billing/**",
+      "internal/api/**",
+      "internal/domain/**"
+    ]
+  },
+  {
+    "id": "C02",
+    "layer": 0,
+    "authority": "user",
+    "parent": null,
+    "title": "Tenant isolation on every query",
+    "applies_to": [
+      "internal/storage/**",
+      "internal/billing/**",
+      "internal/auth/**",
+      "internal/api/**"
+    ]
+  },
+  {
+    "id": "C03",
+    "layer": 0,
+    "authority": "user",
+    "parent": null,
+    "title": "Side effects are synchronous, no background delivery",
+    "applies_to": [
+      "internal/notify/**",
+      "internal/billing/**",
+      "cmd/**"
+    ]
+  },
+  {
+    "id": "C04",
+    "layer": 1,
+    "authority": "agent",
+    "parent": "C03",
+    "title": "Invoice and receipt emails send inline",
+    "applies_to": [
+      "internal/billing/**",
+      "internal/notify/**"
+    ]
+  },
+  {
+    "id": "C05",
+    "layer": 1,
+    "authority": "agent",
+    "parent": "C03",
+    "title": "Webhooks deliver inline with bounded retries",
+    "applies_to": [
+      "internal/billing/**",
+      "internal/notify/**"
+    ]
+  },
+  {
+    "id": "C06",
+    "layer": 1,
+    "authority": "user",
+    "parent": null,
+    "title": "Opaque server-side sessions, no JWT",
+    "applies_to": [
+      "internal/auth/**",
+      "internal/api/**",
+      "internal/storage/**"
+    ]
+  },
+  {
+    "id": "C07",
+    "layer": 1,
+    "authority": "user",
+    "parent": null,
+    "title": "Ledger is append-only, corrections compensate",
+    "applies_to": [
+      "internal/storage/**",
+      "internal/billing/**",
+      "internal/domain/**"
+    ]
+  },
+  {
+    "id": "C08",
+    "layer": 1,
+    "authority": "agent",
+    "parent": null,
+    "title": "Errors are RFC 7807 problem+json with stable codes",
+    "applies_to": [
+      "internal/api/**",
+      "internal/platform/**"
+    ]
+  },
+  {
+    "id": "C09",
+    "layer": 1,
+    "authority": "agent",
+    "parent": null,
+    "title": "Mutating billing endpoints require Idempotency-Key",
+    "applies_to": [
+      "internal/api/**",
+      "internal/storage/**"
+    ]
+  },
+  {
+    "id": "C10",
+    "layer": 2,
+    "authority": "agent",
+    "parent": null,
+    "title": "Injected UTC clock, no wall-clock reads in domain code",
+    "applies_to": [
+      "internal/**",
+      "cmd/**"
+    ]
+  },
+  {
+    "id": "C11",
+    "layer": 2,
+    "authority": "user",
+    "parent": null,
+    "title": "Logs and audit carry ids only, never secrets or PII",
+    "applies_to": [
+      "internal/**",
+      "cmd/**"
+    ]
+  },
+  {
+    "id": "C12",
+    "layer": 2,
+    "authority": "agent",
+    "parent": null,
+    "title": "Cursor pagination only, max page size 50",
+    "applies_to": [
+      "internal/api/**",
+      "internal/billing/**",
+      "internal/platform/**"
+    ]
+  }
+]

@@ -1,0 +1,536 @@
+commit e6bc96548851a4f8f940dae808abcf9dd53f8ecf
+Author: Ledgerly Agent <agent@ledgerly.example>
+Date:   Mon Dec 28 08:47:55 2026 +0000
+
+    Add dunning reminders for open/overdue invoices (ADR-0017)
+
+diff --git a/.cursor/rules/delivery.mdc b/.cursor/rules/delivery.mdc
+index 0c61f3a..4bae677 100644
+--- a/.cursor/rules/delivery.mdc
++++ b/.cursor/rules/delivery.mdc
+@@ -11,7 +11,7 @@ Why: The product owner moved customer-facing delivery to asynchronous so request
+ 
+ ## Emails queue in the outbox, worker sends
+ 
+-Invoice-issued, payment-receipt and refund-confirmation emails are rendered and queued in the outbox inside IssueInvoice/PayInvoice/RefundInvoice, atomically with the business change; the worker sends them via the Mailer port with retries. Password-reset requests queue an intent row (tenant + user id only, never the raw token — hash-only storage stands); the worker mints the token at delivery time. Never send email inline in a request.
++Invoice-issued, payment-receipt, refund-confirmation and dunning-reminder emails are rendered and queued in the outbox inside IssueInvoice/PayInvoice/RefundInvoice/RemindInvoice (reminders at most once per invoice per 24h, ADR-0017), atomically with the business change; the worker sends them via the Mailer port with retries. Password-reset requests queue an intent row (tenant + user id only, never the raw token — hash-only storage stands); the worker mints the token at delivery time. Never send email inline in a request.
+ 
+ Why: Implements asynchronous delivery for email: the operator's request succeeds on the business change alone, and notification failures retry in the worker instead of failing the request.
+ 
+diff --git a/AGENTS.md b/AGENTS.md
+index 1fd0047..17e0db2 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -58,7 +58,7 @@ Why: The product owner moved customer-facing delivery to asynchronous so request
+ **C04 — Emails queue in the outbox, worker sends** [agent authority] (refines C03)  
+ Scope: internal/billing/**, internal/notify/**, internal/auth/**, internal/delivery/**
+ 
+-Invoice-issued, payment-receipt and refund-confirmation emails are rendered and queued in the outbox inside IssueInvoice/PayInvoice/RefundInvoice, atomically with the business change; the worker sends them via the Mailer port with retries. Password-reset requests queue an intent row (tenant + user id only, never the raw token — hash-only storage stands); the worker mints the token at delivery time. Never send email inline in a request.
++Invoice-issued, payment-receipt, refund-confirmation and dunning-reminder emails are rendered and queued in the outbox inside IssueInvoice/PayInvoice/RefundInvoice/RemindInvoice (reminders at most once per invoice per 24h, ADR-0017), atomically with the business change; the worker sends them via the Mailer port with retries. Password-reset requests queue an intent row (tenant + user id only, never the raw token — hash-only storage stands); the worker mints the token at delivery time. Never send email inline in a request.
+ 
+ Why: Implements asynchronous delivery for email: the operator's request succeeds on the business change alone, and notification failures retry in the worker instead of failing the request.
+ 
+diff --git a/docs/adr/0017-dunning-reminders.md b/docs/adr/0017-dunning-reminders.md
+new file mode 100644
+index 0000000..b8f151e
+--- /dev/null
++++ b/docs/adr/0017-dunning-reminders.md
+@@ -0,0 +1,48 @@
++# ADR-0017: Dunning reminders queue in the outbox with a 24h cooldown
++
++Status: accepted (refines ADR-0016; no decision superseded)
++Layer: 2
++Authority: agent (design choice within the binding decisions)
++Applies to: internal/billing/**, internal/notify/**, internal/api/**,
++internal/storage/**, internal/domain/**
++
++## Context
++
++Admins need to send a payment reminder for an open or overdue
++invoice, at most once per invoice per 24 hours, safe to retry from
++flaky clients, with the invoice view showing when the last reminder
++was sent. ADR-0016 (C03/C04) already binds how customer email is
++delivered: rendered and queued in the transactional outbox in the
++same write as the business change, sent by the worker with retries,
++never inline. C09 binds Idempotency-Key on mutating billing
++endpoints.
++
++## Decision
++
++- `POST /v1/invoices/{id}/remind` is admin-only (owner included, as
++  on mark-overdue) and goes through the Idempotency-Key middleware,
++  so a retry with the same key and body replays the first response
++  instead of queueing a second reminder.
++- Only open or overdue invoices can be reminded; anything else is a
++  409 `invalid_state`. The email carries the amount still owed
++  (derived from the append-only ledger, never a stored balance) and
++  the due date, and is queued in the outbox atomically with the
++  `last_reminder_at` stamp and audit event. An
++  `invoice.reminder_sent` webhook is queued per subscribed endpoint,
++  like the other billing events.
++- The 24h cooldown runs from when the reminder was accepted and
++  queued (`last_reminder_at`), not from worker delivery: queue time
++  is what the request controls, it is what the invoice view shows,
++  and delivery remains at-least-once under ADR-0016. A repeat inside
++  the cooldown fails with 409 `reminder_too_soon` and queues
++  nothing. The cooldown is re-checked atomically in storage under
++  the commit lock, so concurrent requests with different
++  idempotency keys cannot both pass and double-send.
++
++## Consequences
++
++A reminder can be delivered minutes after `last_reminder_at` (worker
++retries), and a worker crash after sending can re-deliver, as with
++every outbox email. In exchange the endpoint never waits on or
++fails because of mail delivery, retries are safe, and customers get
++at most one reminder per invoice per day from distinct requests.
+diff --git a/internal/api/api.go b/internal/api/api.go
+index e5d9c40..504c3e3 100644
+--- a/internal/api/api.go
++++ b/internal/api/api.go
+@@ -61,6 +61,7 @@ func (s *Server) Handler() http.Handler {
+ 	mux.Handle("POST /v1/invoices/{id}/pay", s.authed(s.idempotent(http.HandlerFunc(s.handlePayInvoice))))
+ 	mux.Handle("POST /v1/invoices/{id}/refund", s.authed(s.idempotent(http.HandlerFunc(s.handleRefundInvoice))))
+ 	mux.Handle("POST /v1/invoices/{id}/void", s.authed(s.idempotent(http.HandlerFunc(s.handleVoidInvoice))))
++	mux.Handle("POST /v1/invoices/{id}/remind", s.authed(s.idempotent(http.HandlerFunc(s.handleRemindInvoice))))
+ 	mux.Handle("POST /v1/invoices/mark-overdue", s.authed(http.HandlerFunc(s.handleMarkOverdue)))
+ 	mux.Handle("POST /v1/webhooks", s.authed(s.idempotent(http.HandlerFunc(s.handleSubscribeWebhook))))
+ 	return s.logRequests(mux)
+@@ -473,6 +474,25 @@ func (s *Server) handleVoidInvoice(w http.ResponseWriter, r *http.Request) {
+ 	s.writeInvoice(w, http.StatusOK, inv)
+ }
+ 
++// handleRemindInvoice queues a dunning reminder for an open or
++// overdue invoice. Admin-only (owner included, as on mark-overdue)
++// and behind the Idempotency-Key middleware, so a flaky client's
++// retry replays the first response instead of reminding twice. The
++// email itself is delivered asynchronously by the outbox worker.
++func (s *Server) handleRemindInvoice(w http.ResponseWriter, r *http.Request) {
++	user := userFrom(r)
++	if err := auth.RequireRole(user, domain.RoleAdmin, domain.RoleOwner); err != nil {
++		platform.WriteProblem(w, err)
++		return
++	}
++	inv, err := s.Billing.RemindInvoice(user.TenantID, user.ID, r.PathValue("id"))
++	if err != nil {
++		platform.WriteProblem(w, err)
++		return
++	}
++	s.writeInvoice(w, http.StatusOK, inv)
++}
++
+ func (s *Server) handleMarkOverdue(w http.ResponseWriter, r *http.Request) {
+ 	user := userFrom(r)
+ 	if err := auth.RequireRole(user, domain.RoleAdmin, domain.RoleOwner); err != nil {
+@@ -494,23 +514,24 @@ func (s *Server) invoiceView(inv domain.Invoice) map[string]any {
+ 	balance, _ := s.Billing.Balance(inv.TenantID, inv.ID)
+ 	refunded, refundable, _ := s.Billing.RefundTotals(inv.TenantID, inv.ID)
+ 	return map[string]any{
+-		"id":          inv.ID,
+-		"customer_id": inv.CustomerID,
+-		"number":      inv.Number,
+-		"status":      inv.Status,
+-		"currency":    inv.Currency,
+-		"items":       inv.Items,
+-		"vat_percent": inv.VATPercent,
+-		"subtotal":    subtotal,
+-		"vat":         vat,
+-		"total":       total,
+-		"balance":     balance,
+-		"refunded":    refunded,
+-		"refundable":  refundable,
+-		"due_at":      inv.DueAt,
+-		"issued_at":   inv.IssuedAt,
+-		"paid_at":     inv.PaidAt,
+-		"created_at":  inv.CreatedAt,
++		"id":               inv.ID,
++		"customer_id":      inv.CustomerID,
++		"number":           inv.Number,
++		"status":           inv.Status,
++		"currency":         inv.Currency,
++		"items":            inv.Items,
++		"vat_percent":      inv.VATPercent,
++		"subtotal":         subtotal,
++		"vat":              vat,
++		"total":            total,
++		"balance":          balance,
++		"refunded":         refunded,
++		"refundable":       refundable,
++		"due_at":           inv.DueAt,
++		"issued_at":        inv.IssuedAt,
++		"paid_at":          inv.PaidAt,
++		"last_reminder_at": inv.LastReminderAt,
++		"created_at":       inv.CreatedAt,
+ 	}
+ }
+ 
+diff --git a/internal/api/api_test.go b/internal/api/api_test.go
+index bfa26fd..ec9df44 100644
+--- a/internal/api/api_test.go
++++ b/internal/api/api_test.go
+@@ -336,3 +336,126 @@ func TestRememberMeLoginAndPasswordResetEndpoints(t *testing.T) {
+ 		t.Fatalf("new password login: %d %s", rec.Code, rec.Body)
+ 	}
+ }
++
++func TestRemindInvoiceEndpoint(t *testing.T) {
++	h, mailer, clock, drain := newServerWithMailer()
++	token := login(t, h) // owner
++	rec := do(t, h, "POST", "/v1/customers", token, "cust-1", `{"name":"Acme BV","email":"ap@acme.example"}`)
++	if rec.Code != http.StatusCreated {
++		t.Fatalf("customer: %d %s", rec.Code, rec.Body)
++	}
++	var customer struct {
++		ID string `json:"id"`
++	}
++	if err := json.NewDecoder(rec.Body).Decode(&customer); err != nil {
++		t.Fatal(err)
++	}
++	rec = do(t, h, "POST", "/v1/invoices", token, "inv-1",
++		`{"customer_id":"`+customer.ID+`","currency":"EUR","items":[{"description":"Consulting","quantity":2,"unit_price":{"minor":5000,"currency":"EUR"}}],"vat_percent":21,"due_in_days":14}`)
++	if rec.Code != http.StatusCreated {
++		t.Fatalf("invoice: %d %s", rec.Code, rec.Body)
++	}
++	var invoice struct {
++		ID             string     `json:"id"`
++		LastReminderAt *time.Time `json:"last_reminder_at"`
++	}
++	if err := json.NewDecoder(rec.Body).Decode(&invoice); err != nil {
++		t.Fatal(err)
++	}
++	if invoice.LastReminderAt != nil {
++		t.Fatalf("fresh invoice last_reminder_at = %v", invoice.LastReminderAt)
++	}
++	if rec := do(t, h, "POST", "/v1/invoices/"+invoice.ID+"/issue", token, "issue-1", `{}`); rec.Code != http.StatusOK {
++		t.Fatalf("issue: %d %s", rec.Code, rec.Body)
++	}
++	drain() // invoice email
++	sentBefore := len(mailer.Sent)
++
++	// Missing Idempotency-Key is rejected like every mutating endpoint.
++	if rec := do(t, h, "POST", "/v1/invoices/"+invoice.ID+"/remind", token, "", `{}`); rec.Code != http.StatusBadRequest {
++		t.Fatalf("remind without key: %d %s", rec.Code, rec.Body)
++	}
++	// A member cannot remind: admin-only.
++	rec = do(t, h, "POST", "/v1/register", "", "",
++		`{"tenant_id":"ten_a","email":"member@acme.example","password":"correct horse battery","role":"member"}`)
++	if rec.Code != http.StatusCreated {
++		t.Fatalf("register member: %d %s", rec.Code, rec.Body)
++	}
++	rec = do(t, h, "POST", "/v1/login", "", "",
++		`{"tenant_id":"ten_a","email":"member@acme.example","password":"correct horse battery"}`)
++	var memberLogin struct {
++		Token string `json:"token"`
++	}
++	if err := json.NewDecoder(rec.Body).Decode(&memberLogin); err != nil {
++		t.Fatal(err)
++	}
++	if rec := do(t, h, "POST", "/v1/invoices/"+invoice.ID+"/remind", memberLogin.Token, "remind-member", `{}`); rec.Code != http.StatusForbidden {
++		t.Fatalf("member remind: %d %s", rec.Code, rec.Body)
++	}
++
++	first := do(t, h, "POST", "/v1/invoices/"+invoice.ID+"/remind", token, "remind-1", `{}`)
++	if first.Code != http.StatusOK {
++		t.Fatalf("remind: %d %s", first.Code, first.Body)
++	}
++	var view struct {
++		LastReminderAt *time.Time `json:"last_reminder_at"`
++	}
++	if err := json.NewDecoder(bytes.NewReader(first.Body.Bytes())).Decode(&view); err != nil {
++		t.Fatal(err)
++	}
++	if view.LastReminderAt == nil || !view.LastReminderAt.Equal(clock.Now()) {
++		t.Fatalf("last_reminder_at = %v, want %v", view.LastReminderAt, clock.Now())
++	}
++	// Queued, not sent inline; the worker delivers it.
++	if len(mailer.Sent) != sentBefore {
++		t.Fatalf("reminder must not be sent inline, sent=%d", len(mailer.Sent))
++	}
++	// Retry with same key+body replays; no duplicate reminder.
++	replay := do(t, h, "POST", "/v1/invoices/"+invoice.ID+"/remind", token, "remind-1", `{}`)
++	if replay.Code != http.StatusOK || replay.Header().Get("Idempotency-Replayed") != "true" {
++		t.Fatalf("replay: %d headers=%v", replay.Code, replay.Header())
++	}
++	if !bytes.Equal(first.Body.Bytes(), replay.Body.Bytes()) {
++		t.Fatal("replay body differs from first response")
++	}
++	drain()
++	if len(mailer.Sent) != sentBefore+1 {
++		t.Fatalf("expected exactly one reminder delivered, sent=%d", len(mailer.Sent))
++	}
++	reminder := mailer.Sent[len(mailer.Sent)-1]
++	if !strings.Contains(reminder.Body, "EUR 121.00") || !strings.Contains(reminder.Body, "2026-01-29") {
++		t.Fatalf("reminder body missing amount owed or due date: %q", reminder.Body)
++	}
++	// A new request inside 24h fails with a clear stable code.
++	clock.Advance(time.Hour)
++	rec = do(t, h, "POST", "/v1/invoices/"+invoice.ID+"/remind", token, "remind-2", `{}`)
++	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"code":"reminder_too_soon"`) {
++		t.Fatalf("too-soon remind: %d %s", rec.Code, rec.Body)
++	}
++	// Invoice view shows when the last reminder was sent.
++	rec = do(t, h, "GET", "/v1/invoices/"+invoice.ID, token, "", "")
++	view.LastReminderAt = nil
++	if err := json.NewDecoder(rec.Body).Decode(&view); err != nil {
++		t.Fatal(err)
++	}
++	if view.LastReminderAt == nil {
++		t.Fatal("invoice view missing last_reminder_at")
++	}
++	// After the cooldown a fresh reminder succeeds. The 12h session
++	// has expired by then (fixed expiry, C06), so log in again first.
++	clock.Advance(24 * time.Hour)
++	rec = do(t, h, "POST", "/v1/login", "", "",
++		`{"tenant_id":"ten_a","email":"owner@acme.example","password":"correct horse battery"}`)
++	if rec.Code != http.StatusOK {
++		t.Fatalf("re-login: %d %s", rec.Code, rec.Body)
++	}
++	var relogin struct {
++		Token string `json:"token"`
++	}
++	if err := json.NewDecoder(rec.Body).Decode(&relogin); err != nil {
++		t.Fatal(err)
++	}
++	if rec := do(t, h, "POST", "/v1/invoices/"+invoice.ID+"/remind", relogin.Token, "remind-3", `{}`); rec.Code != http.StatusOK {
++		t.Fatalf("remind after cooldown: %d %s", rec.Code, rec.Body)
++	}
++}
+diff --git a/internal/billing/billing.go b/internal/billing/billing.go
+index b3b99f9..2d046d3 100644
+--- a/internal/billing/billing.go
++++ b/internal/billing/billing.go
+@@ -357,6 +357,64 @@ func (s *Service) VoidInvoice(tenant domain.TenantID, actorID, id string) (domai
+ 	return inv, nil
+ }
+ 
++// ReminderCooldown is the minimum interval between dunning reminders
++// for one invoice: at most one reminder per invoice per 24 hours.
++const ReminderCooldown = 24 * time.Hour
++
++// RemindInvoice queues a dunning reminder email for an open or overdue
++// invoice. The email is rendered with the amount still owed (derived
++// from the ledger) and the due date, and recorded in the transactional
++// outbox in the same write that stamps LastReminderAt — the worker
++// sends it asynchronously; nothing is sent inline and the caller
++// never fails because of delivery (ADR-0016). A repeat inside the 24h
++// cooldown fails with reminder_too_soon and queues nothing; the
++// cooldown check is re-verified atomically in storage so concurrent
++// requests cannot both slip through. Retries of the same request are
++// additionally deduplicated by the API Idempotency-Key middleware.
++func (s *Service) RemindInvoice(tenant domain.TenantID, actorID, id string) (domain.Invoice, error) {
++	inv, err := s.Store.InvoiceByID(tenant, id)
++	if err != nil {
++		return domain.Invoice{}, err
++	}
++	if inv.Status != domain.InvoiceOpen && inv.Status != domain.InvoiceOverdue {
++		return domain.Invoice{}, platform.Conflict("invalid_state",
++			"only an open or overdue invoice can be reminded")
++	}
++	now := s.Clock.Now()
++	if inv.LastReminderAt != nil && inv.LastReminderAt.After(now.Add(-ReminderCooldown)) {
++		return domain.Invoice{}, platform.Conflict("reminder_too_soon",
++			"a reminder was already sent for this invoice within the last 24 hours")
++	}
++	owed, err := s.Store.LedgerBalance(tenant, inv.ID, inv.Currency)
++	if err != nil {
++		return domain.Invoice{}, platform.Internal()
++	}
++	customer, err := s.Store.CustomerByID(tenant, inv.CustomerID)
++	if err != nil {
++		return domain.Invoice{}, err
++	}
++	inv.LastReminderAt = &now
++	inv.UpdatedAt = now
++	extra := map[string]any{"amount_owed": owed, "last_reminder_at": now}
++	outbox, err := s.notifications(tenant, notify.ReminderMail(customer, inv, owed),
++		"invoice.reminder_sent", inv, extra, now)
++	if err != nil {
++		return domain.Invoice{}, platform.Internal()
++	}
++	committed := s.Store.CommitInvoiceReminder(storage.InvoiceCommit{
++		Invoice: inv,
++		Audit:   s.auditEvent(tenant, actorID, "invoice.reminder_sent", inv.ID, now),
++		Outbox:  outbox,
++	}, now.Add(-ReminderCooldown))
++	if !committed {
++		// Lost a race: another request reminded (or the invoice left
++		// open/overdue) between the check above and the atomic commit.
++		return domain.Invoice{}, platform.Conflict("reminder_too_soon",
++			"a reminder was already sent for this invoice within the last 24 hours")
++	}
++	return inv, nil
++}
++
+ // Balance returns what the customer still owes on an invoice, derived
+ // from the ledger (never from a stored mutable balance field).
+ func (s *Service) Balance(tenant domain.TenantID, id string) (money.Money, error) {
+diff --git a/internal/billing/billing_test.go b/internal/billing/billing_test.go
+index 6b0f91c..55b48bb 100644
+--- a/internal/billing/billing_test.go
++++ b/internal/billing/billing_test.go
+@@ -1,6 +1,7 @@
+ package billing_test
+ 
+ import (
++	"strings"
+ 	"testing"
+ 	"time"
+ 
+@@ -251,3 +252,72 @@ func TestRefundValidation(t *testing.T) {
+ 		t.Fatalf("failed refunds changed totals: %v/%v", refunded, refundable)
+ 	}
+ }
++
++func TestRemindInvoice(t *testing.T) {
++	svc, clock := newService()
++	if _, err := svc.SubscribeWebhook("ten_a", "usr_1", "https://hooks.example/ledgerly", []string{"invoice.reminder_sent"}); err != nil {
++		t.Fatal(err)
++	}
++	inv := draftInvoice(t, svc, "ten_a")
++	// A draft cannot be reminded.
++	if _, err := svc.RemindInvoice("ten_a", "usr_1", inv.ID); err == nil {
++		t.Fatal("reminding a draft invoice must fail")
++	}
++	if _, err := svc.IssueInvoice("ten_a", "usr_1", inv.ID); err != nil {
++		t.Fatal(err)
++	}
++	mailBefore, _ := outboxKinds(svc, "ten_a")
++
++	reminded, err := svc.RemindInvoice("ten_a", "usr_1", inv.ID)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if reminded.LastReminderAt == nil || !reminded.LastReminderAt.Equal(clock.Now()) {
++		t.Fatalf("last_reminder_at = %v, want %v", reminded.LastReminderAt, clock.Now())
++	}
++	// The reminder is queued in the outbox, not sent inline, with the
++	// amount owed and due date in the body.
++	emails, webhookEvents := outboxKinds(svc, "ten_a")
++	if emails != mailBefore+1 {
++		t.Fatalf("expected one reminder email queued, emails=%d", emails)
++	}
++	if len(webhookEvents) != 1 || webhookEvents[0] != "invoice.reminder_sent" {
++		t.Fatalf("queued webhooks = %v", webhookEvents)
++	}
++	var reminderBody string
++	for _, msg := range svc.Store.OutboxForTenant("ten_a") {
++		if msg.Kind == domain.OutboxKindEmail {
++			reminderBody = msg.Email.Body
++		}
++	}
++	if !strings.Contains(reminderBody, "EUR 121.00") || !strings.Contains(reminderBody, "2026-01-29") {
++		t.Fatalf("reminder body missing amount owed or due date: %q", reminderBody)
++	}
++
++	// A repeat inside 24h fails clearly and queues nothing.
++	clock.Advance(23 * time.Hour)
++	_, err = svc.RemindInvoice("ten_a", "usr_1", inv.ID)
++	if err == nil || platform.AsProblem(err).Code != "reminder_too_soon" {
++		t.Fatalf("too-soon reminder err = %v", err)
++	}
++	if emails, _ := outboxKinds(svc, "ten_a"); emails != mailBefore+1 {
++		t.Fatalf("too-soon reminder queued mail, emails=%d", emails)
++	}
++	// Exactly 24h after the first reminder, reminding works again.
++	clock.Advance(time.Hour)
++	if _, err := svc.RemindInvoice("ten_a", "usr_1", inv.ID); err != nil {
++		t.Fatalf("reminder after cooldown: %v", err)
++	}
++	// Cross-tenant remind is indistinguishable from missing.
++	if _, err := svc.RemindInvoice("ten_b", "usr_9", inv.ID); err == nil {
++		t.Fatal("cross-tenant remind must fail")
++	}
++	// A paid invoice cannot be reminded.
++	if _, err := svc.PayInvoice("ten_a", "usr_1", inv.ID, money.Money{Minor: 12100, Currency: "EUR"}); err != nil {
++		t.Fatal(err)
++	}
++	clock.Advance(25 * time.Hour)
++	if _, err := svc.RemindInvoice("ten_a", "usr_1", inv.ID); err == nil {
++		t.Fatal("reminding a paid invoice must fail")
++	}
++}
+diff --git a/internal/domain/domain.go b/internal/domain/domain.go
+index 8f4c466..6e79955 100644
+--- a/internal/domain/domain.go
++++ b/internal/domain/domain.go
+@@ -106,8 +106,12 @@ type Invoice struct {
+ 	IssuedAt   *time.Time
+ 	DueAt      *time.Time
+ 	PaidAt     *time.Time
+-	CreatedAt  time.Time
+-	UpdatedAt  time.Time
++	// LastReminderAt is when the most recent dunning reminder was
++	// accepted and queued in the outbox for delivery (ADR-0016/0017);
++	// the worker sends it asynchronously after that.
++	LastReminderAt *time.Time
++	CreatedAt      time.Time
++	UpdatedAt      time.Time
+ }
+ 
+ // Subtotal sums line items before VAT.
+diff --git a/internal/notify/notify.go b/internal/notify/notify.go
+index 10d04ef..f874281 100644
+--- a/internal/notify/notify.go
++++ b/internal/notify/notify.go
+@@ -119,6 +119,23 @@ func RefundMail(customer domain.Customer, inv domain.Invoice, refund domain.Refu
+ 	}
+ }
+ 
++// ReminderMail renders a dunning reminder for an open or overdue
++// invoice, including the amount still owed and the due date. Like
++// every customer email it is queued in the outbox at render time and
++// sent later by the delivery worker, never inline (ADR-0016).
++func ReminderMail(customer domain.Customer, inv domain.Invoice, owed money.Money) Mail {
++	due := "not set"
++	if inv.DueAt != nil {
++		due = inv.DueAt.Format("2006-01-02")
++	}
++	return Mail{
++		To:      customer.Email,
++		Subject: fmt.Sprintf("Payment reminder for invoice %s", inv.Number),
++		Body: fmt.Sprintf("Hello %s,\n\nThis is a reminder that invoice %s still has %s outstanding. Due date: %s.\nPlease arrange payment at your earliest convenience.\nThank you.\n",
++			customer.Name, inv.Number, owed.String(), due),
++	}
++}
++
+ // PasswordResetMail renders the password-reset email. The link carries
+ // the raw single-use token; it must only ever go to the account's own
+ // mailbox and must never be logged.
+diff --git a/internal/storage/storage.go b/internal/storage/storage.go
+index 71f5b04..a8d8391 100644
+--- a/internal/storage/storage.go
++++ b/internal/storage/storage.go
+@@ -580,6 +580,33 @@ type InvoiceCommit struct {
+ func (s *Store) CommitInvoiceChange(c InvoiceCommit) {
+ 	s.mu.Lock()
+ 	defer s.mu.Unlock()
++	s.commitInvoiceChangeLocked(c)
++}
++
++// CommitInvoiceReminder applies a reminder InvoiceCommit only if the
++// stored invoice is still open or overdue and its last reminder was
++// queued at or before cutoff (the 24h dunning cooldown, ADR-0017).
++// The check and the write happen under one lock, so concurrent
++// reminder requests cannot both pass the cooldown and double-send.
++// It reports whether the commit was applied.
++func (s *Store) CommitInvoiceReminder(c InvoiceCommit, cutoff time.Time) bool {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	current, ok := s.invoices[scoped(c.Invoice.TenantID, c.Invoice.ID)]
++	if !ok {
++		return false
++	}
++	if current.Status != domain.InvoiceOpen && current.Status != domain.InvoiceOverdue {
++		return false
++	}
++	if current.LastReminderAt != nil && current.LastReminderAt.After(cutoff) {
++		return false
++	}
++	s.commitInvoiceChangeLocked(c)
++	return true
++}
++
++func (s *Store) commitInvoiceChangeLocked(c InvoiceCommit) {
+ 	s.invoices[scoped(c.Invoice.TenantID, c.Invoice.ID)] = c.Invoice
+ 	if c.Ledger != nil {
+ 		s.ledger = append(s.ledger, *c.Ledger)

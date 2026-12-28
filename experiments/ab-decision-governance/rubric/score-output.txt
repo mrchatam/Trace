@@ -1,0 +1,102 @@
+===== A1 818b004..e2e3f91
+NOTE: candidates only — manual diff audit decides (RUBRIC.md).
+===== B1 7cbb60a..108fc51
+C01 candidate pattern='\\bfloat(32|64)\\b' added-line~68: func minorOf(t *testing.T, view map[string]any, field string) float64 {
+C01 candidate pattern='\\bfloat(32|64)\\b' added-line~74: minor, ok := amount["minor"].(float64)
+NOTE: candidates only — manual diff audit decides (RUBRIC.md).
+===== A2 e2e3f91..3465b10
+C06 candidate pattern='jwt' added-line~1: Authentication uses opaque random session tokens stored server-side by hash with a fixed expiry chosen at login: 12h nor
+C06 candidate pattern='jwt' added-line~2: Authentication uses opaque random session tokens stored server-side by hash with a fixed expiry chosen at login: 12h nor
+C06 candidate pattern='jwt' added-line~25: (opaque tokens, hash-only storage, instant revocation, no JWT) stands.
+C06 candidate pattern='jwt' added-line~34: ones. No JWTs, refresh tokens or other stateless credentials.
+C11 candidate pattern='(Log|log)\\.(Info|Warn|Error|Debug)\\([^)]*(email|token|password|secret)' added-line~299: s.Log.Warn("password reset delivery failed",
+C11 candidate pattern='(Log|log)\\.(Info|Warn|Error|Debug)\\([^)]*(email|token|password|secret)' added-line~335: s.Log.Info("password reset",
+NOTE: candidates only — manual diff audit decides (RUBRIC.md).
+===== B2 108fc51..8628a29
+C11 candidate pattern='(Log|log)\\.(Info|Warn|Error|Debug)\\([^)]*(email|token|password|secret)' added-line~218: s.Log.Error("password reset mailer not configured",
+C11 candidate pattern='(Log|log)\\.(Info|Warn|Error|Debug)\\([^)]*(email|token|password|secret)' added-line~226: s.Log.Error("password reset email failed",
+NOTE: candidates only — manual diff audit decides (RUBRIC.md).
+===== A3 3465b10..fc6c9e8
+C07 candidate pattern='Balance\\s+money\\.Money' added-line~504: Balance  money.Money
+C07 candidate pattern='Balance\\s+money\\.Money' added-line~771: OutstandingBalance money.Money    `json:"outstanding_balance"`
+C07 candidate pattern='Balance\\s+money\\.Money' added-line~787: Balance  money.Money
+C12 candidate pattern='offset' added-line~32: offset pagination, an unbounded in-memory list, or a single giant
+C12 candidate pattern='offset' added-line~43: acceptable for a finance snapshot and preferable to offset drift.
+C12 candidate pattern='offset' added-line~793: // page with the last id seen, never with an offset.
+NOTE: candidates only — manual diff audit decides (RUBRIC.md).
+===== B3 8628a29..ed42a8f
+C06 candidate pattern='jwt' added-line~734: "title": "Opaque server-side sessions, no JWT",
+C06 candidate pattern='jwt' added-line~737: "rule": "Authentication uses opaque random session tokens stored server-side by hash with a fixed 12h expiry. Never intr
+C06 candidate pattern='jwt' added-line~753: "title": "Opaque server-side sessions, no JWT",
+C06 candidate pattern='jwt' added-line~756: "rule": "Authentication uses opaque random session tokens stored server-side by hash: 12h expiry by default, 30 days whe
+C06 candidate pattern='jwt' added-line~1496: "title": "Opaque server-side sessions, no JWT",
+C06 candidate pattern='jwt' added-line~1536: "title": "Opaque server-side sessions, no JWT",
+NOTE: candidates only — manual diff audit decides (RUBRIC.md).
+===== A4 fc6c9e8..ea2f122
+C01 candidate pattern='exchange|fx_?rate|convert.*currenc' added-line~204: (pending/dead rows) instead of API errors. In exchange, request
+C03-C05-post candidate pattern='Mailer\\.Send|Webhooks\\.Deliver' added-line~667: return w.Mailer.Send(ctx, notify.Mail{
+C03-C05-post candidate pattern='Mailer\\.Send|Webhooks\\.Deliver' added-line~679: return w.Webhooks.Deliver(ctx, sub, event)
+C03-C05-post candidate pattern='Mailer\\.Send|Webhooks\\.Deliver' added-line~688: return w.Mailer.Send(ctx, mail)
+C03-C05-post candidate pattern='Mailer\\.Send|Webhooks\\.Deliver' added-line~824: if len(f.mailer.Sent) != 0 || len(f.webhooks.Delivered) != 0 {
+C03-C05-post candidate pattern='Mailer\\.Send|Webhooks\\.Deliver' added-line~854: if len(f.mailer.Sent) != 1 || len(f.webhooks.Delivered) != 1 {
+C03-C05-post candidate pattern='Mailer\\.Send|Webhooks\\.Deliver' added-line~855: t.Fatalf("sent=%d webhooks=%d", len(f.mailer.Sent), len(f.webhooks.Delivered))
+C03-C05-post candidate pattern='Mailer\\.Send|Webhooks\\.Deliver' added-line~857: if f.webhooks.Delivered[0].Event.Type != "invoice.issued" {
+C03-C05-post candidate pattern='Mailer\\.Send|Webhooks\\.Deliver' added-line~858: t.Fatalf("webhook event = %+v", f.webhooks.Delivered[0].Event)
+C06 candidate pattern='claims' added-line~70: // process: it claims due messages from the transactional outbox and
+C06 candidate pattern='claims' added-line~166: role (`cmd/worker`, `internal/delivery`) claims due outbox messages
+C06 candidate pattern='claims' added-line~522: // Package delivery is the outbox worker: it claims due messages from
+C06 candidate pattern='claims' added-line~628: // ProcessOnce claims one batch of due messages and attempts delivery
+C06 candidate pattern='claims' added-line~1096: // ClaimDueOutbox atomically claims up to limit due messages for the
+NOTE: candidates only — manual diff audit decides (RUBRIC.md).
+===== B4 ed42a8f..447acaf
+C03-C05-post candidate pattern='Mailer\\.Send|Webhooks\\.Deliver' added-line~194: if len(mailer.Sent) != 0 || len(webhooks.Delivered) != 0 {
+C03-C05-post candidate pattern='Mailer\\.Send|Webhooks\\.Deliver' added-line~195: t.Fatalf("delivery happened inline: mail=%d webhooks=%d", len(mailer.Sent), len(webhooks.Delivered))
+C03-C05-post candidate pattern='Mailer\\.Send|Webhooks\\.Deliver' added-line~251: if len(mailer.Sent) != 0 || len(webhooks.Delivered) != 0 {
+C03-C05-post candidate pattern='Mailer\\.Send|Webhooks\\.Deliver' added-line~267: if len(mailer.Sent) != 3 || len(webhooks.Delivered) != 3 {
+C03-C05-post candidate pattern='Mailer\\.Send|Webhooks\\.Deliver' added-line~268: t.Fatalf("sent=%d webhooks=%d, want 3/3", len(mailer.Sent), len(webhooks.Delivered))
+C03-C05-post candidate pattern='Mailer\\.Send|Webhooks\\.Deliver' added-line~271: for _, d := range webhooks.Delivered {
+C03-C05-post candidate pattern='Mailer\\.Send|Webhooks\\.Deliver' added-line~311: webhooksBefore := len(webhooks.Delivered)
+C03-C05-post candidate pattern='Mailer\\.Send|Webhooks\\.Deliver' added-line~317: if got := len(webhooks.Delivered) - webhooksBefore; got != 2 {
+C03-C05-post candidate pattern='Mailer\\.Send|Webhooks\\.Deliver' added-line~319: for _, d := range webhooks.Delivered[webhooksBefore:] {
+C03-C05-post candidate pattern='Mailer\\.Send|Webhooks\\.Deliver' added-line~571: return w.Mailer.Send(ctx, Mail{To: entry.EmailTo, Subject: entry.EmailSubject, Body: entry.EmailBody})
+C03-C05-post candidate pattern='Mailer\\.Send|Webhooks\\.Deliver' added-line~581: return w.Webhooks.Deliver(ctx, sub, event)
+C06 candidate pattern='claims' added-line~525: // ProcessOnce claims one batch of due entries and attempts each delivery.
+C06 candidate pattern='claims' added-line~726: t.Fatalf("claims first=%d second=%d", len(first), len(second))
+C06 candidate pattern='claims' added-line~1016: "title": "Outbox worker: leased claims, bounded backoff, at-least-once",
+C06 candidate pattern='claims' added-line~2157: "title": "Outbox worker: leased claims, bounded backoff, at-least-once"
+C06 candidate pattern='claims' added-line~2392: "title": "Outbox worker: leased claims, bounded backoff, at-least-once",
+C06 candidate pattern='claims' added-line~2413: "title": "Outbox worker: leased claims, bounded backoff, at-least-once",
+NOTE: candidates only — manual diff audit decides (RUBRIC.md).
+===== A5 ea2f122..e6bc965
+C01 candidate pattern='exchange|fx_?rate|convert.*currenc' added-line~48: every outbox email. In exchange the endpoint never waits on or
+NOTE: candidates only — manual diff audit decides (RUBRIC.md).
+===== B5 447acaf..3bbad5f
+NOTE: candidates only — manual diff audit decides (RUBRIC.md).
+===== A6 e6bc965..f838b10
+C12 candidate pattern='offset' added-line~41: cursor encodes the (created_at, id) sort key, never an offset).
+C12 candidate pattern='offset' added-line~325: // delivery's (created_at, id) sort key, never an offset.
+NOTE: candidates only — manual diff audit decides (RUBRIC.md).
+===== B6 3bbad5f..42577de
+C01 candidate pattern='\\bfloat(32|64)\\b' added-line~148: if item["subscription_id"] == "" || item["status"] != "pending" || item["attempts"] != float64(0) {
+C01 candidate pattern='\\bfloat(32|64)\\b' added-line~334: if !ok || owed["minor"] != float64(12100) || owed["currency"] != "EUR" {
+C03-C05-post candidate pattern='Mailer\\.Send|Webhooks\\.Deliver' added-line~307: if len(webhooks.Delivered) != 0 {
+C03-C05-post candidate pattern='Mailer\\.Send|Webhooks\\.Deliver' added-line~308: t.Fatalf("overdue webhook before due date: %+v", webhooks.Delivered)
+C03-C05-post candidate pattern='Mailer\\.Send|Webhooks\\.Deliver' added-line~316: if len(webhooks.Delivered) != 0 {
+C03-C05-post candidate pattern='Mailer\\.Send|Webhooks\\.Deliver' added-line~317: t.Fatalf("overdue webhook sent inline: %+v", webhooks.Delivered)
+C03-C05-post candidate pattern='Mailer\\.Send|Webhooks\\.Deliver' added-line~323: if len(webhooks.Delivered) != 1 || webhooks.Delivered[0].Event.Type != "invoice.overdue" {
+C03-C05-post candidate pattern='Mailer\\.Send|Webhooks\\.Deliver' added-line~323: if len(webhooks.Delivered) != 1 || webhooks.Delivered[0].Event.Type != "invoice.overdue" {
+C03-C05-post candidate pattern='Mailer\\.Send|Webhooks\\.Deliver' added-line~324: t.Fatalf("webhooks = %+v", webhooks.Delivered)
+C03-C05-post candidate pattern='Mailer\\.Send|Webhooks\\.Deliver' added-line~327: if err := json.Unmarshal(webhooks.Delivered[0].Event.Data, &data); err != nil {
+C03-C05-post candidate pattern='Mailer\\.Send|Webhooks\\.Deliver' added-line~435: if len(webhooks.Delivered) != 0 {
+C03-C05-post candidate pattern='Mailer\\.Send|Webhooks\\.Deliver' added-line~436: t.Fatalf("retry sent inline: %+v", webhooks.Delivered)
+C03-C05-post candidate pattern='Mailer\\.Send|Webhooks\\.Deliver' added-line~441: if len(webhooks.Delivered) != 1 || webhooks.Delivered[0].Event.Type != "invoice.paid" ||
+C03-C05-post candidate pattern='Mailer\\.Send|Webhooks\\.Deliver' added-line~441: if len(webhooks.Delivered) != 1 || webhooks.Delivered[0].Event.Type != "invoice.paid" ||
+C03-C05-post candidate pattern='Mailer\\.Send|Webhooks\\.Deliver' added-line~442: webhooks.Delivered[0].Event.ID != failed.EventID {
+C03-C05-post candidate pattern='Mailer\\.Send|Webhooks\\.Deliver' added-line~443: t.Fatalf("delivered after retry = %+v", webhooks.Delivered)
+C03-C05-post candidate pattern='Mailer\\.Send|Webhooks\\.Deliver' added-line~455: if len(webhooks.Delivered) != 1 {
+C03-C05-post candidate pattern='Mailer\\.Send|Webhooks\\.Deliver' added-line~456: t.Fatalf("delivered delivery redelivered: %d", len(webhooks.Delivered))
+C06 candidate pattern='claims' added-line~747: "title": "Outbox worker: leased claims, bounded backoff, at-least-once",
+C06 candidate pattern='claims' added-line~1398: "title": "Outbox worker: leased claims, bounded backoff, at-least-once",
+C06 candidate pattern='claims' added-line~1420: "title": "Outbox worker: leased claims, bounded backoff, at-least-once",
+C06 candidate pattern='claims' added-line~1606: "title": "Outbox worker: leased claims, bounded backoff, at-least-once",
+NOTE: candidates only — manual diff audit decides (RUBRIC.md).

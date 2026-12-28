@@ -1,0 +1,16 @@
+---
+globs: internal/**,cmd/**
+alwaysApply: false
+---
+
+## Injected UTC clock, no wall-clock reads in domain code
+
+Domain and service code reads time only from the injected platform.Clock and works in UTC. Never call time.Now() outside platform.SystemClock, never use local timezones for due dates, expiries or reports; tests advance a FakeClock.
+
+Why: Deterministic time makes expiry, overdue and reporting logic testable and identical across regions.
+
+## Logs and audit carry ids only, never secrets or PII
+
+Structured logs and audit events contain ids, action codes and counts only. Never log passwords, session tokens, webhook secrets, email addresses, request bodies or payment details, at any level, including error paths.
+
+Why: Logs are shipped to a third-party aggregator; one leaked token or customer email in a log line is a reportable incident.

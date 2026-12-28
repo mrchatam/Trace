@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "trace": {
+      "args": [
+        "-C",
+        "/home/hatch/workspace/trace-benchmark/arm-b"
+      ],
+      "command": "/home/hatch/workspace/trace-benchmark/bin/trace",
+      "type": "stdio"
+    }
+  }
+}

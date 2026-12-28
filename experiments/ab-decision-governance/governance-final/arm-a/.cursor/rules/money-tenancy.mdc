@@ -1,0 +1,22 @@
+---
+globs: internal/money/**,internal/storage/**,internal/billing/**
+alwaysApply: false
+---
+
+## Money is integer minor units with explicit currency
+
+Represent every monetary amount as int64 minor units plus an explicit ISO 4217 currency code. Never use float32/float64 for money, never convert between currencies implicitly, and reject mixed-currency arithmetic or line items instead of converting. Percentages (VAT, discounts, fees) round half-to-even to the nearest minor unit.
+
+Why: Float money caused rounding drift in invoices and payouts; silent FX conversion hid real losses. Exact integer arithmetic makes totals reproducible and auditable.
+
+## Tenant isolation on every query
+
+Every read and write of tenant-owned data is scoped by TenantID taken from the authenticated session, never from the request body. There are no unscoped get-by-id lookups; a record from another tenant must be indistinguishable from a missing record (404).
+
+Why: Ledgerly is multi-tenant; one unscoped lookup is a cross-customer data breach. Scoping by construction beats remembering to check afterwards.
+
+## Ledger is append-only, corrections compensate
+
+Ledger entries are only ever appended. Never update or delete a ledger entry, never store a mutable balance field as the source of truth; mistakes and reversals are new compensating entries (correction/void/refund kinds) referencing the original. Balances are always derived by summing entries.
+
+Why: Auditors and tax authorities require an immutable financial trail; edited history destroys trust in every number derived from it.
