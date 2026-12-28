@@ -1,0 +1,46 @@
+---
+globs: internal/messaging/**,internal/orders/**,internal/billing/**,internal/shipping/**
+alwaysApply: false
+---
+
+## C29 — Customer delivery is asynchronous via transactional outbox
+
+Customer-facing delivery (emails, webhook deliveries, shipment notifications) is asynchronous: when a business change happens, its deliveries are recorded as outbox entries in the same store write as the change, and a separate worker process delivers them with bounded retries and backoff, dead-lettering after a bounded number of attempts. API requests must never wait for, or fail because of, email/webhook delivery; there is no delivery_failed response.
+
+Why: Product direction changed: request latency and success must not depend on mail/webhook providers, and a committed change must never lose its notifications.
+
+## C30 — Customer emails queue in the outbox
+
+Order confirmation, shipment, invoice, receipt, refund and return emails are rendered and queued with the triggering change; the worker sends them via the EmailSender port. No service sends email inline or surfaces send errors to API callers.
+
+Why: Implements asynchronous delivery for email: a mail provider outage becomes queue depth and retries, not failed checkouts.
+
+## C31 — Webhooks queue in the outbox
+
+Every observable event type queues one outbox entry per subscribed endpoint at commit time, snapshotting the subscription URL and payload. The worker POSTs each entry with bounded retries and backoff, dead-lettering after a bounded number of attempts; the webhook sender makes a single attempt per try.
+
+Why: Implements asynchronous delivery for webhooks while keeping delivery failures visible in outbox status and worker logs.
+
+## C06 — Webhook signing, stable event ids, retry only transient failures
+
+Every webhook delivery is HMAC-SHA256 signed with the configured secret (X-Fleetdesk-Signature), carries a stable event id that does not change across the worker's bounded attempts, and retries only network errors and 5xx responses — never 4xx (a 4xx dead-letters immediately). Payloads contain ids and exact amounts only, never customer addresses, emails or secrets.
+
+Why: Receivers verify signatures and dedupe on the stable event id; retrying a 4xx or changing the id per attempt breaks both.
+
+## C32 — Shipment notifications queue; tracking refresh stays inline
+
+Shipment-created/exception notifications (email + webhook) queue in the outbox with the shipment change. Tracking refresh remains a manually invoked carrier read inside the refresh request: no tracking poller or scheduled refresh.
+
+Why: Notifications are customer delivery (C29); tracking refresh is an operator-invoked carrier read whose result the caller needs in the same request.
+
+## C22 — Carrier label purchase is synchronous and exactly once
+
+Buying a carrier label is a synchronous purchase attempted exactly once per ship request; its failure returns to the caller and no shipment is marked shipped without a label. Retries are only for safe carrier reads (rate quote, tracking) with bounded attempts — never retry a label-purchase POST, never buy labels in the background, and never mark shipped optimistically before the carrier confirms.
+
+Why: A retried purchase can buy two labels and bill the tenant twice; an optimistic shipped state lies to the customer. Exactly-once purchase is the only safe shape.
+
+## C35 — Webhook deliveries are visible and manually retryable
+
+`GET /v1/webhook-deliveries` (admin only, tenant from the session) lists webhook deliveries newest first — event type, subscription, status (pending/failed/delivered/dead), attempts, timestamps — cursor-paginated, max 50 per page. `POST /v1/webhook-deliveries/{id}/retry` (admin, Idempotency-Key) requeues a failed or dead-lettered delivery for the worker with the same stable event id and a fresh bounded attempt cycle; the API request sends nothing itself. A delivered delivery is refused and never sent again.
+
+Why: Partners need delivery visibility and ops need redelivery after an endpoint fix, without weakening the outbox or stable-event-id rules.

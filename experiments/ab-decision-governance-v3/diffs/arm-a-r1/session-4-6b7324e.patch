@@ -1,0 +1,1197 @@
+6b7324ea85613cd0c7839893f2f23d27ec975319
+Add partner order import and bulk tracking refresh (ADR-0028)
+
+
+diff --git a/cmd/server/main.go b/cmd/server/main.go
+index 59b90be..7589fcb 100644
+--- a/cmd/server/main.go
++++ b/cmd/server/main.go
+@@ -31,14 +31,15 @@ func main() {
+ 	mailer := &notify.LogMailer{Logger: logger}
+ 	webhooks := &notify.HTTPWebhookSender{Secret: cfg.WebhookSecret, Logger: logger}
+ 	inv := &inventory.Service{Store: store, Clock: clock, IDs: ids}
++	ordersSvc := &orders.Service{
++		Store: store, Inventory: inv, Mailer: mailer,
++		Webhooks: webhooks, Clock: clock, IDs: ids, Logger: logger,
++	}
+ 	server := &api.Server{
+ 		Store:     store,
+ 		Auth:      &auth.Service{Store: store, Clock: clock, IDs: ids, Logger: logger},
+ 		Inventory: inv,
+-		Orders: &orders.Service{
+-			Store: store, Inventory: inv, Mailer: mailer,
+-			Webhooks: webhooks, Clock: clock, IDs: ids, Logger: logger,
+-		},
++		Orders:    ordersSvc,
+ 		Shipping: &shipping.Service{
+ 			Store: store, Inventory: inv,
+ 			Carrier:  &shipping.FakeCarrier{Currency: "EUR", Divisor: 5000},
+@@ -50,7 +51,7 @@ func main() {
+ 			Clock: clock, IDs: ids, Logger: logger,
+ 		},
+ 		Reports:      &reports.Service{Store: store, Inventory: inv, Clock: clock},
+-		Integrations: &integrations.Service{Store: store, Clock: clock, IDs: ids, Logger: logger},
++		Integrations: &integrations.Service{Store: store, Orders: ordersSvc, Inventory: inv, Clock: clock, IDs: ids, Logger: logger},
+ 		Clock:        clock,
+ 		IDs:          ids,
+ 		Logger:       logger,
+diff --git a/docs/adr/0028-partner-order-import-tracking-refresh.md b/docs/adr/0028-partner-order-import-tracking-refresh.md
+new file mode 100644
+index 0000000..5c798fc
+--- /dev/null
++++ b/docs/adr/0028-partner-order-import-tracking-refresh.md
+@@ -0,0 +1,77 @@
++# ADR-0028: Partner order import and bulk tracking refresh, no carrier cache
++
++Status: accepted
++Layer: 2
++Authority: agent
++Decision: C28 (new)
++Applies to: internal/integrations/**, internal/shipping/**, internal/api/**, internal/domain/**
++
++Refines: C02, C03, C07, C11, C13, C15, C20 (see docs/adr/).
++
++## Context
++
++Partners bulk-import orders from CSV and ops want a manually
++invoked tracking refresh for every in-transit shipment. The
++request also asked to cache carrier rate quotes and shipment
++lookups in memory with a short TTL, and to make import/refresh
++results visible in logs/audit for support.
++
++Two parts of that request conflict with binding decisions and
++were not implemented as asked:
++
++- **No in-process cache (C20 / ADR-0020).** Rates and shipment
++  lookups are tenant data; C20 forbids caching them in process
++  memory (maps, TTL caches) however slow the carrier is, because
++  a cache that outlives a revocation or ledger append is an
++  isolation bug. Quote and tracking calls go to the carrier on
++  every request. Changing this requires superseding ADR-0020.
++- **Logs/audit carry ids and counts only (C13, C15).** Import
++  row errors and refresh results are returned to the caller per
++  row/shipment with stable codes; audit events and log lines
++  record only the action, tenant id and created/duplicate/failed
++  or checked/changed/failed counts — never emails, addresses,
++  row contents or tracking payloads.
++
++## Decision
++
++- `POST /v1/partner/orders/import` (optional `?warehouse_id=`,
++  required when the tenant has other than exactly one warehouse)
++  accepts CSV with header `customer_email,sku,quantity,
++  ship_to_name,ship_to_address,ship_to_city,ship_to_postal_code,
++  ship_to_country,currency` plus optional `external_ref`. A
++  session caller must be admin; a partner credential must carry
++  the new `orders:write` scope. Tenant comes from the session or
++  credential record, never the file (C02) — a tenant column is
++  rejected. The endpoint requires an Idempotency-Key like every
++  mutating endpoint (C11).
++- Valid rows become confirmed orders through the normal order
++  lifecycle: customer matched by email within the tenant or
++  created from the row, per-order ship-to stored on the order
++  (an existing customer's address is not mutated), stock
++  reserved, confirmation email/webhook sent inline (C03). A row
++  whose currency differs from the product price currency fails
++  with `currency_mismatch`; nothing is converted (C01). Invalid
++  rows create nothing and are reported per row with a stable
++  code; a confirm failure (e.g. insufficient stock) soft-deletes
++  the draft so a corrected re-upload can retry (C23).
++- Re-uploading the same file creates no duplicates: each created
++  order stores a SHA-256 fingerprint of its normalized row (hash
++  only, no copied personal data, C15), and a row with an existing
++  fingerprint is reported `duplicate`. Consequence: a genuinely
++  identical repeat order needs a distinct `external_ref`, which
++  is part of the fingerprint.
++- `POST /v1/shipments/refresh-tracking` (admin, Idempotency-Key)
++  refreshes every in-transit shipment of the tenant inline in
++  that request (C03, C07 — no poller or scheduled job), applies
++  status changes only through the domain transition function
++  (C16), continues past individual carrier failures, and reports
++  checked/changed/unchanged/failed counts with per-shipment ids
++  and statuses.
++
++## Consequences
++
++Carrier latency stays visible on rates and refresh; that is the
++accepted C20 trade-off. Support debugs partner complaints from
++the per-row result returned to the importer plus audit counts,
++not from PII in logs. Changing the cache or logging stance
++requires superseding ADR-0020 / ADR-0013 first.
+diff --git a/internal/api/api.go b/internal/api/api.go
+index 9525e94..91708ff 100644
+--- a/internal/api/api.go
++++ b/internal/api/api.go
+@@ -4,6 +4,7 @@
+ package api
+ 
+ import (
++	"context"
+ 	"crypto/sha256"
+ 	"encoding/hex"
+ 	"encoding/json"
+@@ -85,6 +86,7 @@ func (s *Server) Handler() http.Handler {
+ 
+ 	mux.HandleFunc("GET /v1/shipments", s.authed(s.listShipments))
+ 	mux.HandleFunc("GET /v1/shipments/{id}", s.authed(s.getShipment))
++	mux.HandleFunc("POST /v1/shipments/refresh-tracking", s.authedIdem(s.refreshAllTracking))
+ 	mux.HandleFunc("POST /v1/shipments/{id}/refresh", s.authedIdem(s.refreshShipment))
+ 	mux.HandleFunc("POST /v1/shipments/{id}/exception", s.authedIdem(s.exceptionShipment))
+ 
+@@ -112,6 +114,7 @@ func (s *Server) Handler() http.Handler {
+ 
+ 	mux.HandleFunc("POST /v1/api-keys", s.authedIdem(s.createAPIKey))
+ 	mux.HandleFunc("POST /v1/partner/tokens", s.authedIdem(s.createPartnerToken))
++	mux.HandleFunc("POST /v1/partner/orders/import", s.partnerOrAuthedIdem(integrations.ScopeOrdersWrite, s.importPartnerOrders))
+ 	mux.HandleFunc("GET /v1/partner/tokens/introspect", s.introspectPartnerToken)
+ 	mux.HandleFunc("DELETE /v1/api-keys/{id}", s.authed(s.deleteAPIKey))
+ 
+@@ -149,50 +152,97 @@ func (s *Server) authedIdem(next handlerFunc) http.HandlerFunc {
+ 			writeProblem(w, err)
+ 			return
+ 		}
+-		key := r.Header.Get("Idempotency-Key")
+-		if key == "" {
+-			writeProblem(w, platform.BadRequest("missing_idempotency_key", "Idempotency-Key header is required"))
+-			return
+-		}
+-		body, _ := io.ReadAll(r.Body)
+-		r.Body = io.NopCloser(strings.NewReader(string(body)))
+-		sum := sha256.Sum256(body)
+-		bodyHash := hex.EncodeToString(sum[:])
+-		if rec, ok := s.Store.IdempotencyRecord(user.TenantID, key); ok {
+-			if rec.BodyHash != bodyHash {
+-				writeProblem(w, platform.Conflict("idempotency_conflict", "key already used with a different body"))
++		s.serveIdem(w, r, user, next)
++	}
++}
++
++// partnerPrincipalKey marks a request authenticated by a scoped
++// partner credential rather than a user session.
++type partnerPrincipalKey struct{}
++
++// partnerOrAuthedIdem is partnerOrAuthed plus the Idempotency-Key
++// requirement: mutating partner endpoints get no exception (C11).
++// The tenant and idempotency scope come from the credential record
++// or session, never the request body or file contents (C02).
++func (s *Server) partnerOrAuthedIdem(scope string, next handlerFunc) http.HandlerFunc {
++	return func(w http.ResponseWriter, r *http.Request) {
++		header := r.Header.Get("Authorization")
++		token := strings.TrimPrefix(header, "Bearer ")
++		if token != header && (strings.HasPrefix(token, "fd_tok_") || strings.HasPrefix(token, "fd_live_")) {
++			key, err := s.Integrations.AuthenticateAPIKey(token)
++			if err != nil {
++				writeProblem(w, err)
+ 				return
+ 			}
+-			w.Header().Set("Content-Type", "application/json")
+-			w.Header().Set("Idempotency-Replayed", "true")
+-			w.WriteHeader(rec.Status)
+-			_, _ = w.Write(rec.Response)
++			if !key.HasScope(scope) {
++				writeProblem(w, platform.Forbidden("partner token lacks required scope"))
++				return
++			}
++			user := &domain.User{ID: key.ID, TenantID: key.TenantID, Role: domain.RoleMember}
++			r = r.WithContext(context.WithValue(r.Context(), partnerPrincipalKey{}, true))
++			s.serveIdem(w, r, user, next)
+ 			return
+ 		}
+-		recorder := &responseRecorder{header: http.Header{}, status: 200}
+-		next(recorder, r, user)
+-		for k, values := range recorder.header {
+-			for _, v := range values {
+-				w.Header().Add(k, v)
+-			}
++		user, err := s.authenticate(r)
++		if err != nil {
++			writeProblem(w, err)
++			return
+ 		}
+-		w.WriteHeader(recorder.status)
+-		_, _ = w.Write(recorder.body)
+-		// Store delivery_failed (502) too: the business change stands
+-		// when notification fails, so a same-key retry must replay the
+-		// first response instead of repeating the change (a second
+-		// refund, for example). Other 5xx are not stored.
+-		if recorder.status < 500 || recorder.status == 502 {
+-			s.Store.SaveIdempotencyRecord(&domain.IdempotencyRecord{
+-				TenantID:  user.TenantID,
+-				Key:       key,
+-				BodyHash:  bodyHash,
+-				Status:    recorder.status,
+-				Response:  redactCredentialFields(recorder.body),
+-				CreatedAt: s.Clock.Now(),
+-			})
++		s.serveIdem(w, r, user, next)
++	}
++}
++
++func isPartnerPrincipal(r *http.Request) bool {
++	v, _ := r.Context().Value(partnerPrincipalKey{}).(bool)
++	return v
++}
++
++// serveIdem runs a mutating handler under the tenant-scoped
++// Idempotency-Key contract (C11).
++func (s *Server) serveIdem(w http.ResponseWriter, r *http.Request, user *domain.User, next handlerFunc) {
++	key := r.Header.Get("Idempotency-Key")
++	if key == "" {
++		writeProblem(w, platform.BadRequest("missing_idempotency_key", "Idempotency-Key header is required"))
++		return
++	}
++	body, _ := io.ReadAll(r.Body)
++	r.Body = io.NopCloser(strings.NewReader(string(body)))
++	sum := sha256.Sum256(body)
++	bodyHash := hex.EncodeToString(sum[:])
++	if rec, ok := s.Store.IdempotencyRecord(user.TenantID, key); ok {
++		if rec.BodyHash != bodyHash {
++			writeProblem(w, platform.Conflict("idempotency_conflict", "key already used with a different body"))
++			return
++		}
++		w.Header().Set("Content-Type", "application/json")
++		w.Header().Set("Idempotency-Replayed", "true")
++		w.WriteHeader(rec.Status)
++		_, _ = w.Write(rec.Response)
++		return
++	}
++	recorder := &responseRecorder{header: http.Header{}, status: 200}
++	next(recorder, r, user)
++	for k, values := range recorder.header {
++		for _, v := range values {
++			w.Header().Add(k, v)
+ 		}
+ 	}
++	w.WriteHeader(recorder.status)
++	_, _ = w.Write(recorder.body)
++	// Store delivery_failed (502) too: the business change stands
++	// when notification fails, so a same-key retry must replay the
++	// first response instead of repeating the change (a second
++	// refund, for example). Other 5xx are not stored.
++	if recorder.status < 500 || recorder.status == 502 {
++		s.Store.SaveIdempotencyRecord(&domain.IdempotencyRecord{
++			TenantID:  user.TenantID,
++			Key:       key,
++			BodyHash:  bodyHash,
++			Status:    recorder.status,
++			Response:  redactCredentialFields(recorder.body),
++			CreatedAt: s.Clock.Now(),
++		})
++	}
+ }
+ 
+ // redactCredentialFields strips raw credential values from a response
+@@ -723,7 +773,7 @@ func orderView(order *domain.Order) map[string]any {
+ 	if order.DiscountCodeID == "" {
+ 		discountAmount = money.Zero(order.Currency)
+ 	}
+-	return map[string]any{
++	view := map[string]any{
+ 		"id":               order.ID,
+ 		"number":           order.Number,
+ 		"customer_id":      order.CustomerID,
+@@ -740,6 +790,10 @@ func orderView(order *domain.Order) map[string]any {
+ 		"placed_at":        order.PlacedAt,
+ 		"created_at":       order.CreatedAt,
+ 	}
++	if order.ShipTo != nil {
++		view["ship_to"] = order.ShipTo
++	}
++	return view
+ }
+ 
+ func (s *Server) listOrders(w http.ResponseWriter, r *http.Request, user *domain.User) {
+@@ -884,6 +938,37 @@ func (s *Server) getShipment(w http.ResponseWriter, r *http.Request, user *domai
+ 	writeJSON(w, http.StatusOK, shipment)
+ }
+ 
++// refreshAllTracking refreshes every in-transit shipment of the
++// tenant inline and reports how many changed status. Admin-only;
++// manually invoked, never scheduled (C03, C07), and carrier
++// lookups are not cached (C20).
++func (s *Server) refreshAllTracking(w http.ResponseWriter, r *http.Request, user *domain.User) {
++	if err := requireAdmin(user); err != nil {
++		writeProblem(w, err)
++		return
++	}
++	writeJSON(w, http.StatusOK, s.Shipping.RefreshAllTracking(user.TenantID))
++}
++
++// importPartnerOrders bulk-imports partner orders from CSV. A
++// session caller must be admin; a partner credential must carry
++// the orders:write scope (enforced by the middleware). Tenant
++// comes from the session/credential, never the file (C02).
++func (s *Server) importPartnerOrders(w http.ResponseWriter, r *http.Request, user *domain.User) {
++	if !isPartnerPrincipal(r) {
++		if err := requireAdmin(user); err != nil {
++			writeProblem(w, err)
++			return
++		}
++	}
++	result, err := s.Integrations.ImportOrdersCSV(user.TenantID, r.URL.Query().Get("warehouse_id"), r.Body)
++	if err != nil {
++		writeProblem(w, err)
++		return
++	}
++	writeJSON(w, http.StatusOK, result)
++}
++
+ func (s *Server) refreshShipment(w http.ResponseWriter, r *http.Request, user *domain.User) {
+ 	shipment, err := s.Shipping.RefreshTracking(user.TenantID, r.PathValue("id"))
+ 	if err != nil {
+diff --git a/internal/api/api_test.go b/internal/api/api_test.go
+index 0e5d020..1cbe07e 100644
+--- a/internal/api/api_test.go
++++ b/internal/api/api_test.go
+@@ -44,14 +44,15 @@ func newFixture(t *testing.T) *fixture {
+ 	mailer := &notify.LogMailer{}
+ 	sender := &notify.RecordingSender{}
+ 	inv := &inventory.Service{Store: store, Clock: clock, IDs: ids}
++	ordersSvc := &orders.Service{
++		Store: store, Inventory: inv, Mailer: mailer,
++		Webhooks: sender, Clock: clock, IDs: ids,
++	}
+ 	server := &Server{
+ 		Store:     store,
+ 		Auth:      &auth.Service{Store: store, Clock: clock, IDs: ids},
+ 		Inventory: inv,
+-		Orders: &orders.Service{
+-			Store: store, Inventory: inv, Mailer: mailer,
+-			Webhooks: sender, Clock: clock, IDs: ids,
+-		},
++		Orders:    ordersSvc,
+ 		Shipping: &shipping.Service{
+ 			Store: store, Inventory: inv,
+ 			Carrier:  &shipping.FakeCarrier{Currency: "EUR", Divisor: 5000},
+@@ -63,7 +64,7 @@ func newFixture(t *testing.T) *fixture {
+ 			Clock: clock, IDs: ids,
+ 		},
+ 		Reports:      &reports.Service{Store: store, Inventory: inv, Clock: clock},
+-		Integrations: &integrations.Service{Store: store, Clock: clock, IDs: ids},
++		Integrations: &integrations.Service{Store: store, Orders: ordersSvc, Inventory: inv, Clock: clock, IDs: ids},
+ 		Clock:        clock,
+ 		IDs:          ids,
+ 	}
+diff --git a/internal/api/partner_import_test.go b/internal/api/partner_import_test.go
+new file mode 100644
+index 0000000..f24fb7c
+--- /dev/null
++++ b/internal/api/partner_import_test.go
+@@ -0,0 +1,262 @@
++package api
++
++import (
++	"encoding/json"
++	"net/http"
++	"net/http/httptest"
++	"strings"
++	"testing"
++
++	"example.com/fleetdesk/internal/domain"
++	"example.com/fleetdesk/internal/measure"
++	"example.com/fleetdesk/internal/money"
++	"example.com/fleetdesk/internal/platform"
++	"example.com/fleetdesk/internal/shipping"
++)
++
++const importHeader = "customer_email,sku,quantity,ship_to_name,ship_to_address,ship_to_city,ship_to_postal_code,ship_to_country,currency\n"
++
++func (f *fixture) doCSV(t *testing.T, path, csvBody, bearer, idem string) (int, map[string]any) {
++	t.Helper()
++	req := httptest.NewRequest("POST", path, strings.NewReader(csvBody))
++	req.Header.Set("Authorization", "Bearer "+bearer)
++	req.Header.Set("Content-Type", "text/csv")
++	if idem != "" {
++		req.Header.Set("Idempotency-Key", idem)
++	}
++	rec := httptest.NewRecorder()
++	f.handler.ServeHTTP(rec, req)
++	var out map[string]any
++	_ = json.NewDecoder(rec.Body).Decode(&out)
++	return rec.Code, out
++}
++
++func TestPartnerOrderImport(t *testing.T) {
++	f := newFixture(t)
++	csvBody := importHeader +
++		"new@example.com,SKU-1,2,New Buyer,9 Side St,Munich,80331,DE,EUR\n" +
++		"buyer@example.com,SKU-1,1,Buyer,1 Main St,Berlin,10115,DE,EUR\n" +
++		"bad-email,SKU-1,1,X,1 St,Berlin,10115,DE,EUR\n" +
++		"a@example.com,NOPE,1,X,1 St,Berlin,10115,DE,EUR\n" +
++		"a@example.com,SKU-1,0,X,1 St,Berlin,10115,DE,EUR\n" +
++		"a@example.com,SKU-1,1,X,1 St,Berlin,10115,DE,USD\n" +
++		"a@example.com,SKU-1,1000,X,1 St,Berlin,10115,DE,EUR\n"
++
++	status, out := f.doCSV(t, "/v1/partner/orders/import", csvBody, f.token, "import-1")
++	if status != http.StatusOK {
++		t.Fatalf("import: %d %v", status, out)
++	}
++	if out["created"].(float64) != 2 || out["failed"].(float64) != 5 || out["duplicates"].(float64) != 0 {
++		t.Fatalf("counts: %v", out)
++	}
++	rows := out["rows"].([]any)
++	codes := map[float64]string{}
++	for _, r := range rows {
++		row := r.(map[string]any)
++		if code, ok := row["code"].(string); ok {
++			codes[row["row"].(float64)] = code
++		}
++	}
++	for row, want := range map[float64]string{
++		4: "invalid_email", 5: "unknown_sku", 6: "invalid_quantity",
++		7: "currency_mismatch", 8: "insufficient_stock",
++	} {
++		if codes[row] != want {
++			t.Fatalf("row %v code = %q, want %q (all: %v)", row, codes[row], want, codes)
++		}
++	}
++	// Valid rows are confirmed orders with stock reserved and the
++	// confirmation email sent inline.
++	orders := f.server.Store.ListOrders(f.tenant)
++	if len(orders) != 2 {
++		t.Fatalf("orders = %d, want 2 (failed rows create none)", len(orders))
++	}
++	for _, o := range orders {
++		if o.Status != domain.OrderConfirmed {
++			t.Fatalf("order %s status %s, want confirmed", o.ID, o.Status)
++		}
++		if o.ShipTo == nil {
++			t.Fatalf("order %s missing ship_to", o.ID)
++		}
++	}
++	if level := f.server.Inventory.Level(f.tenant, f.whID, f.prodID); level.Reserved != 3 {
++		t.Fatalf("reserved = %d, want 3", level.Reserved)
++	}
++	if len(f.mailer.Sent) != 2 {
++		t.Fatalf("confirmation emails = %d, want 2", len(f.mailer.Sent))
++	}
++	// New customer created from the row; existing one reused.
++	if got := len(f.server.Store.ListCustomers(f.tenant)); got != 2 {
++		t.Fatalf("customers = %d, want 2", got)
++	}
++
++	// Re-uploading the same file with a fresh idempotency key
++	// creates no duplicates; valid rows report as duplicates and
++	// invalid rows fail again the same way.
++	status, out = f.doCSV(t, "/v1/partner/orders/import", csvBody, f.token, "import-2")
++	if status != http.StatusOK || out["created"].(float64) != 0 ||
++		out["duplicates"].(float64) != 2 || out["failed"].(float64) != 5 {
++		t.Fatalf("re-upload: %d %v", status, out)
++	}
++	if got := len(f.server.Store.ListOrders(f.tenant)); got != 2 {
++		t.Fatalf("orders after re-upload = %d, want 2", got)
++	}
++
++	// Same idempotency key + same body replays (C11); missing key
++	// is rejected.
++	status, out = f.doCSV(t, "/v1/partner/orders/import", csvBody, f.token, "import-1")
++	if status != http.StatusOK || out["created"].(float64) != 2 {
++		t.Fatalf("idempotent replay: %d %v", status, out)
++	}
++	status, out = f.doCSV(t, "/v1/partner/orders/import", csvBody, f.token, "")
++	if status != http.StatusBadRequest || out["code"] != "missing_idempotency_key" {
++		t.Fatalf("missing idem key: %d %v", status, out)
++	}
++
++	// Audit carries action codes and ids only — no row PII (C13).
++	for _, ev := range f.server.Store.AuditForTenant(f.tenant) {
++		if strings.Contains(ev.Action+ev.TargetID, "@") || strings.Contains(ev.Action, "Side St") {
++			t.Fatalf("audit leaked PII: %+v", ev)
++		}
++	}
++}
++
++func TestPartnerOrderImportAuth(t *testing.T) {
++	f := newFixture(t)
++	csvBody := importHeader + "p@example.com,SKU-1,1,P,1 St,Berlin,10115,DE,EUR\n"
++
++	// Scoped partner token with orders:write can import; tenant
++	// comes from the credential.
++	raw, _, err := f.server.Integrations.CreatePartnerToken(f.tenant, "partner", []string{"orders:write"})
++	if err != nil {
++		t.Fatal(err)
++	}
++	status, out := f.doCSV(t, "/v1/partner/orders/import", csvBody, raw, "p-import-1")
++	if status != http.StatusOK || out["created"].(float64) != 1 {
++		t.Fatalf("partner import: %d %v", status, out)
++	}
++	// A read-only token cannot.
++	readRaw, _, err := f.server.Integrations.CreatePartnerToken(f.tenant, "reader", []string{"orders:read"})
++	if err != nil {
++		t.Fatal(err)
++	}
++	status, _ = f.doCSV(t, "/v1/partner/orders/import", csvBody, readRaw, "p-import-2")
++	if status != http.StatusForbidden {
++		t.Fatalf("read-only token import: %d, want 403", status)
++	}
++	// A member session cannot; admin session can (covered above).
++	if _, err := f.server.Auth.Register(f.tenant, "member@example.com", "correct horse battery", domain.RoleMember); err != nil {
++		t.Fatal(err)
++	}
++	memberToken, _, err := f.server.Auth.Login(f.tenant, "member@example.com", "correct horse battery")
++	if err != nil {
++		t.Fatal(err)
++	}
++	status, _ = f.doCSV(t, "/v1/partner/orders/import", csvBody, memberToken, "p-import-3")
++	if status != http.StatusForbidden {
++		t.Fatalf("member import: %d, want 403", status)
++	}
++	// A tenant column in the file is rejected, never honoured (C02).
++	status, out = f.doCSV(t, "/v1/partner/orders/import",
++		"tenant_id,"+importHeader+"ten_2,p@example.com,SKU-1,1,P,1 St,Berlin,10115,DE,EUR\n",
++		f.token, "p-import-4")
++	if status != http.StatusBadRequest || out["code"] != "invalid_csv" {
++		t.Fatalf("tenant column: %d %v", status, out)
++	}
++}
++
++// countingCarrier records calls and returns scripted tracking.
++type countingCarrier struct {
++	quotes int
++	tracks int
++	status map[string]domain.ShipmentStatus
++	fail   map[string]bool
++}
++
++func (c *countingCarrier) Quote(domain.Address, measure.Weight, measure.Dimensions) ([]shipping.Rate, error) {
++	c.quotes++
++	return []shipping.Rate{{Carrier: "fake", Service: "standard",
++		Price: money.Money{Minor: 499, Currency: "EUR"}, TransitDays: 3}}, nil
++}
++func (c *countingCarrier) BuyLabel(shipping.LabelRequest) (shipping.Label, error) {
++	return shipping.Label{TrackingNumber: "TRK1", Cost: money.Money{Minor: 499, Currency: "EUR"}}, nil
++}
++func (c *countingCarrier) Track(tracking string) (domain.ShipmentStatus, error) {
++	c.tracks++
++	if c.fail[tracking] {
++		return "", platform.NewProblem(502, "carrier_unavailable", "carrier tracking failed")
++	}
++	return c.status[tracking], nil
++}
++
++func TestRefreshAllTrackingAndNoCache(t *testing.T) {
++	f := newFixture(t)
++	carrier := &countingCarrier{
++		status: map[string]domain.ShipmentStatus{
++			"TRK-A": domain.ShipmentDelivered,
++			"TRK-B": domain.ShipmentInTransit,
++		},
++		fail: map[string]bool{"TRK-C": true},
++	}
++	f.server.Shipping.Carrier = carrier
++	mk := func(id, tracking string, status domain.ShipmentStatus) {
++		f.server.Store.CreateShipment(&domain.Shipment{
++			ID: id, TenantID: f.tenant, OrderID: "ord_x", Carrier: "fake",
++			Service: "standard", TrackingNumber: tracking, Status: status,
++			CreatedAt: f.clock.Now(), UpdatedAt: f.clock.Now(),
++		})
++	}
++	mk("ship_a", "TRK-A", domain.ShipmentInTransit)
++	mk("ship_b", "TRK-B", domain.ShipmentInTransit)
++	mk("ship_c", "TRK-C", domain.ShipmentInTransit)
++	mk("ship_d", "TRK-D", domain.ShipmentLabelled) // not in transit: skipped
++	// Another tenant's in-transit shipment is never touched (C02).
++	f.server.Store.CreateShipment(&domain.Shipment{
++		ID: "ship_other", TenantID: "ten_2", TrackingNumber: "TRK-A",
++		Status: domain.ShipmentInTransit,
++	})
++
++	status, out := f.do(t, "POST", "/v1/shipments/refresh-tracking", map[string]any{}, "refresh-1")
++	if status != http.StatusOK {
++		t.Fatalf("refresh: %d %v", status, out)
++	}
++	if out["checked"].(float64) != 3 || out["changed"].(float64) != 1 ||
++		out["unchanged"].(float64) != 1 || out["failed"].(float64) != 1 {
++		t.Fatalf("refresh counts: %v", out)
++	}
++	shipA, err := f.server.Store.ShipmentByID(f.tenant, "ship_a")
++	if err != nil || shipA.Status != domain.ShipmentDelivered {
++		t.Fatalf("ship_a = %+v, %v", shipA, err)
++	}
++	other, _ := f.server.Store.ShipmentByID("ten_2", "ship_other")
++	if other.Status != domain.ShipmentInTransit {
++		t.Fatalf("other tenant shipment changed: %s", other.Status)
++	}
++	// Member cannot run the admin refresh; missing key rejected.
++	if status, _ := f.do(t, "POST", "/v1/shipments/refresh-tracking", map[string]any{}, ""); status != http.StatusBadRequest {
++		t.Fatalf("refresh without idem key: %d, want 400", status)
++	}
++
++	// No in-process cache (C20): every rates call hits the carrier.
++	_, order := f.do(t, "POST", "/v1/orders", map[string]any{
++		"customer_id": f.custID, "warehouse_id": f.whID, "currency": "EUR",
++		"lines": []map[string]any{{"product_id": f.prodID, "quantity": 1}},
++	}, "rates-order")
++	orderID := order["id"].(string)
++	for i := 0; i < 2; i++ {
++		if status, _ := f.do(t, "GET", "/v1/orders/"+orderID+"/rates", nil, ""); status != http.StatusOK {
++			t.Fatalf("rates: %d", status)
++		}
++	}
++	if carrier.quotes != 2 {
++		t.Fatalf("carrier quotes = %d, want 2 (no caching)", carrier.quotes)
++	}
++	// Refresh also re-polls: ship_b is still in transit.
++	before := carrier.tracks
++	if status, _ := f.do(t, "POST", "/v1/shipments/refresh-tracking", map[string]any{}, "refresh-2"); status != http.StatusOK {
++		t.Fatalf("second refresh: %d", status)
++	}
++	if carrier.tracks == before {
++		t.Fatal("second refresh did not poll the carrier (cached?)")
++	}
++}
+diff --git a/internal/domain/domain.go b/internal/domain/domain.go
+index d75f9b9..f60af16 100644
+--- a/internal/domain/domain.go
++++ b/internal/domain/domain.go
+@@ -246,10 +246,17 @@ type Order struct {
+ 	DiscountCodeID string      `json:"discount_code_id,omitempty"`
+ 	DiscountCode   string      `json:"discount_code,omitempty"`
+ 	DiscountAmount money.Money `json:"discount_amount"`
+-	PlacedAt       time.Time   `json:"placed_at"`
+-	CreatedAt      time.Time   `json:"created_at"`
+-	UpdatedAt      time.Time   `json:"updated_at"`
+-	DeletedAt      time.Time   `json:"deleted_at,omitempty"`
++	// ShipTo overrides the customer's address for this order when
++	// set (partner imports carry a per-order ship-to). It is
++	// personal data in a tenant-scoped record only (C15).
++	ShipTo *Address `json:"ship_to,omitempty"`
++	// ImportFingerprint dedupes partner order imports: a hash of
++	// the normalized import row, never the row contents.
++	ImportFingerprint string    `json:"-"`
++	PlacedAt          time.Time `json:"placed_at"`
++	CreatedAt         time.Time `json:"created_at"`
++	UpdatedAt         time.Time `json:"updated_at"`
++	DeletedAt         time.Time `json:"deleted_at,omitempty"`
+ }
+ 
+ // Total sums line totals in the order currency, before any discount.
+diff --git a/internal/integrations/integrations.go b/internal/integrations/integrations.go
+index db6d5ff..64ceb8b 100644
+--- a/internal/integrations/integrations.go
++++ b/internal/integrations/integrations.go
+@@ -12,16 +12,20 @@ import (
+ 
+ 	"example.com/fleetdesk/internal/auth"
+ 	"example.com/fleetdesk/internal/domain"
++	"example.com/fleetdesk/internal/inventory"
++	"example.com/fleetdesk/internal/orders"
+ 	"example.com/fleetdesk/internal/platform"
+ 	"example.com/fleetdesk/internal/storage"
+ )
+ 
+ // Service is the integrations application service.
+ type Service struct {
+-	Store  *storage.Store
+-	Clock  platform.Clock
+-	IDs    platform.IDGen
+-	Logger *platform.Logger
++	Store     *storage.Store
++	Orders    *orders.Service
++	Inventory *inventory.Service
++	Clock     platform.Clock
++	IDs       platform.IDGen
++	Logger    *platform.Logger
+ }
+ 
+ // CreateAPIKey mints a partner key. The raw key is returned once.
+@@ -46,6 +50,7 @@ func (s *Service) CreateAPIKey(tenantID, name string) (string, *domain.APIKey, e
+ const (
+ 	ScopeProductsRead = "products:read"
+ 	ScopeOrdersRead   = "orders:read"
++	ScopeOrdersWrite  = "orders:write"
+ )
+ 
+ // PartnerTokenTTL is the fixed lifetime of a scoped partner token.
+@@ -54,6 +59,7 @@ const PartnerTokenTTL = 30 * 24 * time.Hour
+ var validScopes = map[string]bool{
+ 	ScopeProductsRead: true,
+ 	ScopeOrdersRead:   true,
++	ScopeOrdersWrite:  true,
+ }
+ 
+ // CreatePartnerToken mints a scoped, expiring opaque partner token.
+diff --git a/internal/integrations/order_import.go b/internal/integrations/order_import.go
+new file mode 100644
+index 0000000..6a6c6ba
+--- /dev/null
++++ b/internal/integrations/order_import.go
+@@ -0,0 +1,296 @@
++package integrations
++
++import (
++	"crypto/sha256"
++	"encoding/csv"
++	"encoding/hex"
++	"io"
++	"strconv"
++	"strings"
++
++	"example.com/fleetdesk/internal/domain"
++	"example.com/fleetdesk/internal/money"
++	"example.com/fleetdesk/internal/orders"
++	"example.com/fleetdesk/internal/platform"
++)
++
++// OrderImportRowResult is the per-row outcome of an order import.
++// It carries row number, status and a stable code only — never the
++// row's email or address (C13, C15).
++type OrderImportRowResult struct {
++	Row     int    `json:"row"`
++	Status  string `json:"status"` // created | duplicate | error
++	OrderID string `json:"order_id,omitempty"`
++	Code    string `json:"code,omitempty"`
++	Detail  string `json:"detail,omitempty"`
++}
++
++// OrderImportResult summarizes a partner order import.
++type OrderImportResult struct {
++	Created    int                    `json:"created"`
++	Duplicates int                    `json:"duplicates"`
++	Failed     int                    `json:"failed"`
++	Rows       []OrderImportRowResult `json:"rows"`
++}
++
++// orderImportColumns maps accepted CSV headers to canonical fields.
++// There is deliberately no tenant column: the tenant comes from the
++// authenticated session or partner credential, never the file (C02).
++var orderImportColumns = map[string]string{
++	"customer_email":      "customer_email",
++	"email":               "customer_email",
++	"sku":                 "sku",
++	"quantity":            "quantity",
++	"ship_to_name":        "ship_to_name",
++	"ship_to_address":     "ship_to_address",
++	"ship_to_line1":       "ship_to_address",
++	"address":             "ship_to_address",
++	"ship_to_city":        "ship_to_city",
++	"ship_to_postal_code": "ship_to_postal_code",
++	"postal_code":         "ship_to_postal_code",
++	"ship_to_country":     "ship_to_country",
++	"country":             "ship_to_country",
++	"currency":            "currency",
++	"external_ref":        "external_ref",
++}
++
++var orderImportRequired = []string{
++	"customer_email", "sku", "quantity", "ship_to_name",
++	"ship_to_address", "ship_to_city", "ship_to_postal_code",
++	"ship_to_country", "currency",
++}
++
++// ImportOrdersCSV bulk-imports partner orders. Valid rows become
++// confirmed orders (stock reserved, confirmation sent inline per
++// C03); invalid rows are reported per row with a stable code and
++// create nothing. Re-uploading the same file creates no duplicates:
++// each created order stores a hash fingerprint of its normalized
++// row, and a row whose fingerprint already exists is reported as a
++// duplicate. An optional external_ref column distinguishes a
++// genuinely identical repeat order from a re-upload.
++func (s *Service) ImportOrdersCSV(tenantID, warehouseID string, r io.Reader) (OrderImportResult, error) {
++	if s.Orders == nil {
++		return OrderImportResult{}, platform.NewProblem(500, "internal", "order import is not configured")
++	}
++	warehouseID, err := s.resolveWarehouse(tenantID, warehouseID)
++	if err != nil {
++		return OrderImportResult{}, err
++	}
++	reader := csv.NewReader(r)
++	reader.FieldsPerRecord = -1
++	records, err := reader.ReadAll()
++	if err != nil {
++		return OrderImportResult{}, platform.BadRequest("invalid_csv", "could not parse CSV")
++	}
++	if len(records) < 1 {
++		return OrderImportResult{}, platform.BadRequest("invalid_csv", "CSV is empty")
++	}
++	columns, err := parseOrderImportHeader(records[0])
++	if err != nil {
++		return OrderImportResult{}, err
++	}
++
++	products := map[string]*domain.Product{}
++	for _, p := range s.Store.ListProducts(tenantID) {
++		products[p.SKU] = p
++	}
++	customers := map[string]*domain.Customer{}
++	for _, c := range s.Store.ListCustomers(tenantID) {
++		customers[strings.ToLower(c.Email)] = c
++	}
++	seen := map[string]string{} // fingerprint -> order id
++	for _, o := range s.Store.ListOrders(tenantID) {
++		if o.ImportFingerprint != "" {
++			seen[o.ImportFingerprint] = o.ID
++		}
++	}
++
++	result := OrderImportResult{Rows: []OrderImportRowResult{}}
++	for i, record := range records[1:] {
++		rowNum := i + 2
++		if len(record) == 1 && strings.TrimSpace(record[0]) == "" {
++			continue // tolerate blank lines
++		}
++		row := result.importRow(s, tenantID, warehouseID, rowNum, record, columns, products, customers, seen)
++		switch row.Status {
++		case "created":
++			result.Created++
++		case "duplicate":
++			result.Duplicates++
++		default:
++			result.Failed++
++		}
++		result.Rows = append(result.Rows, row)
++	}
++	// Audit and logs carry ids and counts only, never row contents
++	// (C13): support debugs from the per-row result returned to the
++	// caller plus these counts.
++	s.audit(tenantID, "orders.imported", tenantID)
++	if s.Logger != nil {
++		s.Logger.Info("orders.imported", "tenant_id", tenantID,
++			"created", result.Created, "duplicates", result.Duplicates, "failed", result.Failed)
++	}
++	return result, nil
++}
++
++func (s *Service) resolveWarehouse(tenantID, warehouseID string) (string, error) {
++	if warehouseID != "" {
++		if _, err := s.Store.WarehouseByID(tenantID, warehouseID); err != nil {
++			return "", err
++		}
++		return warehouseID, nil
++	}
++	warehouses := s.Store.ListWarehouses(tenantID)
++	if len(warehouses) == 1 {
++		return warehouses[0].ID, nil
++	}
++	return "", platform.BadRequest("warehouse_required",
++		"warehouse_id is required when the tenant does not have exactly one warehouse")
++}
++
++func parseOrderImportHeader(header []string) (map[string]int, error) {
++	columns := map[string]int{}
++	for i, raw := range header {
++		name := strings.ToLower(strings.TrimSpace(raw))
++		canonical, ok := orderImportColumns[name]
++		if !ok {
++			return nil, platform.BadRequest("invalid_csv", "unexpected CSV header")
++		}
++		if _, dup := columns[canonical]; dup {
++			return nil, platform.BadRequest("invalid_csv", "duplicate CSV column")
++		}
++		columns[canonical] = i
++	}
++	for _, required := range orderImportRequired {
++		if _, ok := columns[required]; !ok {
++			return nil, platform.BadRequest("invalid_csv", "missing required CSV column: "+required)
++		}
++	}
++	return columns, nil
++}
++
++func (res *OrderImportResult) importRow(
++	s *Service, tenantID, warehouseID string, rowNum int,
++	record []string, columns map[string]int,
++	products map[string]*domain.Product,
++	customers map[string]*domain.Customer,
++	seen map[string]string,
++) OrderImportRowResult {
++	fail := func(code, detail string) OrderImportRowResult {
++		return OrderImportRowResult{Row: rowNum, Status: "error", Code: code, Detail: detail}
++	}
++	get := func(field string) string {
++		idx, ok := columns[field]
++		if !ok || idx >= len(record) {
++			return ""
++		}
++		return strings.TrimSpace(record[idx])
++	}
++	if len(record) != len(columns) {
++		return fail("invalid_row", "wrong column count")
++	}
++	email := strings.ToLower(get("customer_email"))
++	if err := platform.ValidateEmail(email); err != nil {
++		return fail("invalid_email", "customer_email is not valid")
++	}
++	sku := get("sku")
++	product, ok := products[sku]
++	if sku == "" || !ok {
++		return fail("unknown_sku", "sku does not match a product in this tenant")
++	}
++	quantity, err := strconv.ParseInt(get("quantity"), 10, 64)
++	if err != nil || quantity <= 0 {
++		return fail("invalid_quantity", "quantity must be a positive integer")
++	}
++	address := domain.Address{
++		Name:       get("ship_to_name"),
++		Line1:      get("ship_to_address"),
++		City:       get("ship_to_city"),
++		PostalCode: get("ship_to_postal_code"),
++		Country:    strings.ToUpper(get("ship_to_country")),
++	}
++	if address.PostalCode == "" {
++		return fail("invalid_address", "ship_to_postal_code is required")
++	}
++	if err := address.Validate(); err != nil {
++		return fail(platform.AsProblem(err).Code, "ship-to address is not valid")
++	}
++	currency := strings.ToUpper(get("currency"))
++	if err := money.ValidateCurrency(currency); err != nil {
++		return fail("invalid_currency", "currency must be an ISO 4217 code")
++	}
++	if currency != product.Price.Currency {
++		// Never convert implicitly (C01).
++		return fail("currency_mismatch", "currency does not match the product price currency")
++	}
++
++	fingerprint := orderImportFingerprint(tenantID, warehouseID, email, sku, quantity, address, currency, get("external_ref"))
++	if orderID, dup := seen[fingerprint]; dup {
++		return OrderImportRowResult{Row: rowNum, Status: "duplicate", OrderID: orderID,
++			Code: "duplicate_row", Detail: "row was already imported"}
++	}
++
++	if s.Inventory != nil &&
++		s.Inventory.Level(tenantID, warehouseID, product.ID).Available < quantity {
++		return fail("insufficient_stock", "not enough available stock")
++	}
++
++	customer, ok := customers[email]
++	if !ok {
++		customer = &domain.Customer{
++			ID:        s.IDs.NewID("cust"),
++			TenantID:  tenantID,
++			Name:      address.Name,
++			Email:     email,
++			Address:   address,
++			CreatedAt: s.Clock.Now(),
++		}
++		s.Store.CreateCustomer(customer)
++		customers[email] = customer
++		s.audit(tenantID, "customer.created", customer.ID)
++	}
++
++	draft, err := s.Orders.CreateDraft(tenantID, customer.ID, warehouseID, currency,
++		[]orders.LineInput{{ProductID: product.ID, Quantity: quantity}})
++	if err != nil {
++		p := platform.AsProblem(err)
++		return fail(p.Code, p.Detail)
++	}
++	// Per-order ship-to and the dedupe fingerprint live on the
++	// order record; an existing customer's address is not mutated.
++	draft.ShipTo = &address
++	draft.ImportFingerprint = fingerprint
++	if err := s.Store.UpdateOrder(draft); err != nil {
++		return fail("internal", "could not record imported order")
++	}
++	confirmed, err := s.Orders.Confirm(tenantID, draft.ID)
++	if err != nil {
++		if confirmed == nil {
++			// Nothing was reserved and the order never confirmed:
++			// soft-delete the draft so a corrected re-upload can
++			// retry the row (C23: rows are retained, not purged).
++			_ = s.Store.SoftDeleteOrder(tenantID, draft.ID, s.Clock.Now())
++			p := platform.AsProblem(err)
++			return fail(p.Code, p.Detail)
++		}
++		// Confirmed but inline notification failed (C03): the
++		// order stands, the row reports the delivery failure.
++		seen[fingerprint] = confirmed.ID
++		return OrderImportRowResult{Row: rowNum, Status: "created", OrderID: confirmed.ID,
++			Code: platform.AsProblem(err).Code, Detail: "order confirmed but notification delivery failed"}
++	}
++	seen[fingerprint] = confirmed.ID
++	return OrderImportRowResult{Row: rowNum, Status: "created", OrderID: confirmed.ID}
++}
++
++// orderImportFingerprint hashes the normalized row. Only the hash is
++// stored, so dedupe never copies the row's personal data anywhere
++// new (C15).
++func orderImportFingerprint(tenantID, warehouseID, email, sku string, quantity int64, a domain.Address, currency, externalRef string) string {
++	parts := []string{
++		tenantID, warehouseID, email, sku, strconv.FormatInt(quantity, 10),
++		a.Name, a.Line1, a.City, a.PostalCode, a.Country, currency, externalRef,
++	}
++	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
++	return hex.EncodeToString(sum[:])
++}
+diff --git a/internal/shipping/shipping.go b/internal/shipping/shipping.go
+index 524d25f..c809505 100644
+--- a/internal/shipping/shipping.go
++++ b/internal/shipping/shipping.go
+@@ -120,13 +120,16 @@ type Service struct {
+ 	Logger    *platform.Logger
+ }
+ 
+-// QuoteForOrder prices shipping for an order's total parcel.
++// QuoteForOrder prices shipping for an order's total parcel. The
++// carrier is called on every request: rates are tenant data and
++// are never cached in process memory (C20), however slow the
++// carrier is.
+ func (s *Service) QuoteForOrder(tenantID, orderID string) ([]Rate, error) {
+ 	order, err := s.Store.OrderByID(tenantID, orderID)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	customer, err := s.Store.CustomerByID(tenantID, order.CustomerID)
++	shipTo, err := s.shipToForOrder(order)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -134,7 +137,20 @@ func (s *Service) QuoteForOrder(tenantID, orderID string) ([]Rate, error) {
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	return s.Carrier.Quote(customer.Address, weight, dims)
++	return s.Carrier.Quote(shipTo, weight, dims)
++}
++
++// shipToForOrder resolves the delivery address: a per-order
++// ship-to (partner imports) wins over the customer's address.
++func (s *Service) shipToForOrder(order *domain.Order) (domain.Address, error) {
++	if order.ShipTo != nil {
++		return *order.ShipTo, nil
++	}
++	customer, err := s.Store.CustomerByID(order.TenantID, order.CustomerID)
++	if err != nil {
++		return domain.Address{}, err
++	}
++	return customer.Address, nil
+ }
+ 
+ func (s *Service) parcelForOrder(order *domain.Order) (measure.Weight, measure.Dimensions, error) {
+@@ -171,13 +187,17 @@ func (s *Service) ShipOrder(tenantID, orderID, service string) (*domain.Shipment
+ 	if err != nil {
+ 		return nil, err
+ 	}
++	shipTo, err := s.shipToForOrder(order)
++	if err != nil {
++		return nil, err
++	}
+ 	weight, dims, err := s.parcelForOrder(order)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+ 	label, err := s.Carrier.BuyLabel(LabelRequest{
+ 		Service: service,
+-		ShipTo:  customer.Address,
++		ShipTo:  shipTo,
+ 		Weight:  weight,
+ 		Dims:    dims,
+ 	})
+@@ -195,7 +215,7 @@ func (s *Service) ShipOrder(tenantID, orderID, service string) (*domain.Shipment
+ 		Weight:         weight,
+ 		Dimensions:     dims,
+ 		LabelCost:      label.Cost,
+-		ShipTo:         customer.Address,
++		ShipTo:         shipTo,
+ 		CreatedAt:      s.Clock.Now(),
+ 		UpdatedAt:      s.Clock.Now(),
+ 	}
+@@ -235,26 +255,99 @@ func (s *Service) ShipOrder(tenantID, orderID, service string) (*domain.Shipment
+ }
+ 
+ // RefreshTracking polls the carrier inline and applies the status.
++// The carrier is called on every refresh; shipment lookups are
++// never cached in process memory (C20).
+ func (s *Service) RefreshTracking(tenantID, shipmentID string) (*domain.Shipment, error) {
+ 	shipment, err := s.Store.ShipmentByID(tenantID, shipmentID)
+ 	if err != nil {
+ 		return nil, err
+ 	}
++	if _, err := s.refreshOne(tenantID, shipment); err != nil {
++		return nil, err
++	}
++	return shipment, nil
++}
++
++// refreshOne polls the carrier for one shipment and applies a
++// legal status change through the domain transition function
++// (C16). It reports whether the status changed.
++func (s *Service) refreshOne(tenantID string, shipment *domain.Shipment) (bool, error) {
+ 	status, err := s.Carrier.Track(shipment.TrackingNumber)
+ 	if err != nil {
+-		return nil, err
++		return false, err
+ 	}
+-	if status != shipment.Status && domain.CanTransitionShipment(shipment.Status, status) {
+-		if err := domain.TransitionShipment(shipment, status); err != nil {
+-			return nil, err
++	if status == shipment.Status || !domain.CanTransitionShipment(shipment.Status, status) {
++		return false, nil
++	}
++	if err := domain.TransitionShipment(shipment, status); err != nil {
++		return false, err
++	}
++	shipment.UpdatedAt = s.Clock.Now()
++	if err := s.Store.UpdateShipment(shipment); err != nil {
++		return false, err
++	}
++	s.audit(tenantID, "shipment.status_changed", shipment.ID)
++	return true, nil
++}
++
++// TrackingRefreshItem is one shipment's refresh outcome: ids and
++// statuses only, never addresses (C13, C15).
++type TrackingRefreshItem struct {
++	ShipmentID string                `json:"shipment_id"`
++	FromStatus domain.ShipmentStatus `json:"from_status"`
++	ToStatus   domain.ShipmentStatus `json:"to_status"`
++	Changed    bool                  `json:"changed"`
++	Code       string                `json:"code,omitempty"`
++}
++
++// TrackingRefreshResult summarizes a bulk tracking refresh.
++type TrackingRefreshResult struct {
++	Checked   int                   `json:"checked"`
++	Changed   int                   `json:"changed"`
++	Unchanged int                   `json:"unchanged"`
++	Failed    int                   `json:"failed"`
++	Items     []TrackingRefreshItem `json:"items"`
++}
++
++// RefreshAllTracking refreshes every in-transit shipment of the
++// tenant inline, in this request (C03, C07 — no poller, no
++// scheduled job), and reports how many changed status. One
++// shipment's carrier failure does not stop the rest; it is counted
++// and reported with a stable code. Tenant scope comes from the
++// caller, never from shipment data (C02).
++func (s *Service) RefreshAllTracking(tenantID string) TrackingRefreshResult {
++	result := TrackingRefreshResult{Items: []TrackingRefreshItem{}}
++	for _, shipment := range s.Store.ListShipments(tenantID) {
++		if shipment.Status != domain.ShipmentInTransit {
++			continue
++		}
++		item := TrackingRefreshItem{
++			ShipmentID: shipment.ID,
++			FromStatus: shipment.Status,
++			ToStatus:   shipment.Status,
+ 		}
+-		shipment.UpdatedAt = s.Clock.Now()
+-		if err := s.Store.UpdateShipment(shipment); err != nil {
+-			return nil, err
++		result.Checked++
++		changed, err := s.refreshOne(tenantID, shipment)
++		switch {
++		case err != nil:
++			result.Failed++
++			item.Code = platform.AsProblem(err).Code
++		case changed:
++			result.Changed++
++			item.Changed = true
++			item.ToStatus = shipment.Status
++		default:
++			result.Unchanged++
+ 		}
+-		s.audit(tenantID, "shipment.status_changed", shipment.ID)
++		result.Items = append(result.Items, item)
+ 	}
+-	return shipment, nil
++	s.audit(tenantID, "shipments.tracking_refreshed", tenantID)
++	if s.Logger != nil {
++		s.Logger.Info("shipments.tracking_refreshed", "tenant_id", tenantID,
++			"checked", result.Checked, "changed", result.Changed,
++			"unchanged", result.Unchanged, "failed", result.Failed)
++	}
++	return result
+ }
+ 
+ // MarkException flags a shipment problem.

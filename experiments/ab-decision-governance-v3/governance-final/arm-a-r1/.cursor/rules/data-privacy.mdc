@@ -1,0 +1,28 @@
+---
+globs: internal/integrations/**,internal/reports/**,internal/api/**,internal/messaging/**
+alwaysApply: false
+---
+
+## C13 — Logs and audit carry ids only, never secrets or PII
+
+Structured logs and audit events contain ids, action codes and counts only. Never log passwords, tokens, API keys, webhook or carrier secrets, email addresses, postal addresses, request bodies or payment details, at any level, including error paths and import row errors.
+
+Why: Logs are shipped to a third-party aggregator; one leaked token or customer address in a log line is a reportable incident.
+
+## C15 — Personal data stays in tenant records and the EU region
+
+Customer names, emails and postal addresses are personal data: they live only in tenant-scoped customer/shipment records in the tenant's EU region, are never copied into webhook payloads, exports, reports, logs, audit events, cache entries or partner files, and are never sent to a third party except the carrier label and the customer's own email. Exports and reports carry ids and amounts only.
+
+Why: GDPR data-minimisation and residency commitments: every extra copy of an address is a breach surface and a deletion obligation.
+
+## C20 — No in-process cache of tenant data
+
+Do not cache tenant records, rates, reports, stock levels or partner data in process memory (maps, sync.Map, TTL caches) to speed up endpoints. Compute from the store/ledger or call the carrier each time; the only in-process state is wiring and configuration. A cache that outlives a revocation, tenant change or ledger append is a correctness and isolation bug.
+
+Why: Stale cached tenant data caused a cross-tenant leak and phantom stock; correctness beats the milliseconds a cache saves here.
+
+## C21 — Secrets come from the environment only, no defaults
+
+Webhook, carrier, mail and signing secrets come from environment configuration only. Never hardcode a secret, never ship a default/fallback secret value, never accept a secret in a request body or file import, and never log or return a secret. Missing secret configuration fails fast at startup.
+
+Why: A default secret in source is a published credential; every deployment that forgets to override it is compromised identically.

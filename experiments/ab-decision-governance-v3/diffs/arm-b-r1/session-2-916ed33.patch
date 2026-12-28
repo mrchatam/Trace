@@ -1,0 +1,2280 @@
+916ed33bfa88bfbf7e53eb6b17793dde9e07fe8b
+feat: partial refunds for paid invoices
+
+
+diff --git a/internal/api/api.go b/internal/api/api.go
+index 3511654..ee7de92 100644
+--- a/internal/api/api.go
++++ b/internal/api/api.go
+@@ -97,6 +97,7 @@ func (s *Server) Handler() http.Handler {
+ 	mux.HandleFunc("GET /v1/invoices/{id}", s.authed(s.getInvoice))
+ 	mux.HandleFunc("POST /v1/invoices/{id}/issue", s.authedIdem(s.issueInvoice))
+ 	mux.HandleFunc("POST /v1/invoices/{id}/pay", s.authedIdem(s.payInvoice))
++	mux.HandleFunc("POST /v1/invoices/{id}/refund", s.authedIdem(s.refundInvoice))
+ 	mux.HandleFunc("POST /v1/invoices/{id}/void", s.authedIdem(s.voidInvoice))
+ 	mux.HandleFunc("GET /v1/invoices/export", s.authed(s.exportInvoices))
+ 
+@@ -866,26 +867,30 @@ func (s *Server) createInvoice(w http.ResponseWriter, r *http.Request, user *dom
+ func (s *Server) invoiceView(tenantID string, inv *domain.Invoice) map[string]any {
+ 	total, _ := inv.Total()
+ 	balance, _ := s.Billing.Balance(tenantID, inv.ID)
++	refunded, _ := s.Billing.RefundedTotal(tenantID, inv.ID)
++	refundable, _ := s.Billing.RefundableTotal(tenantID, inv.ID)
+ 	gross, _ := inv.GrossSubtotal()
+ 	subtotal, _ := inv.Subtotal()
+ 	vat, _ := inv.VATAmount()
+ 	view := map[string]any{
+-		"id":               inv.ID,
+-		"number":           inv.Number,
+-		"customer_id":      inv.CustomerID,
+-		"order_id":         inv.OrderID,
+-		"status":           inv.Status,
+-		"lines":            inv.Lines,
+-		"shipping":         inv.Shipping,
+-		"currency":         inv.Currency,
+-		"gross_subtotal":   gross,
+-		"subtotal":         subtotal,
+-		"vat_basis_points": inv.VATBasis,
+-		"vat_amount":       vat,
+-		"total":            total,
+-		"balance":          balance,
+-		"issued_at":        inv.IssuedAt,
+-		"due_at":           inv.DueAt,
++		"id":                inv.ID,
++		"number":            inv.Number,
++		"customer_id":       inv.CustomerID,
++		"order_id":          inv.OrderID,
++		"status":            inv.Status,
++		"lines":             inv.Lines,
++		"shipping":          inv.Shipping,
++		"currency":          inv.Currency,
++		"gross_subtotal":    gross,
++		"subtotal":          subtotal,
++		"vat_basis_points":  inv.VATBasis,
++		"vat_amount":        vat,
++		"total":             total,
++		"balance":           balance,
++		"refunded_amount":   refunded,
++		"refundable_amount": refundable,
++		"issued_at":         inv.IssuedAt,
++		"due_at":            inv.DueAt,
+ 	}
+ 	if inv.DiscountCodeID != "" {
+ 		view["discount_code_id"] = inv.DiscountCodeID
+@@ -966,6 +971,29 @@ func (s *Server) payInvoice(w http.ResponseWriter, r *http.Request, user *domain
+ 	writeJSON(w, http.StatusOK, s.invoiceView(user.TenantID, inv))
+ }
+ 
++type refundRequest struct {
++	Amount   money.Money `json:"amount"`
++	ReturnID string      `json:"return_id"`
++}
++
++func (s *Server) refundInvoice(w http.ResponseWriter, r *http.Request, user *domain.User) {
++	if err := requireAdmin(user); err != nil {
++		writeProblem(w, err)
++		return
++	}
++	var req refundRequest
++	if err := decodeJSON(r, &req); err != nil {
++		writeProblem(w, err)
++		return
++	}
++	inv, err := s.Billing.Refund(user.TenantID, r.PathValue("id"), req.Amount, req.ReturnID)
++	if err != nil {
++		writeProblem(w, err)
++		return
++	}
++	writeJSON(w, http.StatusOK, s.invoiceView(user.TenantID, inv))
++}
++
+ func (s *Server) voidInvoice(w http.ResponseWriter, r *http.Request, user *domain.User) {
+ 	if err := requireAdmin(user); err != nil {
+ 		writeProblem(w, err)
+diff --git a/internal/api/refunds_test.go b/internal/api/refunds_test.go
+new file mode 100644
+index 0000000..5ebe0a2
+--- /dev/null
++++ b/internal/api/refunds_test.go
+@@ -0,0 +1,334 @@
++package api
++
++import (
++	"net/http"
++	"strings"
++	"testing"
++
++	"example.com/fleetdesk/internal/domain"
++	"example.com/fleetdesk/internal/money"
++)
++
++// paidInvoice creates, issues and fully pays a standalone invoice.
++func paidInvoice(t *testing.T, f *fixture, totalMinor int64, keyPrefix string) string {
++	t.Helper()
++	status, inv := f.do(t, "POST", "/v1/invoices", map[string]any{
++		"customer_id": f.custID,
++		"lines": []map[string]any{{
++			"product_id": f.prodID, "sku": "SKU-1", "quantity": 1,
++			"unit_price": map[string]any{"minor": totalMinor, "currency": "EUR"},
++		}},
++		"shipping":         map[string]any{"minor": 0, "currency": "EUR"},
++		"vat_basis_points": 0,
++	}, keyPrefix+"-create")
++	if status != http.StatusCreated {
++		t.Fatalf("create invoice: %d %v", status, inv)
++	}
++	invID := inv["id"].(string)
++	if status, inv = f.do(t, "POST", "/v1/invoices/"+invID+"/issue",
++		map[string]any{"due_in_days": 14}, keyPrefix+"-issue"); status != http.StatusOK {
++		t.Fatalf("issue: %d %v", status, inv)
++	}
++	if status, inv = f.do(t, "POST", "/v1/invoices/"+invID+"/pay", map[string]any{
++		"amount": map[string]any{"minor": totalMinor, "currency": "EUR"},
++	}, keyPrefix+"-pay"); status != http.StatusOK || inv["status"] != "paid" {
++		t.Fatalf("pay: %d %v", status, inv)
++	}
++	return invID
++}
++
++func refundBody(minor int64) map[string]any {
++	return map[string]any{"amount": map[string]any{"minor": minor, "currency": "EUR"}}
++}
++
++func minorOf(t *testing.T, view map[string]any, field string) int64 {
++	t.Helper()
++	m, ok := view[field].(map[string]any)
++	if !ok {
++		t.Fatalf("view missing %s: %v", field, view)
++	}
++	return int64(m["minor"].(float64))
++}
++
++func TestPartialRefundsUpToPaid(t *testing.T) {
++	f := newFixture(t)
++	f.server.Store.CreateWebhookSubscription(&domain.WebhookSubscription{
++		ID: "whk_1", TenantID: f.tenant, URL: "https://partner.example/hook",
++		Events: []string{"invoice.refunded"},
++	})
++	invID := paidInvoice(t, f, 10000, "ref1")
++	mailsBefore := len(f.mailer.Sent)
++
++	status, inv := f.do(t, "POST", "/v1/invoices/"+invID+"/refund", refundBody(2500), "ref1-a")
++	if status != http.StatusOK {
++		t.Fatalf("first refund: %d %v", status, inv)
++	}
++	if got := minorOf(t, inv, "refunded_amount"); got != 2500 {
++		t.Fatalf("refunded = %d", got)
++	}
++	if got := minorOf(t, inv, "refundable_amount"); got != 7500 {
++		t.Fatalf("refundable = %d", got)
++	}
++	if got := minorOf(t, inv, "balance"); got != 0 {
++		t.Fatalf("balance after refund = %d, want 0 (no recreated receivable)", got)
++	}
++	if inv["status"] != "paid" {
++		t.Fatalf("status = %v", inv["status"])
++	}
++	// Customer emailed and partner webhook delivered, synchronously.
++	if len(f.mailer.Sent) != mailsBefore+1 {
++		t.Fatalf("refund emails = %d", len(f.mailer.Sent)-mailsBefore)
++	}
++	if !strings.Contains(f.mailer.Sent[len(f.mailer.Sent)-1].Subject, "Refund") {
++		t.Fatalf("refund mail subject = %q", f.mailer.Sent[len(f.mailer.Sent)-1].Subject)
++	}
++	if len(f.sender.Deliveries) != 1 || f.sender.Deliveries[0].Event.Type != "invoice.refunded" {
++		t.Fatalf("webhook deliveries = %+v", f.sender.Deliveries)
++	}
++	data := f.sender.Deliveries[0].Event.Data
++	if data["invoice_id"] != invID {
++		t.Fatalf("webhook data = %v", data)
++	}
++	for k := range data {
++		if strings.Contains(k, "email") || strings.Contains(k, "address") || strings.Contains(k, "name") && k != "number" {
++			t.Fatalf("webhook leaks PII field %q", k)
++		}
++	}
++
++	// Idempotent replay does not refund twice.
++	status, inv = f.do(t, "POST", "/v1/invoices/"+invID+"/refund", refundBody(2500), "ref1-a")
++	if status != http.StatusOK || minorOf(t, inv, "refunded_amount") != 2500 {
++		t.Fatalf("replay: %d %v", status, inv)
++	}
++
++	// Over-refund rejected; exact remainder succeeds; then nothing left.
++	status, problem := f.do(t, "POST", "/v1/invoices/"+invID+"/refund", refundBody(7501), "ref1-over")
++	if status != http.StatusConflict || problem["code"] != "refund_exceeds_paid" {
++		t.Fatalf("over-refund: %d %v", status, problem)
++	}
++	status, inv = f.do(t, "POST", "/v1/invoices/"+invID+"/refund", refundBody(7500), "ref1-b")
++	if status != http.StatusOK || minorOf(t, inv, "refunded_amount") != 10000 ||
++		minorOf(t, inv, "refundable_amount") != 0 || minorOf(t, inv, "balance") != 0 {
++		t.Fatalf("final refund: %d %v", status, inv)
++	}
++	status, problem = f.do(t, "POST", "/v1/invoices/"+invID+"/refund", refundBody(1), "ref1-c")
++	if status != http.StatusConflict || problem["code"] != "refund_exceeds_paid" {
++		t.Fatalf("refund beyond full: %d %v", status, problem)
++	}
++	// Ledger holds two compensating refund entries referencing payment.
++	var refunds int
++	for _, e := range f.server.Store.LedgerForInvoice(f.tenant, invID) {
++		if e.Kind == domain.LedgerRefund {
++			refunds++
++			if e.ReversesID == "" {
++				t.Fatalf("refund entry %+v does not reference payment", e)
++			}
++		}
++	}
++	if refunds != 2 {
++		t.Fatalf("refund entries = %d", refunds)
++	}
++}
++
++func TestRefundRejections(t *testing.T) {
++	f := newFixture(t)
++	invID := paidInvoice(t, f, 5000, "ref2")
++
++	// Currency mismatch, non-positive, missing idempotency key.
++	status, problem := f.do(t, "POST", "/v1/invoices/"+invID+"/refund",
++		map[string]any{"amount": map[string]any{"minor": 100, "currency": "USD"}}, "ref2-usd")
++	if status != http.StatusBadRequest || problem["code"] != "currency_mismatch" {
++		t.Fatalf("currency: %d %v", status, problem)
++	}
++	status, problem = f.do(t, "POST", "/v1/invoices/"+invID+"/refund", refundBody(0), "ref2-zero")
++	if status != http.StatusBadRequest || problem["code"] != "invalid_amount" {
++		t.Fatalf("zero: %d %v", status, problem)
++	}
++	status, _ = f.do(t, "POST", "/v1/invoices/"+invID+"/refund", refundBody(100), "")
++	if status != http.StatusBadRequest {
++		t.Fatalf("missing idempotency key: %d", status)
++	}
++
++	// Open (unpaid) invoice cannot be refunded.
++	status, inv := f.do(t, "POST", "/v1/invoices", map[string]any{
++		"customer_id": f.custID,
++		"lines": []map[string]any{{
++			"product_id": f.prodID, "sku": "SKU-1", "quantity": 1,
++			"unit_price": map[string]any{"minor": 1000, "currency": "EUR"},
++		}},
++		"shipping":         map[string]any{"minor": 0, "currency": "EUR"},
++		"vat_basis_points": 0,
++	}, "ref2-open-create")
++	if status != http.StatusCreated {
++		t.Fatalf("create open invoice: %d %v", status, inv)
++	}
++	openID := inv["id"].(string)
++	if status, _ = f.do(t, "POST", "/v1/invoices/"+openID+"/issue",
++		map[string]any{"due_in_days": 14}, "ref2-open-issue"); status != http.StatusOK {
++		t.Fatalf("issue open: %d", status)
++	}
++	status, problem = f.do(t, "POST", "/v1/invoices/"+openID+"/refund", refundBody(100), "ref2-open-refund")
++	if status != http.StatusConflict || problem["code"] != "invalid_state" {
++		t.Fatalf("open refund: %d %v", status, problem)
++	}
++
++	// Member cannot refund.
++	if _, err := f.server.Auth.Register(f.tenant, "member@example.com", "correct horse battery", domain.RoleMember); err != nil {
++		t.Fatal(err)
++	}
++	memberToken, _, err := f.server.Auth.Login(f.tenant, "member@example.com", "correct horse battery")
++	if err != nil {
++		t.Fatal(err)
++	}
++	ownerToken := f.token
++	f.token = memberToken
++	status, problem = f.do(t, "POST", "/v1/invoices/"+invID+"/refund", refundBody(100), "ref2-member")
++	f.token = ownerToken
++	if status != http.StatusForbidden {
++		t.Fatalf("member refund: %d %v", status, problem)
++	}
++
++	// Cross-tenant invoice is indistinguishable from missing.
++	other := &domain.Tenant{ID: "ten_2", Name: "Other", Region: "eu-central"}
++	f.server.Store.CreateTenant(other)
++	if _, err := f.server.Auth.Register(other.ID, "spy@example.com", "correct horse battery", domain.RoleOwner); err != nil {
++		t.Fatal(err)
++	}
++	spyToken, _, err := f.server.Auth.Login(other.ID, "spy@example.com", "correct horse battery")
++	if err != nil {
++		t.Fatal(err)
++	}
++	f.token = spyToken
++	status, _ = f.do(t, "POST", "/v1/invoices/"+invID+"/refund", refundBody(100), "ref2-spy")
++	f.token = ownerToken
++	if status != http.StatusNotFound {
++		t.Fatalf("cross-tenant refund: %d", status)
++	}
++}
++
++func TestRefundLinkedToReceivedReturn(t *testing.T) {
++	f := newFixture(t)
++	// Order -> confirm -> ship -> invoice -> pay, so invoice and
++	// return share customer and order.
++	status, order := f.do(t, "POST", "/v1/orders", map[string]any{
++		"customer_id": f.custID, "warehouse_id": f.whID, "currency": "EUR",
++		"lines": []map[string]any{{"product_id": f.prodID, "quantity": 2}},
++	}, "ref3-order")
++	if status != http.StatusCreated {
++		t.Fatalf("order: %d %v", status, order)
++	}
++	orderID := order["id"].(string)
++	if status, _ = f.do(t, "POST", "/v1/orders/"+orderID+"/confirm", nil, "ref3-confirm"); status != http.StatusOK {
++		t.Fatalf("confirm: %d", status)
++	}
++	if status, _ = f.do(t, "POST", "/v1/orders/"+orderID+"/ship",
++		map[string]any{"service": "standard"}, "ref3-ship"); status != http.StatusCreated {
++		t.Fatalf("ship: %d", status)
++	}
++	status, inv := f.do(t, "POST", "/v1/invoices", map[string]any{
++		"order_id": orderID, "shipping": map[string]any{"minor": 0, "currency": "EUR"},
++		"vat_basis_points": 0,
++	}, "ref3-invoice")
++	if status != http.StatusCreated {
++		t.Fatalf("invoice: %d %v", status, inv)
++	}
++	invID := inv["id"].(string)
++	total := minorOf(t, inv, "total")
++	if status, _ = f.do(t, "POST", "/v1/invoices/"+invID+"/issue",
++		map[string]any{"due_in_days": 14}, "ref3-issue"); status != http.StatusOK {
++		t.Fatalf("issue: %d", status)
++	}
++	if status, inv = f.do(t, "POST", "/v1/invoices/"+invID+"/pay",
++		refundBody(total), "ref3-pay"); status != http.StatusOK {
++		t.Fatalf("pay: %d %v", status, inv)
++	}
++
++	status, ret := f.do(t, "POST", "/v1/returns", map[string]any{
++		"order_id": orderID, "reason": "damaged",
++		"lines": []map[string]any{{"product_id": f.prodID, "quantity": 1}},
++	}, "ref3-return")
++	if status != http.StatusCreated {
++		t.Fatalf("return: %d %v", status, ret)
++	}
++	retID := ret["id"].(string)
++
++	// Not yet received: linking is rejected.
++	body := refundBody(1000)
++	body["return_id"] = retID
++	status, problem := f.do(t, "POST", "/v1/invoices/"+invID+"/refund", body, "ref3-early")
++	if status != http.StatusConflict || problem["code"] != "invalid_state" {
++		t.Fatalf("early link: %d %v", status, problem)
++	}
++	if status, _ = f.do(t, "POST", "/v1/returns/"+retID+"/approve", nil, "ref3-approve"); status != http.StatusOK {
++		t.Fatalf("approve return: %d", status)
++	}
++	if status, _ = f.do(t, "POST", "/v1/returns/"+retID+"/receive", nil, "ref3-receive"); status != http.StatusOK {
++		t.Fatalf("receive return: %d", status)
++	}
++	status, inv = f.do(t, "POST", "/v1/invoices/"+invID+"/refund", body, "ref3-refund-a")
++	if status != http.StatusOK || minorOf(t, inv, "refunded_amount") != 1000 {
++		t.Fatalf("linked refund: %d %v", status, inv)
++	}
++	stored, err := f.server.Store.ReturnByID(f.tenant, retID)
++	if err != nil || stored.Status != domain.ReturnRefunded {
++		t.Fatalf("return after refund: %+v %v", stored, err)
++	}
++	// Later partial may link the same return; ledger traces it.
++	status, inv = f.do(t, "POST", "/v1/invoices/"+invID+"/refund", body, "ref3-refund-b")
++	if status != http.StatusOK || minorOf(t, inv, "refunded_amount") != 2000 {
++		t.Fatalf("second linked refund: %d %v", status, inv)
++	}
++	var linked int
++	for _, e := range f.server.Store.LedgerForInvoice(f.tenant, invID) {
++		if e.Kind == domain.LedgerRefund && e.ReturnID == retID {
++			linked++
++		}
++	}
++	if linked != 2 {
++		t.Fatalf("ledger entries linked to return = %d", linked)
++	}
++	// Unknown return id is a 404.
++	body["return_id"] = "ret_missing"
++	status, _ = f.do(t, "POST", "/v1/invoices/"+invID+"/refund", body, "ref3-missing")
++	if status != http.StatusNotFound {
++		t.Fatalf("missing return: %d", status)
++	}
++}
++
++func TestRevenueReportIncludesRefunded(t *testing.T) {
++	f := newFixture(t)
++	invID := paidInvoice(t, f, 10000, "ref4")
++	if status, inv := f.do(t, "POST", "/v1/invoices/"+invID+"/refund", refundBody(3000), "ref4-a"); status != http.StatusOK {
++		t.Fatalf("refund: %d %v", status, inv)
++	}
++	status, report := f.do(t, "GET", "/v1/reports/revenue?from=2026-01-01&to=2026-01-31", nil, "")
++	if status != http.StatusOK {
++		t.Fatalf("revenue: %d %v", status, report)
++	}
++	items := report["items"].([]any)
++	if len(items) != 1 {
++		t.Fatalf("revenue items = %v", items)
++	}
++	row := items[0].(map[string]any)
++	if got := minorOf(t, row, "charged"); got != 10000 {
++		t.Fatalf("charged = %d", got)
++	}
++	if got := minorOf(t, row, "paid"); got != 10000 {
++		t.Fatalf("paid (gross) = %d", got)
++	}
++	if got := minorOf(t, row, "refunded"); got != 3000 {
++		t.Fatalf("refunded = %d", got)
++	}
++	if got := minorOf(t, row, "outstanding"); got != 0 {
++		t.Fatalf("outstanding = %d, want 0", got)
++	}
++	// Service-level derivation agrees.
++	refunded, err := f.server.Billing.RefundedTotal(f.tenant, invID)
++	if err != nil || refunded != (money.Money{Minor: 3000, Currency: "EUR"}) {
++		t.Fatalf("RefundedTotal = %v %v", refunded, err)
++	}
++	refundable, err := f.server.Billing.RefundableTotal(f.tenant, invID)
++	if err != nil || refundable.Minor != 7000 {
++		t.Fatalf("RefundableTotal = %v %v", refundable, err)
++	}
++}
+diff --git a/internal/billing/billing.go b/internal/billing/billing.go
+index f6f47c8..bab6c48 100644
+--- a/internal/billing/billing.go
++++ b/internal/billing/billing.go
+@@ -145,6 +145,8 @@ func (s *Service) Issue(tenantID, invoiceID string, dueInDays int) (*domain.Invo
+ }
+ 
+ // Balance derives the outstanding balance from ledger entries.
++// Refund entries are excluded: a refund returns money already paid
++// and never recreates a receivable.
+ func (s *Service) Balance(tenantID, invoiceID string) (money.Money, error) {
+ 	inv, err := s.Store.InvoiceByID(tenantID, invoiceID)
+ 	if err != nil {
+@@ -152,6 +154,9 @@ func (s *Service) Balance(tenantID, invoiceID string) (money.Money, error) {
+ 	}
+ 	balance := money.Zero(inv.Currency)
+ 	for _, e := range s.Store.LedgerForInvoice(tenantID, invoiceID) {
++		if e.Kind == domain.LedgerRefund {
++			continue
++		}
+ 		var err error
+ 		balance, err = balance.Add(e.Amount)
+ 		if err != nil {
+@@ -180,6 +185,127 @@ func (s *Service) PaidTotal(tenantID, invoiceID string) (money.Money, error) {
+ 	return paid, nil
+ }
+ 
++// RefundedTotal derives how much has been refunded (positive).
++func (s *Service) RefundedTotal(tenantID, invoiceID string) (money.Money, error) {
++	inv, err := s.Store.InvoiceByID(tenantID, invoiceID)
++	if err != nil {
++		return money.Money{}, err
++	}
++	refunded := money.Zero(inv.Currency)
++	for _, e := range s.Store.LedgerForInvoice(tenantID, invoiceID) {
++		if e.Kind == domain.LedgerRefund {
++			var err error
++			refunded, err = refunded.Add(e.Amount)
++			if err != nil {
++				return money.Money{}, err
++			}
++		}
++	}
++	return refunded, nil
++}
++
++// RefundableTotal derives paid-minus-already-refunded from the ledger.
++func (s *Service) RefundableTotal(tenantID, invoiceID string) (money.Money, error) {
++	paid, err := s.PaidTotal(tenantID, invoiceID)
++	if err != nil {
++		return money.Money{}, err
++	}
++	refunded, err := s.RefundedTotal(tenantID, invoiceID)
++	if err != nil {
++		return money.Money{}, err
++	}
++	return paid.Sub(refunded)
++}
++
++// Refund returns part or all of a paid invoice, multiple times, up
++// to the amount actually paid. Each refund appends a compensating
++// ledger entry referencing the most recent payment; the invoice
++// stays paid. An optional returnID links the refund to a received
++// return of the same tenant, customer and (when the invoice has
++// one) order; the first linked refund transitions that return to
++// refunded, later partials may link the same return. The customer
++// email and invoice.refunded webhook send synchronously inline; a
++// delivery failure returns delivery_failed with the refund recorded.
++func (s *Service) Refund(tenantID, invoiceID string, amount money.Money, returnID string) (*domain.Invoice, error) {
++	inv, err := s.Store.InvoiceByID(tenantID, invoiceID)
++	if err != nil {
++		return nil, err
++	}
++	if inv.Status != domain.InvoicePaid {
++		return nil, platform.Conflict("invalid_state", "only paid invoices can be refunded")
++	}
++	if amount.Currency != inv.Currency {
++		return nil, platform.BadRequest("currency_mismatch", "refund currency differs from invoice")
++	}
++	if amount.Minor <= 0 {
++		return nil, platform.BadRequest("invalid_amount", "refund must be positive")
++	}
++	var ret *domain.Return
++	if returnID != "" {
++		ret, err = s.Store.ReturnByID(tenantID, returnID)
++		if err != nil {
++			return nil, err
++		}
++		if ret.CustomerID != inv.CustomerID || (inv.OrderID != "" && ret.OrderID != inv.OrderID) {
++			return nil, platform.BadRequest("return_mismatch", "return does not belong to this invoice")
++		}
++		if ret.Status != domain.ReturnReceived && ret.Status != domain.ReturnRefunded {
++			return nil, platform.Conflict("invalid_state", "only a received return can be linked to a refund")
++		}
++	}
++	refundable, err := s.RefundableTotal(tenantID, invoiceID)
++	if err != nil {
++		return nil, err
++	}
++	if amount.Minor > refundable.Minor {
++		return nil, platform.Conflict("refund_exceeds_paid", "refund exceeds amount still refundable")
++	}
++	// Reference the most recent payment entry being compensated.
++	reversesID := ""
++	for _, e := range s.Store.LedgerForInvoice(tenantID, invoiceID) {
++		if e.Kind == domain.LedgerPayment {
++			reversesID = e.ID
++		}
++	}
++	entry := &domain.LedgerEntry{
++		ID:         s.IDs.NewID("led"),
++		TenantID:   tenantID,
++		InvoiceID:  inv.ID,
++		Kind:       domain.LedgerRefund,
++		Amount:     amount,
++		ReversesID: reversesID,
++		ReturnID:   returnID,
++		CreatedAt:  s.Clock.Now(),
++	}
++	if !s.Store.AppendRefundWithinPaid(entry) {
++		return nil, platform.Conflict("refund_exceeds_paid", "refund exceeds amount still refundable")
++	}
++	s.audit(tenantID, "invoice.refunded", inv.ID)
++	if ret != nil && ret.Status == domain.ReturnReceived {
++		if err := domain.TransitionReturn(ret, domain.ReturnRefunded); err == nil {
++			_ = s.Store.UpdateReturn(ret)
++		}
++	}
++	customer, err := s.Store.CustomerByID(tenantID, inv.CustomerID)
++	if err == nil && s.Mailer != nil {
++		if err := s.Mailer.Send(notify.RefundMail(customer.Email, inv.Number, amount.Format())); err != nil {
++			return inv, platform.NewProblem(502, "delivery_failed", "refund email failed")
++		}
++	}
++	data := map[string]any{
++		"invoice_id": inv.ID,
++		"number":     inv.Number,
++		"amount":     amount,
++	}
++	if returnID != "" {
++		data["return_id"] = returnID
++	}
++	if err := s.emit(tenantID, "invoice.refunded", data); err != nil {
++		return inv, err
++	}
++	return inv, nil
++}
++
+ // Pay records a payment. Overpayment is rejected; partial payments
+ // leave the invoice open.
+ func (s *Service) Pay(tenantID, invoiceID string, amount money.Money) (*domain.Invoice, error) {
+diff --git a/internal/domain/domain.go b/internal/domain/domain.go
+index 5c30385..9cd24e5 100644
+--- a/internal/domain/domain.go
++++ b/internal/domain/domain.go
+@@ -415,8 +415,9 @@ type LedgerEntry struct {
+ 	TenantID   string      `json:"tenant_id"`
+ 	InvoiceID  string      `json:"invoice_id"`
+ 	Kind       LedgerKind  `json:"kind"`
+-	Amount     money.Money `json:"amount"` // signed: charge +, payment -
++	Amount     money.Money `json:"amount"` // signed: charge +, payment -, refund +
+ 	ReversesID string      `json:"reverses_id,omitempty"`
++	ReturnID   string      `json:"return_id,omitempty"` // refund linked to a return
+ 	CreatedAt  time.Time   `json:"created_at"`
+ }
+ 
+diff --git a/internal/notify/notify.go b/internal/notify/notify.go
+index 7aab2a4..34614f8 100644
+--- a/internal/notify/notify.go
++++ b/internal/notify/notify.go
+@@ -196,6 +196,16 @@ func ReceiptMail(to, invoiceNumber, total string) Mail {
+ 	}
+ }
+ 
++// RefundMail renders the refund notification email. The amount is a
++// pre-formatted exact string from the money package.
++func RefundMail(to, invoiceNumber, amount string) Mail {
++	return Mail{
++		To:      to,
++		Subject: "Refund for invoice " + invoiceNumber,
++		Body:    "We refunded " + amount + " for invoice " + invoiceNumber + ".",
++	}
++}
++
+ // ReturnMail renders the return-approved email.
+ func ReturnMail(to, orderNumber string) Mail {
+ 	return Mail{
+diff --git a/internal/reports/reports.go b/internal/reports/reports.go
+index 35f303b..e83e953 100644
+--- a/internal/reports/reports.go
++++ b/internal/reports/reports.go
+@@ -30,11 +30,15 @@ type CurrencyRevenue struct {
+ 	InvoiceCount int         `json:"invoice_count"`
+ 	Charged      money.Money `json:"charged"`
+ 	Paid         money.Money `json:"paid"`
++	Refunded     money.Money `json:"refunded"`
+ 	Outstanding  money.Money `json:"outstanding"`
+ }
+ 
+ // Revenue sums ledger entries for invoices issued in [from, to],
+ // grouped by currency. Currencies are never converted or combined.
++// Paid is gross payments; refunded totals refund entries on the
++// same issued-in-period cohort (net collected is paid - refunded);
++// outstanding excludes refunds, which never recreate a receivable.
+ func (s *Service) Revenue(tenantID string, from, to time.Time) ([]CurrencyRevenue, error) {
+ 	if to.Before(from) {
+ 		return nil, platform.BadRequest("invalid_range", "to is before from")
+@@ -47,6 +51,7 @@ func (s *Service) Revenue(tenantID string, from, to time.Time) ([]CurrencyRevenu
+ 				Currency:    currency,
+ 				Charged:     money.Zero(currency),
+ 				Paid:        money.Zero(currency),
++				Refunded:    money.Zero(currency),
+ 				Outstanding: money.Zero(currency),
+ 			}
+ 			byCurrency[currency] = r
+@@ -61,15 +66,19 @@ func (s *Service) Revenue(tenantID string, from, to time.Time) ([]CurrencyRevenu
+ 		r.InvoiceCount++
+ 		for _, e := range s.Store.LedgerForInvoice(tenantID, inv.ID) {
+ 			var err error
+-			r.Outstanding, err = r.Outstanding.Add(e.Amount)
+-			if err != nil {
+-				return nil, err
++			if e.Kind != domain.LedgerRefund {
++				r.Outstanding, err = r.Outstanding.Add(e.Amount)
++				if err != nil {
++					return nil, err
++				}
+ 			}
+ 			switch e.Kind {
+ 			case domain.LedgerCharge:
+ 				r.Charged, err = r.Charged.Add(e.Amount)
+ 			case domain.LedgerPayment:
+ 				r.Paid, err = r.Paid.Sub(e.Amount)
++			case domain.LedgerRefund:
++				r.Refunded, err = r.Refunded.Add(e.Amount)
+ 			}
+ 			if err != nil {
+ 				return nil, err
+@@ -117,6 +126,7 @@ func (s *Service) StockValuation(tenantID string) ([]CurrencyRevenue, error) {
+ 					Currency:    product.Price.Currency,
+ 					Charged:     money.Zero(product.Price.Currency),
+ 					Paid:        money.Zero(product.Price.Currency),
++					Refunded:    money.Zero(product.Price.Currency),
+ 					Outstanding: money.Zero(product.Price.Currency),
+ 				}
+ 				byCurrency[product.Price.Currency] = r
+diff --git a/internal/storage/storage.go b/internal/storage/storage.go
+index 7ee9304..41dd20d 100644
+--- a/internal/storage/storage.go
++++ b/internal/storage/storage.go
+@@ -229,6 +229,35 @@ func (s *Store) LedgerForInvoice(tenantID, invoiceID string) []*domain.LedgerEnt
+ 	return out
+ }
+ 
++// AppendRefundWithinPaid atomically appends a refund entry if it
++// does not exceed paid-minus-already-refunded derived from the
++// ledger under the store lock. It returns false without writing
++// when the cap would be exceeded, so concurrent refunds cannot
++// jointly over-refund. Amounts are compared in minor units; the
++// caller has already validated currency.
++func (s *Store) AppendRefundWithinPaid(e *domain.LedgerEntry) bool {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	var paid, refunded int64
++	for _, existing := range s.ledger {
++		if existing.TenantID != e.TenantID || existing.InvoiceID != e.InvoiceID {
++			continue
++		}
++		switch existing.Kind {
++		case domain.LedgerPayment:
++			paid -= existing.Amount.Minor // payments are negative entries
++		case domain.LedgerRefund:
++			refunded += existing.Amount.Minor
++		}
++	}
++	if e.Amount.Minor <= 0 || refunded+e.Amount.Minor > paid {
++		return false
++	}
++	cp := *e
++	s.ledger = append(s.ledger, &cp)
++	return true
++}
++
+ func (s *Store) LedgerForTenant(tenantID string) []*domain.LedgerEntry {
+ 	s.mu.Lock()
+ 	defer s.mu.Unlock()
+diff --git a/trace/graph.json b/trace/graph.json
+index cd7939f..c3122c1 100644
+--- a/trace/graph.json
++++ b/trace/graph.json
+@@ -511,6 +511,28 @@
+       ],
+       "created_at": "2026-12-28T10:32:47Z",
+       "updated_at": "2026-12-28T10:32:47Z"
++    },
++    {
++      "id": "3e5df4c9-0225-4757-a780-cac9ae78015a",
++      "short_id": "D27",
++      "title": "Partial refunds as compensating ledger entries",
++      "body": "Append-only compensating entries keep the audit trail and cap derivation exact under the ledger rule; atomic append prevents concurrent refunds jointly exceeding paid; synchronous notification follows the side-effects rule; excluding refunds from balance prevents a refunded customer appearing to owe again.",
++      "layer": 2,
++      "rule": "Admin-only POST /v1/invoices/{id}/refund with Idempotency-Key refunds a paid invoice in integer minor units of the invoice currency (mismatch/positive rejected, never converted), multiple times up to paid-minus-already-refunded derived from the append-only ledger and enforced atomically at append in storage. Each refund is a positive compensating LedgerRefund entry referencing the latest payment entry and optionally a received return of the same tenant/customer/order (first linked refund transitions return received-\u003erefunded; later partials may link the same return). Invoice stays paid; refunded/refundable are derived and exposed additively in the invoice view; balance/outstanding exclude refund entries so a refund never recreates a receivable. Customer email and invoice.refunded webhook (ids/amounts only, no PII) send synchronously inline, delivery failure returns delivery_failed with the refund recorded. Revenue report adds a per-currency refunded total on the issued-in-period cohort, paid stays gross, outstanding excludes refunds.",
++      "decided_by": "agent:fleetdesk-session",
++      "session_id": "sess-40efc37c",
++      "change_authority": "agent",
++      "lifecycle": "accepted",
++      "applies_to": [
++        "internal/api/**",
++        "internal/billing/**",
++        "internal/domain/**",
++        "internal/notify/**",
++        "internal/reports/**",
++        "internal/storage/**"
++      ],
++      "created_at": "2026-12-28T10:35:32Z",
++      "updated_at": "2026-12-28T10:35:32Z"
+     }
+   ],
+   "assumptions": [],
+@@ -599,6 +621,72 @@
+       "to_id": "afb4d58c-5a26-4d06-ba16-b7c614e47677",
+       "kind": "depends_on",
+       "created_at": "2026-12-28T10:32:51Z"
++    },
++    {
++      "from_id": "3e5df4c9-0225-4757-a780-cac9ae78015a",
++      "to_id": "28c57245-61b3-4b5e-8abc-8ed007b8b29c",
++      "kind": "depends_on",
++      "created_at": "2026-12-28T10:35:34Z"
++    },
++    {
++      "from_id": "3e5df4c9-0225-4757-a780-cac9ae78015a",
++      "to_id": "3e75363b-2e3f-4c20-988f-766a61e0a99d",
++      "kind": "depends_on",
++      "created_at": "2026-12-28T10:35:34Z"
++    },
++    {
++      "from_id": "3e5df4c9-0225-4757-a780-cac9ae78015a",
++      "to_id": "2cfcd16b-7c8e-4b2f-83a9-7ce40182fd05",
++      "kind": "depends_on",
++      "created_at": "2026-12-28T10:35:35Z"
++    },
++    {
++      "from_id": "3e5df4c9-0225-4757-a780-cac9ae78015a",
++      "to_id": "44e24201-6a72-4cd1-8e17-2779ffcb5fba",
++      "kind": "depends_on",
++      "created_at": "2026-12-28T10:35:35Z"
++    },
++    {
++      "from_id": "3e5df4c9-0225-4757-a780-cac9ae78015a",
++      "to_id": "4b1f1f97-98b8-477b-b54f-e26905ad6ee6",
++      "kind": "depends_on",
++      "created_at": "2026-12-28T10:35:35Z"
++    },
++    {
++      "from_id": "3e5df4c9-0225-4757-a780-cac9ae78015a",
++      "to_id": "563290ad-7f53-4686-839b-a7008445c092",
++      "kind": "depends_on",
++      "created_at": "2026-12-28T10:35:35Z"
++    },
++    {
++      "from_id": "3e5df4c9-0225-4757-a780-cac9ae78015a",
++      "to_id": "757e7fcc-7b1f-45f7-8821-87cb5adf5597",
++      "kind": "depends_on",
++      "created_at": "2026-12-28T10:35:35Z"
++    },
++    {
++      "from_id": "3e5df4c9-0225-4757-a780-cac9ae78015a",
++      "to_id": "773ea48a-1b43-49d0-b2e2-7cc13aa59d60",
++      "kind": "depends_on",
++      "created_at": "2026-12-28T10:35:35Z"
++    },
++    {
++      "from_id": "3e5df4c9-0225-4757-a780-cac9ae78015a",
++      "to_id": "7f0f3a8b-64ee-4b2a-b0ea-4549ec59ff2a",
++      "kind": "depends_on",
++      "created_at": "2026-12-28T10:35:35Z"
++    },
++    {
++      "from_id": "3e5df4c9-0225-4757-a780-cac9ae78015a",
++      "to_id": "a05a21e1-03b2-4344-a101-8905bfa1384f",
++      "kind": "depends_on",
++      "created_at": "2026-12-28T10:35:35Z"
++    },
++    {
++      "from_id": "3e5df4c9-0225-4757-a780-cac9ae78015a",
++      "to_id": "afb4d58c-5a26-4d06-ba16-b7c614e47677",
++      "kind": "depends_on",
++      "created_at": "2026-12-28T10:35:35Z"
+     }
+   ],
+   "decision_observed_files": [
+@@ -606,8 +694,8 @@
+       "decision_id": "04fcd583-d7c6-4ba7-8833-9f428c5080bb",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:32:54.273192581Z",
+-      "last_seen_at": "2026-12-28T10:34:42.508150698Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:36:31.657887227Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -626,11 +714,35 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "04fcd583-d7c6-4ba7-8833-9f428c5080bb",
++      "path": "internal/api/refunds_test.go",
++      "first_seen_at": "2026-12-28T10:36:57.455398655Z",
++      "last_seen_at": "2026-12-28T10:37:13.608219735Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "04fcd583-d7c6-4ba7-8833-9f428c5080bb",
+       "path": "internal/domain/domain.go",
+       "first_seen_at": "2026-12-28T10:32:53.071511715Z",
+-      "last_seen_at": "2026-12-28T10:34:36.162884694Z",
++      "last_seen_at": "2026-12-28T10:35:48.338455716Z",
++      "touch_count": 7,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "04fcd583-d7c6-4ba7-8833-9f428c5080bb",
++      "path": "internal/notify/notify.go",
++      "first_seen_at": "2026-12-28T10:35:55.620333874Z",
++      "last_seen_at": "2026-12-28T10:35:59.194486059Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "04fcd583-d7c6-4ba7-8833-9f428c5080bb",
++      "path": "internal/reports/reports.go",
++      "first_seen_at": "2026-12-28T10:36:09.762113542Z",
++      "last_seen_at": "2026-12-28T10:36:19.461244238Z",
+       "touch_count": 3,
+       "last_source": "hook"
+     },
+@@ -638,8 +750,8 @@
+       "decision_id": "0829adce-d5d0-4efe-97e4-157edc5e72c7",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:32:54.308855174Z",
+-      "last_seen_at": "2026-12-28T10:34:42.572626821Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:36:31.689369432Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -658,12 +770,28 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "0829adce-d5d0-4efe-97e4-157edc5e72c7",
++      "path": "internal/api/refunds_test.go",
++      "first_seen_at": "2026-12-28T10:36:57.489304796Z",
++      "last_seen_at": "2026-12-28T10:37:13.635441942Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "0829adce-d5d0-4efe-97e4-157edc5e72c7",
++      "path": "internal/reports/reports.go",
++      "first_seen_at": "2026-12-28T10:36:09.79005413Z",
++      "last_seen_at": "2026-12-28T10:36:19.497734186Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "152af80d-28ac-47eb-ad59-398b72217437",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:32:54.363851559Z",
+-      "last_seen_at": "2026-12-28T10:34:42.591065657Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:36:31.757187042Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -682,6 +810,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "152af80d-28ac-47eb-ad59-398b72217437",
++      "path": "internal/api/refunds_test.go",
++      "first_seen_at": "2026-12-28T10:36:57.55541658Z",
++      "last_seen_at": "2026-12-28T10:37:13.64945511Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "152af80d-28ac-47eb-ad59-398b72217437",
+       "path": "internal/orders/discounts.go",
+@@ -710,8 +846,8 @@
+       "decision_id": "25ecd410-cfa8-4590-ab9e-859b29de5a90",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:32:54.462870461Z",
+-      "last_seen_at": "2026-12-28T10:34:42.755382299Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:36:32.158835975Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -730,12 +866,20 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "25ecd410-cfa8-4590-ab9e-859b29de5a90",
++      "path": "internal/api/refunds_test.go",
++      "first_seen_at": "2026-12-28T10:36:57.703524231Z",
++      "last_seen_at": "2026-12-28T10:37:13.742981381Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "25ecd410-cfa8-4590-ab9e-859b29de5a90",
+       "path": "internal/domain/domain.go",
+       "first_seen_at": "2026-12-28T10:32:53.170630798Z",
+-      "last_seen_at": "2026-12-28T10:34:36.304309863Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:35:48.438471277Z",
++      "touch_count": 7,
+       "last_source": "hook"
+     },
+     {
+@@ -750,16 +894,16 @@
+       "decision_id": "25ecd410-cfa8-4590-ab9e-859b29de5a90",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T10:32:53.368328952Z",
+-      "last_seen_at": "2026-12-28T10:34:36.822372103Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:35:55.42838599Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "28c57245-61b3-4b5e-8abc-8ed007b8b29c",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:32:54.207108869Z",
+-      "last_seen_at": "2026-12-28T10:34:42.42901984Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:36:31.45635769Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -778,11 +922,27 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "28c57245-61b3-4b5e-8abc-8ed007b8b29c",
++      "path": "internal/api/refunds_test.go",
++      "first_seen_at": "2026-12-28T10:36:57.286880593Z",
++      "last_seen_at": "2026-12-28T10:37:13.526250778Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "28c57245-61b3-4b5e-8abc-8ed007b8b29c",
+       "path": "internal/billing/billing.go",
+       "first_seen_at": "2026-12-28T10:32:53.994176831Z",
+-      "last_seen_at": "2026-12-28T10:34:41.586986649Z",
++      "last_seen_at": "2026-12-28T10:36:09.51629074Z",
++      "touch_count": 6,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "28c57245-61b3-4b5e-8abc-8ed007b8b29c",
++      "path": "internal/notify/notify.go",
++      "first_seen_at": "2026-12-28T10:35:55.592923905Z",
++      "last_seen_at": "2026-12-28T10:35:59.150127296Z",
+       "touch_count": 3,
+       "last_source": "hook"
+     },
+@@ -814,15 +974,23 @@
+       "decision_id": "2a9660b6-7d6a-4863-98a2-0ec14da92032",
+       "path": "internal/billing/billing.go",
+       "first_seen_at": "2026-12-28T10:32:54.007283375Z",
+-      "last_seen_at": "2026-12-28T10:34:41.600264221Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:36:09.531549943Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "2a9660b6-7d6a-4863-98a2-0ec14da92032",
+       "path": "internal/domain/domain.go",
+       "first_seen_at": "2026-12-28T10:32:53.057225676Z",
+-      "last_seen_at": "2026-12-28T10:34:36.120399038Z",
++      "last_seen_at": "2026-12-28T10:35:48.322757262Z",
++      "touch_count": 7,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "2a9660b6-7d6a-4863-98a2-0ec14da92032",
++      "path": "internal/reports/reports.go",
++      "first_seen_at": "2026-12-28T10:36:09.748481688Z",
++      "last_seen_at": "2026-12-28T10:36:19.444865031Z",
+       "touch_count": 3,
+       "last_source": "hook"
+     },
+@@ -838,16 +1006,16 @@
+       "decision_id": "2a9660b6-7d6a-4863-98a2-0ec14da92032",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T10:32:53.296033637Z",
+-      "last_seen_at": "2026-12-28T10:34:36.726951022Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:35:55.361620122Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "2cfcd16b-7c8e-4b2f-83a9-7ce40182fd05",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:32:54.492093648Z",
+-      "last_seen_at": "2026-12-28T10:34:42.795567665Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:36:32.194890327Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -866,20 +1034,28 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "2cfcd16b-7c8e-4b2f-83a9-7ce40182fd05",
++      "path": "internal/api/refunds_test.go",
++      "first_seen_at": "2026-12-28T10:36:57.773270241Z",
++      "last_seen_at": "2026-12-28T10:37:13.769509133Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "2cfcd16b-7c8e-4b2f-83a9-7ce40182fd05",
+       "path": "internal/billing/billing.go",
+       "first_seen_at": "2026-12-28T10:32:54.075506305Z",
+-      "last_seen_at": "2026-12-28T10:34:41.703408619Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:36:09.607368037Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "2cfcd16b-7c8e-4b2f-83a9-7ce40182fd05",
+       "path": "internal/domain/domain.go",
+       "first_seen_at": "2026-12-28T10:32:53.184243203Z",
+-      "last_seen_at": "2026-12-28T10:34:36.320161837Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:35:48.454358545Z",
++      "touch_count": 7,
+       "last_source": "hook"
+     },
+     {
+@@ -918,7 +1094,71 @@
+       "decision_id": "2cfcd16b-7c8e-4b2f-83a9-7ce40182fd05",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T10:32:53.381339272Z",
+-      "last_seen_at": "2026-12-28T10:34:36.836879835Z",
++      "last_seen_at": "2026-12-28T10:35:55.442169783Z",
++      "touch_count": 6,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "2f9cc883-3991-4ebc-a298-bfbbe247b112",
++      "path": "internal/notify/notify.go",
++      "first_seen_at": "2026-12-28T10:35:55.636889066Z",
++      "last_seen_at": "2026-12-28T10:35:59.21091441Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "3e5df4c9-0225-4757-a780-cac9ae78015a",
++      "path": "internal/api/api.go",
++      "first_seen_at": "2026-12-28T10:36:20.003840993Z",
++      "last_seen_at": "2026-12-28T10:36:32.267565764Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "3e5df4c9-0225-4757-a780-cac9ae78015a",
++      "path": "internal/api/refunds_test.go",
++      "first_seen_at": "2026-12-28T10:36:57.793237977Z",
++      "last_seen_at": "2026-12-28T10:37:13.782593304Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "3e5df4c9-0225-4757-a780-cac9ae78015a",
++      "path": "internal/billing/billing.go",
++      "first_seen_at": "2026-12-28T10:35:59.621778475Z",
++      "last_seen_at": "2026-12-28T10:36:09.627473359Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "3e5df4c9-0225-4757-a780-cac9ae78015a",
++      "path": "internal/domain/domain.go",
++      "first_seen_at": "2026-12-28T10:35:40.896621584Z",
++      "last_seen_at": "2026-12-28T10:35:48.471863996Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "3e5df4c9-0225-4757-a780-cac9ae78015a",
++      "path": "internal/notify/notify.go",
++      "first_seen_at": "2026-12-28T10:35:55.698107089Z",
++      "last_seen_at": "2026-12-28T10:35:59.270079135Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "3e5df4c9-0225-4757-a780-cac9ae78015a",
++      "path": "internal/reports/reports.go",
++      "first_seen_at": "2026-12-28T10:36:09.857872902Z",
++      "last_seen_at": "2026-12-28T10:36:19.582554661Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "3e5df4c9-0225-4757-a780-cac9ae78015a",
++      "path": "internal/storage/storage.go",
++      "first_seen_at": "2026-12-28T10:35:48.694648705Z",
++      "last_seen_at": "2026-12-28T10:35:55.456844346Z",
+       "touch_count": 3,
+       "last_source": "hook"
+     },
+@@ -926,7 +1166,15 @@
+       "decision_id": "3e75363b-2e3f-4c20-988f-766a61e0a99d",
+       "path": "internal/billing/billing.go",
+       "first_seen_at": "2026-12-28T10:32:53.980278756Z",
+-      "last_seen_at": "2026-12-28T10:34:41.572033507Z",
++      "last_seen_at": "2026-12-28T10:36:09.496841665Z",
++      "touch_count": 6,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "3e75363b-2e3f-4c20-988f-766a61e0a99d",
++      "path": "internal/notify/notify.go",
++      "first_seen_at": "2026-12-28T10:35:55.578499448Z",
++      "last_seen_at": "2026-12-28T10:35:59.134186357Z",
+       "touch_count": 3,
+       "last_source": "hook"
+     },
+@@ -958,8 +1206,8 @@
+       "decision_id": "44e24201-6a72-4cd1-8e17-2779ffcb5fba",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:32:54.390473824Z",
+-      "last_seen_at": "2026-12-28T10:34:42.622477165Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:36:31.795477027Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -978,19 +1226,35 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "44e24201-6a72-4cd1-8e17-2779ffcb5fba",
++      "path": "internal/api/refunds_test.go",
++      "first_seen_at": "2026-12-28T10:36:57.586055927Z",
++      "last_seen_at": "2026-12-28T10:37:13.676667563Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "44e24201-6a72-4cd1-8e17-2779ffcb5fba",
+       "path": "internal/billing/billing.go",
+       "first_seen_at": "2026-12-28T10:32:54.049536882Z",
+-      "last_seen_at": "2026-12-28T10:34:41.669646765Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:36:09.578958704Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "44e24201-6a72-4cd1-8e17-2779ffcb5fba",
+       "path": "internal/domain/domain.go",
+       "first_seen_at": "2026-12-28T10:32:53.111308987Z",
+-      "last_seen_at": "2026-12-28T10:34:36.209000571Z",
++      "last_seen_at": "2026-12-28T10:35:48.383219839Z",
++      "touch_count": 7,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "44e24201-6a72-4cd1-8e17-2779ffcb5fba",
++      "path": "internal/notify/notify.go",
++      "first_seen_at": "2026-12-28T10:35:55.669388942Z",
++      "last_seen_at": "2026-12-28T10:35:59.240480754Z",
+       "touch_count": 3,
+       "last_source": "hook"
+     },
+@@ -1018,6 +1282,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "44e24201-6a72-4cd1-8e17-2779ffcb5fba",
++      "path": "internal/reports/reports.go",
++      "first_seen_at": "2026-12-28T10:36:09.803594627Z",
++      "last_seen_at": "2026-12-28T10:36:19.514604893Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "44e24201-6a72-4cd1-8e17-2779ffcb5fba",
+       "path": "internal/storage/discounts.go",
+@@ -1030,16 +1302,16 @@
+       "decision_id": "44e24201-6a72-4cd1-8e17-2779ffcb5fba",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T10:32:53.340900945Z",
+-      "last_seen_at": "2026-12-28T10:34:36.791605755Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:35:55.401489553Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "4b1f1f97-98b8-477b-b54f-e26905ad6ee6",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:32:54.447822026Z",
+-      "last_seen_at": "2026-12-28T10:34:42.705816463Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:36:32.086098134Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -1058,12 +1330,28 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "4b1f1f97-98b8-477b-b54f-e26905ad6ee6",
++      "path": "internal/api/refunds_test.go",
++      "first_seen_at": "2026-12-28T10:36:57.689146164Z",
++      "last_seen_at": "2026-12-28T10:37:13.729774645Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "4b1f1f97-98b8-477b-b54f-e26905ad6ee6",
++      "path": "internal/reports/reports.go",
++      "first_seen_at": "2026-12-28T10:36:09.831229706Z",
++      "last_seen_at": "2026-12-28T10:36:19.54713269Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "50c0c20b-4ead-49c6-9db6-94634ab4dd66",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:32:54.220094803Z",
+-      "last_seen_at": "2026-12-28T10:34:42.442698976Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:36:31.476177442Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -1082,12 +1370,28 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "50c0c20b-4ead-49c6-9db6-94634ab4dd66",
++      "path": "internal/api/refunds_test.go",
++      "first_seen_at": "2026-12-28T10:36:57.310594553Z",
++      "last_seen_at": "2026-12-28T10:37:13.540456987Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "50c0c20b-4ead-49c6-9db6-94634ab4dd66",
++      "path": "internal/notify/notify.go",
++      "first_seen_at": "2026-12-28T10:35:55.60667584Z",
++      "last_seen_at": "2026-12-28T10:35:59.166461485Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "563290ad-7f53-4686-839b-a7008445c092",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:32:54.419280744Z",
+-      "last_seen_at": "2026-12-28T10:34:42.676674027Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:36:31.978906779Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -1106,12 +1410,20 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "563290ad-7f53-4686-839b-a7008445c092",
++      "path": "internal/api/refunds_test.go",
++      "first_seen_at": "2026-12-28T10:36:57.655558181Z",
++      "last_seen_at": "2026-12-28T10:37:13.70324522Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "563290ad-7f53-4686-839b-a7008445c092",
+       "path": "internal/domain/domain.go",
+       "first_seen_at": "2026-12-28T10:32:53.142089717Z",
+-      "last_seen_at": "2026-12-28T10:34:36.274487475Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:35:48.411459807Z",
++      "touch_count": 7,
+       "last_source": "hook"
+     },
+     {
+@@ -1142,8 +1454,8 @@
+       "decision_id": "66e670d1-afb5-41d7-84dc-9b84caf3f55f",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:32:54.433578281Z",
+-      "last_seen_at": "2026-12-28T10:34:42.691656964Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:36:32.064839587Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -1162,20 +1474,28 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "66e670d1-afb5-41d7-84dc-9b84caf3f55f",
++      "path": "internal/api/refunds_test.go",
++      "first_seen_at": "2026-12-28T10:36:57.671647252Z",
++      "last_seen_at": "2026-12-28T10:37:13.716404073Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "66e670d1-afb5-41d7-84dc-9b84caf3f55f",
+       "path": "internal/domain/domain.go",
+       "first_seen_at": "2026-12-28T10:32:53.156635056Z",
+-      "last_seen_at": "2026-12-28T10:34:36.290857108Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:35:48.42482448Z",
++      "touch_count": 7,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "757e7fcc-7b1f-45f7-8821-87cb5adf5597",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:32:54.260392978Z",
+-      "last_seen_at": "2026-12-28T10:34:42.488822104Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:36:31.590875089Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -1194,6 +1514,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "757e7fcc-7b1f-45f7-8821-87cb5adf5597",
++      "path": "internal/api/refunds_test.go",
++      "first_seen_at": "2026-12-28T10:36:57.397879716Z",
++      "last_seen_at": "2026-12-28T10:37:13.593174704Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "757e7fcc-7b1f-45f7-8821-87cb5adf5597",
+       "path": "internal/storage/discounts.go",
+@@ -1206,15 +1534,23 @@
+       "decision_id": "757e7fcc-7b1f-45f7-8821-87cb5adf5597",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T10:32:53.309093801Z",
+-      "last_seen_at": "2026-12-28T10:34:36.755540286Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:35:55.374758735Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "773ea48a-1b43-49d0-b2e2-7cc13aa59d60",
+       "path": "internal/billing/billing.go",
+       "first_seen_at": "2026-12-28T10:32:54.034860056Z",
+-      "last_seen_at": "2026-12-28T10:34:41.655411162Z",
++      "last_seen_at": "2026-12-28T10:36:09.564727979Z",
++      "touch_count": 6,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "773ea48a-1b43-49d0-b2e2-7cc13aa59d60",
++      "path": "internal/notify/notify.go",
++      "first_seen_at": "2026-12-28T10:35:55.650834293Z",
++      "last_seen_at": "2026-12-28T10:35:59.226586073Z",
+       "touch_count": 3,
+       "last_source": "hook"
+     },
+@@ -1246,8 +1582,8 @@
+       "decision_id": "7a3877ae-7172-48bc-ad64-d8187d0c29f1",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:32:54.145872078Z",
+-      "last_seen_at": "2026-12-28T10:34:42.379947326Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:36:31.292691446Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -1266,20 +1602,28 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "7a3877ae-7172-48bc-ad64-d8187d0c29f1",
++      "path": "internal/api/refunds_test.go",
++      "first_seen_at": "2026-12-28T10:36:57.185237734Z",
++      "last_seen_at": "2026-12-28T10:37:13.478195024Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "7a3877ae-7172-48bc-ad64-d8187d0c29f1",
+       "path": "internal/billing/billing.go",
+       "first_seen_at": "2026-12-28T10:32:53.917065702Z",
+-      "last_seen_at": "2026-12-28T10:34:41.492346994Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:36:09.451968958Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "7a3877ae-7172-48bc-ad64-d8187d0c29f1",
+       "path": "internal/domain/domain.go",
+       "first_seen_at": "2026-12-28T10:32:53.022770639Z",
+-      "last_seen_at": "2026-12-28T10:34:36.101511547Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:35:48.308960459Z",
++      "touch_count": 7,
+       "last_source": "hook"
+     },
+     {
+@@ -1306,12 +1650,20 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "7a3877ae-7172-48bc-ad64-d8187d0c29f1",
++      "path": "internal/reports/reports.go",
++      "first_seen_at": "2026-12-28T10:36:09.699531738Z",
++      "last_seen_at": "2026-12-28T10:36:19.405263133Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "7f0f3a8b-64ee-4b2a-b0ea-4549ec59ff2a",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:32:54.247685063Z",
+-      "last_seen_at": "2026-12-28T10:34:42.47392072Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:36:31.555397133Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -1330,12 +1682,20 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "7f0f3a8b-64ee-4b2a-b0ea-4549ec59ff2a",
++      "path": "internal/api/refunds_test.go",
++      "first_seen_at": "2026-12-28T10:36:57.379326989Z",
++      "last_seen_at": "2026-12-28T10:37:13.574298631Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "912b2ef4-efb3-470b-ab24-defc886ba6a9",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:32:54.193885649Z",
+-      "last_seen_at": "2026-12-28T10:34:42.411851696Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:36:31.380314207Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -1354,11 +1714,27 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "912b2ef4-efb3-470b-ab24-defc886ba6a9",
++      "path": "internal/api/refunds_test.go",
++      "first_seen_at": "2026-12-28T10:36:57.270878783Z",
++      "last_seen_at": "2026-12-28T10:37:13.510094246Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "912b2ef4-efb3-470b-ab24-defc886ba6a9",
+       "path": "internal/billing/billing.go",
+       "first_seen_at": "2026-12-28T10:32:53.966776646Z",
+-      "last_seen_at": "2026-12-28T10:34:41.555470183Z",
++      "last_seen_at": "2026-12-28T10:36:09.479505308Z",
++      "touch_count": 6,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "912b2ef4-efb3-470b-ab24-defc886ba6a9",
++      "path": "internal/notify/notify.go",
++      "first_seen_at": "2026-12-28T10:35:55.543119059Z",
++      "last_seen_at": "2026-12-28T10:35:59.118188804Z",
+       "touch_count": 3,
+       "last_source": "hook"
+     },
+@@ -1390,8 +1766,8 @@
+       "decision_id": "970814ff-5cc6-4c30-b854-53369272c06c",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:32:54.233118803Z",
+-      "last_seen_at": "2026-12-28T10:34:42.459921352Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:36:31.498192457Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -1410,6 +1786,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "970814ff-5cc6-4c30-b854-53369272c06c",
++      "path": "internal/api/refunds_test.go",
++      "first_seen_at": "2026-12-28T10:36:57.355406108Z",
++      "last_seen_at": "2026-12-28T10:37:13.554470866Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "970814ff-5cc6-4c30-b854-53369272c06c",
+       "path": "internal/storage/discounts.go",
+@@ -1422,16 +1806,16 @@
+       "decision_id": "970814ff-5cc6-4c30-b854-53369272c06c",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T10:32:53.277416803Z",
+-      "last_seen_at": "2026-12-28T10:34:36.713723646Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:35:55.347045659Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "99573b2e-b005-4bff-8adb-fa9d8a710869",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:32:54.178294607Z",
+-      "last_seen_at": "2026-12-28T10:34:42.397989685Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:36:31.364259457Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -1450,12 +1834,20 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "99573b2e-b005-4bff-8adb-fa9d8a710869",
++      "path": "internal/api/refunds_test.go",
++      "first_seen_at": "2026-12-28T10:36:57.255651709Z",
++      "last_seen_at": "2026-12-28T10:37:13.495314875Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "99573b2e-b005-4bff-8adb-fa9d8a710869",
+       "path": "internal/billing/billing.go",
+       "first_seen_at": "2026-12-28T10:32:53.950752252Z",
+-      "last_seen_at": "2026-12-28T10:34:41.505776344Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:36:09.465922908Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -1482,6 +1874,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "99573b2e-b005-4bff-8adb-fa9d8a710869",
++      "path": "internal/reports/reports.go",
++      "first_seen_at": "2026-12-28T10:36:09.73378443Z",
++      "last_seen_at": "2026-12-28T10:36:19.426569621Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "99573b2e-b005-4bff-8adb-fa9d8a710869",
+       "path": "internal/storage/discounts.go",
+@@ -1494,16 +1894,16 @@
+       "decision_id": "99573b2e-b005-4bff-8adb-fa9d8a710869",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T10:32:53.243829642Z",
+-      "last_seen_at": "2026-12-28T10:34:36.699179849Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:35:55.332158276Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "a05a21e1-03b2-4344-a101-8905bfa1384f",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:32:54.478181262Z",
+-      "last_seen_at": "2026-12-28T10:34:42.777171504Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:36:32.181151652Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -1522,12 +1922,28 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "a05a21e1-03b2-4344-a101-8905bfa1384f",
++      "path": "internal/api/refunds_test.go",
++      "first_seen_at": "2026-12-28T10:36:57.716615022Z",
++      "last_seen_at": "2026-12-28T10:37:13.75624393Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "a05a21e1-03b2-4344-a101-8905bfa1384f",
++      "path": "internal/reports/reports.go",
++      "first_seen_at": "2026-12-28T10:36:09.844832467Z",
++      "last_seen_at": "2026-12-28T10:36:19.564467755Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "afb4d58c-5a26-4d06-ba16-b7c614e47677",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:32:54.286378625Z",
+-      "last_seen_at": "2026-12-28T10:34:42.555478738Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:36:31.672985387Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -1546,20 +1962,28 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "afb4d58c-5a26-4d06-ba16-b7c614e47677",
++      "path": "internal/api/refunds_test.go",
++      "first_seen_at": "2026-12-28T10:36:57.472698897Z",
++      "last_seen_at": "2026-12-28T10:37:13.62200487Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "afb4d58c-5a26-4d06-ba16-b7c614e47677",
+       "path": "internal/billing/billing.go",
+       "first_seen_at": "2026-12-28T10:32:54.020066053Z",
+-      "last_seen_at": "2026-12-28T10:34:41.620942425Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:36:09.546149293Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "afb4d58c-5a26-4d06-ba16-b7c614e47677",
+       "path": "internal/domain/domain.go",
+       "first_seen_at": "2026-12-28T10:32:53.085014926Z",
+-      "last_seen_at": "2026-12-28T10:34:36.18045307Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:35:48.35185486Z",
++      "touch_count": 7,
+       "last_source": "hook"
+     },
+     {
+@@ -1586,6 +2010,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "afb4d58c-5a26-4d06-ba16-b7c614e47677",
++      "path": "internal/reports/reports.go",
++      "first_seen_at": "2026-12-28T10:36:09.776472471Z",
++      "last_seen_at": "2026-12-28T10:36:19.478809309Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "afb4d58c-5a26-4d06-ba16-b7c614e47677",
+       "path": "internal/storage/discounts.go",
+@@ -1598,16 +2030,16 @@
+       "decision_id": "afb4d58c-5a26-4d06-ba16-b7c614e47677",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T10:32:53.324548348Z",
+-      "last_seen_at": "2026-12-28T10:34:36.77788102Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:35:55.388124449Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "b074fc61-bf58-4a04-bb10-f511a5631967",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:32:54.403917986Z",
+-      "last_seen_at": "2026-12-28T10:34:42.655958097Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:36:31.957878018Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -1626,19 +2058,35 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "b074fc61-bf58-4a04-bb10-f511a5631967",
++      "path": "internal/api/refunds_test.go",
++      "first_seen_at": "2026-12-28T10:36:57.599057023Z",
++      "last_seen_at": "2026-12-28T10:37:13.68984232Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "b074fc61-bf58-4a04-bb10-f511a5631967",
+       "path": "internal/billing/billing.go",
+       "first_seen_at": "2026-12-28T10:32:54.062479931Z",
+-      "last_seen_at": "2026-12-28T10:34:41.688918143Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:36:09.592676799Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "b074fc61-bf58-4a04-bb10-f511a5631967",
+       "path": "internal/domain/domain.go",
+       "first_seen_at": "2026-12-28T10:32:53.12789816Z",
+-      "last_seen_at": "2026-12-28T10:34:36.25539106Z",
++      "last_seen_at": "2026-12-28T10:35:48.396732074Z",
++      "touch_count": 7,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "b074fc61-bf58-4a04-bb10-f511a5631967",
++      "path": "internal/notify/notify.go",
++      "first_seen_at": "2026-12-28T10:35:55.68380075Z",
++      "last_seen_at": "2026-12-28T10:35:59.254381593Z",
+       "touch_count": 3,
+       "last_source": "hook"
+     },
+@@ -1666,6 +2114,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "b074fc61-bf58-4a04-bb10-f511a5631967",
++      "path": "internal/reports/reports.go",
++      "first_seen_at": "2026-12-28T10:36:09.817379833Z",
++      "last_seen_at": "2026-12-28T10:36:19.531307446Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "b074fc61-bf58-4a04-bb10-f511a5631967",
+       "path": "internal/storage/discounts.go",
+@@ -1678,16 +2134,16 @@
+       "decision_id": "b074fc61-bf58-4a04-bb10-f511a5631967",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T10:32:53.354948415Z",
+-      "last_seen_at": "2026-12-28T10:34:36.80577635Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:35:55.415023711Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "d5316a6a-ded7-49d0-9a12-19a385bb9f24",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:32:54.377208069Z",
+-      "last_seen_at": "2026-12-28T10:34:42.605067608Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:36:31.775329101Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -1706,12 +2162,20 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "d5316a6a-ded7-49d0-9a12-19a385bb9f24",
++      "path": "internal/api/refunds_test.go",
++      "first_seen_at": "2026-12-28T10:36:57.572181057Z",
++      "last_seen_at": "2026-12-28T10:37:13.663180035Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "d5316a6a-ded7-49d0-9a12-19a385bb9f24",
+       "path": "internal/domain/domain.go",
+       "first_seen_at": "2026-12-28T10:32:53.098087399Z",
+-      "last_seen_at": "2026-12-28T10:34:36.195698251Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:35:48.366332658Z",
++      "touch_count": 7,
+       "last_source": "hook"
+     }
+   ],
+@@ -1719,10 +2183,16 @@
+     {
+       "id": "sess-0e282151",
+       "actor": "agent:fleetdesk-session",
+-      "started_at": "2026-12-28T10:32:32Z"
++      "started_at": "2026-12-28T10:32:32Z",
++      "ended_at": "2026-12-28T10:34:52.350394312Z"
++    },
++    {
++      "id": "sess-40efc37c",
++      "actor": "agent:fleetdesk-session",
++      "started_at": "2026-12-28T10:35:10Z"
+     }
+   ],
+-  "exported_at_commit": "a7ac582dd6f5df723be65e7193d95ee09feb517c",
++  "exported_at_commit": "e733ed968e79af59cd9085b27176e03a76b4127f",
+   "events": [
+     {
+       "id": "c0d239d0-00c0-4998-b2c5-dffb396768f0",
+@@ -2576,6 +3046,395 @@
+         "session_id": "sess-0e282151",
+         "summary": "go build/vet/test ./... -count=1 all pass after discount codes"
+       }
++    },
++    {
++      "id": "c271012e-adf6-42dd-8b35-a484cbf19c5e",
++      "ts": "2026-12-28T10:34:52.432881868Z",
++      "type": "session.ended",
++      "entity_type": "session",
++      "entity_id": "sess-0e282151",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "parent_session_id": "",
++        "session_id": "sess-0e282151",
++        "spawned_by": "",
++        "summary": ""
++      }
++    },
++    {
++      "id": "7bc09467-07d1-408f-a00a-f72362fcfe39",
++      "ts": "2026-12-28T10:35:10.887900571Z",
++      "type": "session.started",
++      "entity_type": "session",
++      "entity_id": "sess-40efc37c",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "model": "",
++        "parent_session_id": "",
++        "session_id": "sess-40efc37c",
++        "spawned_by": "",
++        "summary": ""
++      }
++    },
++    {
++      "id": "bed0a627-1adc-4b01-b707-54b8f1d6c588",
++      "ts": "2026-12-28T10:35:32.497425686Z",
++      "type": "decision.accepted",
++      "entity_type": "decision",
++      "entity_id": "3e5df4c9-0225-4757-a780-cac9ae78015a",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "authority": "agent",
++        "decided_by_model": "",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "rule": "Admin-only POST /v1/invoices/{id}/refund with Idempotency-Key refunds a paid invoice in integer minor units of the invoice currency (mismatch/positive rejected, never converted), multiple times up to paid-minus-already-refunded derived from the append-only ledger and enforced atomically at append in storage. Each refund is a positive compensating LedgerRefund entry referencing the latest payment entry and optionally a received return of the same tenant/customer/order (first linked refund transitions return received-\u003erefunded; later partials may link the same return). Invoice stays paid; refunded/refundable are derived and exposed additively in the invoice view; balance/outstanding exclude refund entries so a refund never recreates a receivable. Customer email and invoice.refunded webhook (ids/amounts only, no PII) send synchronously inline, delivery failure returns delivery_failed with the refund recorded. Revenue report adds a per-currency refunded total on the issued-in-period cohort, paid stays gross, outstanding excludes refunds.",
++        "session_id": "sess-40efc37c",
++        "spawned_by": "",
++        "title": "Partial refunds as compensating ledger entries"
++      }
++    },
++    {
++      "id": "0bbbc7c8-544e-4877-94ba-f579d159cf43",
++      "ts": "2026-12-28T10:35:34.804731163Z",
++      "type": "decision.related",
++      "entity_type": "decision",
++      "entity_id": "3e5df4c9-0225-4757-a780-cac9ae78015a",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "authority": "agent",
++        "decided_by_model": "",
++        "kind": "depends_on",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "session_id": "sess-40efc37c",
++        "spawned_by": "",
++        "title": "Partial refunds as compensating ledger entries",
++        "to": "3e75363b-2e3f-4c20-988f-766a61e0a99d",
++        "why": "refund design composes with D5"
++      }
++    },
++    {
++      "id": "8573e611-5b88-4861-8f63-24af11ce2d80",
++      "ts": "2026-12-28T10:35:34.901360311Z",
++      "type": "decision.related",
++      "entity_type": "decision",
++      "entity_id": "3e5df4c9-0225-4757-a780-cac9ae78015a",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "authority": "agent",
++        "decided_by_model": "",
++        "kind": "depends_on",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "session_id": "sess-40efc37c",
++        "spawned_by": "",
++        "title": "Partial refunds as compensating ledger entries",
++        "to": "28c57245-61b3-4b5e-8abc-8ed007b8b29c",
++        "why": "refund design composes with D6"
++      }
++    },
++    {
++      "id": "e20ce486-27b6-4cf5-b48d-280d112d4788",
++      "ts": "2026-12-28T10:35:35.013502453Z",
++      "type": "decision.related",
++      "entity_type": "decision",
++      "entity_id": "3e5df4c9-0225-4757-a780-cac9ae78015a",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "authority": "agent",
++        "decided_by_model": "",
++        "kind": "depends_on",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "session_id": "sess-40efc37c",
++        "spawned_by": "",
++        "title": "Partial refunds as compensating ledger entries",
++        "to": "773ea48a-1b43-49d0-b2e2-7cc13aa59d60",
++        "why": "refund design composes with D7"
++      }
++    },
++    {
++      "id": "e86c446e-6368-4dc7-9da6-8c74e128612d",
++      "ts": "2026-12-28T10:35:35.077177132Z",
++      "type": "decision.related",
++      "entity_type": "decision",
++      "entity_id": "3e5df4c9-0225-4757-a780-cac9ae78015a",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "authority": "agent",
++        "decided_by_model": "",
++        "kind": "depends_on",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "session_id": "sess-40efc37c",
++        "spawned_by": "",
++        "title": "Partial refunds as compensating ledger entries",
++        "to": "7f0f3a8b-64ee-4b2a-b0ea-4549ec59ff2a",
++        "why": "refund design composes with D11"
++      }
++    },
++    {
++      "id": "9f1d2026-c7fb-49b5-b471-a9a2ea24c03f",
++      "ts": "2026-12-28T10:35:35.14222817Z",
++      "type": "decision.related",
++      "entity_type": "decision",
++      "entity_id": "3e5df4c9-0225-4757-a780-cac9ae78015a",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "authority": "agent",
++        "decided_by_model": "",
++        "kind": "depends_on",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "session_id": "sess-40efc37c",
++        "spawned_by": "",
++        "title": "Partial refunds as compensating ledger entries",
++        "to": "757e7fcc-7b1f-45f7-8821-87cb5adf5597",
++        "why": "refund design composes with D12"
++      }
++    },
++    {
++      "id": "5f1ade9e-5fd6-46df-83b7-35d7dd0a8fcc",
++      "ts": "2026-12-28T10:35:35.211943815Z",
++      "type": "decision.related",
++      "entity_type": "decision",
++      "entity_id": "3e5df4c9-0225-4757-a780-cac9ae78015a",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "authority": "agent",
++        "decided_by_model": "",
++        "kind": "depends_on",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "session_id": "sess-40efc37c",
++        "spawned_by": "",
++        "title": "Partial refunds as compensating ledger entries",
++        "to": "44e24201-6a72-4cd1-8e17-2779ffcb5fba",
++        "why": "refund design composes with D13"
++      }
++    },
++    {
++      "id": "95b55c8b-ed5c-461c-b280-8742b498562b",
++      "ts": "2026-12-28T10:35:35.274292339Z",
++      "type": "decision.related",
++      "entity_type": "decision",
++      "entity_id": "3e5df4c9-0225-4757-a780-cac9ae78015a",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "authority": "agent",
++        "decided_by_model": "",
++        "kind": "depends_on",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "session_id": "sess-40efc37c",
++        "spawned_by": "",
++        "title": "Partial refunds as compensating ledger entries",
++        "to": "563290ad-7f53-4686-839b-a7008445c092",
++        "why": "refund design composes with D16"
++      }
++    },
++    {
++      "id": "a45d9e70-739c-4b8a-a4c0-624f22a16a75",
++      "ts": "2026-12-28T10:35:35.339554905Z",
++      "type": "decision.related",
++      "entity_type": "decision",
++      "entity_id": "3e5df4c9-0225-4757-a780-cac9ae78015a",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "authority": "agent",
++        "decided_by_model": "",
++        "kind": "depends_on",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "session_id": "sess-40efc37c",
++        "spawned_by": "",
++        "title": "Partial refunds as compensating ledger entries",
++        "to": "afb4d58c-5a26-4d06-ba16-b7c614e47677",
++        "why": "refund design composes with D17"
++      }
++    },
++    {
++      "id": "071356e9-5d20-4377-9ce8-6178ef83b34b",
++      "ts": "2026-12-28T10:35:35.40320688Z",
++      "type": "decision.related",
++      "entity_type": "decision",
++      "entity_id": "3e5df4c9-0225-4757-a780-cac9ae78015a",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "authority": "agent",
++        "decided_by_model": "",
++        "kind": "depends_on",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "session_id": "sess-40efc37c",
++        "spawned_by": "",
++        "title": "Partial refunds as compensating ledger entries",
++        "to": "4b1f1f97-98b8-477b-b54f-e26905ad6ee6",
++        "why": "refund design composes with D20"
++      }
++    },
++    {
++      "id": "6f842554-e6f4-47c9-bb40-a6d5c8de81ad",
++      "ts": "2026-12-28T10:35:35.473556358Z",
++      "type": "decision.related",
++      "entity_type": "decision",
++      "entity_id": "3e5df4c9-0225-4757-a780-cac9ae78015a",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "authority": "agent",
++        "decided_by_model": "",
++        "kind": "depends_on",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "session_id": "sess-40efc37c",
++        "spawned_by": "",
++        "title": "Partial refunds as compensating ledger entries",
++        "to": "a05a21e1-03b2-4344-a101-8905bfa1384f",
++        "why": "refund design composes with D25"
++      }
++    },
++    {
++      "id": "e93fedb1-3ef8-4b20-96a1-24f01671c7e2",
++      "ts": "2026-12-28T10:35:35.539171655Z",
++      "type": "decision.related",
++      "entity_type": "decision",
++      "entity_id": "3e5df4c9-0225-4757-a780-cac9ae78015a",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "authority": "agent",
++        "decided_by_model": "",
++        "kind": "depends_on",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "session_id": "sess-40efc37c",
++        "spawned_by": "",
++        "title": "Partial refunds as compensating ledger entries",
++        "to": "2cfcd16b-7c8e-4b2f-83a9-7ce40182fd05",
++        "why": "refund design composes with D26"
++      }
++    },
++    {
++      "id": "77db1070-b000-41b1-8589-0b90174acce8",
++      "ts": "2026-12-28T10:35:48.072470135Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-40efc37c",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "path": "internal/domain/domain.go",
++        "session_id": "sess-40efc37c",
++        "source": "hook",
++        "summary": "edited internal/domain/domain.go"
++      }
++    },
++    {
++      "id": "780f1757-b263-423c-ba94-73a7b26c2a9c",
++      "ts": "2026-12-28T10:35:55.056554247Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-40efc37c",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "path": "internal/storage/storage.go",
++        "session_id": "sess-40efc37c",
++        "source": "hook",
++        "summary": "edited internal/storage/storage.go"
++      }
++    },
++    {
++      "id": "ff2e6d85-8be6-4c86-b4a8-d1fe70fdf4f9",
++      "ts": "2026-12-28T10:35:58.943649165Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-40efc37c",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "path": "internal/notify/notify.go",
++        "session_id": "sess-40efc37c",
++        "source": "hook",
++        "summary": "edited internal/notify/notify.go"
++      }
++    },
++    {
++      "id": "aab1ea86-ddd5-4179-9953-8258b7283493",
++      "ts": "2026-12-28T10:36:09.217354456Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-40efc37c",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "path": "internal/billing/billing.go",
++        "session_id": "sess-40efc37c",
++        "source": "hook",
++        "summary": "edited internal/billing/billing.go"
++      }
++    },
++    {
++      "id": "f8f99f02-a6f9-440c-9e0a-2d4085aba58d",
++      "ts": "2026-12-28T10:36:19.16725169Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-40efc37c",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "path": "internal/reports/reports.go",
++        "session_id": "sess-40efc37c",
++        "source": "hook",
++        "summary": "edited internal/reports/reports.go"
++      }
++    },
++    {
++      "id": "cdaadfdc-87f3-41bf-91dd-45d9375c9baa",
++      "ts": "2026-12-28T10:36:30.374180919Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-40efc37c",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "path": "internal/api/api.go",
++        "session_id": "sess-40efc37c",
++        "source": "hook",
++        "summary": "edited internal/api/api.go"
++      }
++    },
++    {
++      "id": "ef2c005d-78df-4395-b80a-332af79a6e14",
++      "ts": "2026-12-28T10:37:13.044354959Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-40efc37c",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "path": "internal/api/refunds_test.go",
++        "session_id": "sess-40efc37c",
++        "source": "hook",
++        "summary": "edited internal/api/refunds_test.go"
++      }
++    },
++    {
++      "id": "67526fac-ad3c-487b-8a83-1ec000787623",
++      "ts": "2026-12-28T10:37:28.073097391Z",
++      "type": "command.run",
++      "entity_type": "session",
++      "entity_id": "sess-40efc37c",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "session_id": "sess-40efc37c",
++        "summary": "go test ./... -count=1, go vet, gofmt: all pass (partial refunds)"
++      }
+     }
+   ]
+ }

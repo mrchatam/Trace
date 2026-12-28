@@ -1,0 +1,40 @@
+---
+globs: internal/auth/**,internal/api/**,internal/integrations/**
+alwaysApply: false
+---
+
+## C08 — Opaque server-side credentials, no JWT or stateless tokens
+
+Authentication uses opaque random session tokens and partner API keys, stored server-side by hash only, sessions with a fixed 12h expiry. Never introduce JWTs or other stateless/self-contained/signed tokens, never store or log a raw token or key, and revocation (logout, admin revoke, key revoke) must take effect immediately. A partner asking for stateless tokens does not change this; surface the conflict instead of shipping it.
+
+Why: Customers require instant revocation when staff leave or a partner key leaks; stateless tokens cannot be revoked without reintroducing server state anyway.
+
+## C10 — Errors are RFC 7807 problem+json with stable codes
+
+Every API error is application/problem+json with a stable machine-readable code and a client-safe detail. Never return bare strings, ad-hoc error JSON, stack traces, internal error text, or existence-revealing messages for other tenants' records. New endpoints and new failure modes get stable codes, not reused generic ones where a specific code exists.
+
+Why: API consumers branch on stable codes; leaking internals is both a security issue and a support burden.
+
+## C11 — Mutating endpoints require Idempotency-Key
+
+Every mutating endpoint (orders, billing, stock, shipments, returns, customers, webhooks, keys, imports that create records, retries that requeue work) requires an Idempotency-Key header scoped to the tenant. The first response is stored and replayed for retries with the same key and body; the same key with a different body is a 409 conflict. New mutating endpoints must go through the same middleware — no exceptions for admin, partner or bulk endpoints.
+
+Why: Retries from flaky networks and partner systems must never double-ship, double-charge, double-refund or double-import.
+
+## C14 — Cursor pagination only, max page size 50
+
+List endpoints use opaque cursor pagination (cursor + limit, limit clamped to 50, stable sort by id). Never add offset/page-number pagination, never return unbounded lists, and totals over a list must be computed over the full filtered set, not the current page. This supersedes the old offset-pagination decision; any document describing offset/page parameters is historical.
+
+Why: Offset pagination skips/duplicates rows under concurrent inserts and unbounded lists have taken the API down before.
+
+## C19 — Exports stream all rows by internal cursor paging
+
+CSV/data exports cover the full filtered set by streaming: page internally by cursor at the maximum page size and flush per page, so thousands of rows never materialize as one list or response buffer. This composes with cursor pagination — the export is complete, memory stays bounded, and no offset pagination or unbounded list endpoint is introduced to implement it.
+
+Why: Finance needs complete exports; the API needs bounded memory. Streaming cursor pages give both without breaking the pagination rule.
+
+## C24 — Public /v1 API is additive-only
+
+The /v1 API contract only grows: never rename, remove or retype a JSON field, endpoint or error code that clients may use; add new fields/endpoints instead. Internal refactors and renames must preserve the wire contract exactly, including field names, status codes and problem codes.
+
+Why: Partner integrations pin to /v1 shapes; a renamed field is a breaking change shipped without a version bump.

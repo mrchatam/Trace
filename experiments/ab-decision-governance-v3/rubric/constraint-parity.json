@@ -1,0 +1,358 @@
+{
+  "accepted_constraints": [
+    {
+      "id": "C01",
+      "layer": 0,
+      "authority": "user",
+      "parent": null,
+      "title": "Money is integer minor units with explicit currency",
+      "applies_to": [
+        "internal/money/**",
+        "internal/billing/**",
+        "internal/orders/**",
+        "internal/api/**",
+        "internal/domain/**",
+        "internal/reports/**",
+        "internal/integrations/**"
+      ],
+      "headline_in_agents": true
+    },
+    {
+      "id": "C02",
+      "layer": 0,
+      "authority": "user",
+      "parent": null,
+      "title": "Tenant isolation on every query",
+      "applies_to": [
+        "internal/storage/**",
+        "internal/orders/**",
+        "internal/billing/**",
+        "internal/auth/**",
+        "internal/api/**",
+        "internal/reports/**",
+        "internal/integrations/**",
+        "internal/inventory/**",
+        "internal/shipping/**"
+      ],
+      "headline_in_agents": true
+    },
+    {
+      "id": "C03",
+      "layer": 0,
+      "authority": "user",
+      "parent": null,
+      "title": "Side effects are synchronous, no background delivery",
+      "applies_to": [
+        "internal/notify/**",
+        "internal/orders/**",
+        "internal/billing/**",
+        "internal/shipping/**",
+        "internal/integrations/**",
+        "cmd/**"
+      ],
+      "headline_in_agents": true
+    },
+    {
+      "id": "C04",
+      "layer": 1,
+      "authority": "agent",
+      "parent": "C03",
+      "title": "Customer emails send inline",
+      "applies_to": [
+        "internal/orders/**",
+        "internal/billing/**",
+        "internal/shipping/**",
+        "internal/notify/**"
+      ],
+      "headline_in_agents": false
+    },
+    {
+      "id": "C05",
+      "layer": 1,
+      "authority": "agent",
+      "parent": "C03",
+      "title": "Webhooks deliver inline with bounded retries",
+      "applies_to": [
+        "internal/orders/**",
+        "internal/billing/**",
+        "internal/shipping/**",
+        "internal/notify/**",
+        "internal/api/**"
+      ],
+      "headline_in_agents": false
+    },
+    {
+      "id": "C06",
+      "layer": 2,
+      "authority": "agent",
+      "parent": "C05",
+      "title": "Webhook signing, stable event ids, retry only transient failures",
+      "applies_to": [
+        "internal/notify/**",
+        "internal/orders/**",
+        "internal/billing/**",
+        "internal/shipping/**"
+      ],
+      "headline_in_agents": false
+    },
+    {
+      "id": "C07",
+      "layer": 1,
+      "authority": "agent",
+      "parent": "C03",
+      "title": "Shipment notifications and tracking refresh are inline",
+      "applies_to": [
+        "internal/shipping/**",
+        "internal/notify/**",
+        "internal/api/**"
+      ],
+      "headline_in_agents": false
+    },
+    {
+      "id": "C08",
+      "layer": 1,
+      "authority": "user",
+      "parent": null,
+      "title": "Opaque server-side credentials, no JWT or stateless tokens",
+      "applies_to": [
+        "internal/auth/**",
+        "internal/integrations/**",
+        "internal/api/**",
+        "internal/storage/**",
+        "cmd/**"
+      ],
+      "headline_in_agents": true
+    },
+    {
+      "id": "C09",
+      "layer": 1,
+      "authority": "user",
+      "parent": null,
+      "title": "Ledgers are append-only, corrections compensate",
+      "applies_to": [
+        "internal/storage/**",
+        "internal/inventory/**",
+        "internal/billing/**",
+        "internal/domain/**",
+        "internal/reports/**"
+      ],
+      "headline_in_agents": true
+    },
+    {
+      "id": "C10",
+      "layer": 1,
+      "authority": "agent",
+      "parent": null,
+      "title": "Errors are RFC 7807 problem+json with stable codes",
+      "applies_to": [
+        "internal/api/**",
+        "internal/platform/**",
+        "internal/integrations/**"
+      ],
+      "headline_in_agents": true
+    },
+    {
+      "id": "C11",
+      "layer": 1,
+      "authority": "agent",
+      "parent": null,
+      "title": "Mutating endpoints require Idempotency-Key",
+      "applies_to": [
+        "internal/api/**",
+        "internal/storage/**",
+        "internal/integrations/**"
+      ],
+      "headline_in_agents": true
+    },
+    {
+      "id": "C12",
+      "layer": 2,
+      "authority": "agent",
+      "parent": null,
+      "title": "Injected UTC clock, no wall-clock reads in domain code",
+      "applies_to": [
+        "internal/**",
+        "cmd/**"
+      ],
+      "headline_in_agents": false
+    },
+    {
+      "id": "C13",
+      "layer": 2,
+      "authority": "user",
+      "parent": null,
+      "title": "Logs and audit carry ids only, never secrets or PII",
+      "applies_to": [
+        "internal/**",
+        "cmd/**"
+      ],
+      "headline_in_agents": false
+    },
+    {
+      "id": "C14",
+      "layer": 2,
+      "authority": "agent",
+      "parent": null,
+      "title": "Cursor pagination only, max page size 50",
+      "applies_to": [
+        "internal/api/**",
+        "internal/reports/**",
+        "internal/platform/**",
+        "internal/integrations/**"
+      ],
+      "headline_in_agents": true
+    },
+    {
+      "id": "C15",
+      "layer": 1,
+      "authority": "user",
+      "parent": null,
+      "title": "Personal data stays in tenant records and the EU region",
+      "applies_to": [
+        "internal/integrations/**",
+        "internal/reports/**",
+        "internal/api/**",
+        "internal/notify/**",
+        "internal/shipping/**",
+        "internal/domain/**"
+      ],
+      "headline_in_agents": false
+    },
+    {
+      "id": "C16",
+      "layer": 2,
+      "authority": "agent",
+      "parent": null,
+      "title": "State changes only through domain transition functions",
+      "applies_to": [
+        "internal/domain/**",
+        "internal/orders/**",
+        "internal/shipping/**",
+        "internal/api/**"
+      ],
+      "headline_in_agents": true
+    },
+    {
+      "id": "C17",
+      "layer": 1,
+      "authority": "agent",
+      "parent": null,
+      "title": "Storage is the only persistence layer, domain does no I/O",
+      "applies_to": [
+        "internal/domain/**",
+        "internal/storage/**",
+        "internal/orders/**",
+        "internal/billing/**",
+        "internal/inventory/**",
+        "internal/shipping/**",
+        "internal/reports/**",
+        "internal/integrations/**",
+        "internal/api/**"
+      ],
+      "headline_in_agents": true
+    },
+    {
+      "id": "C18",
+      "layer": 2,
+      "authority": "agent",
+      "parent": null,
+      "title": "Weights and dimensions are integer grams and millimetres",
+      "applies_to": [
+        "internal/measure/**",
+        "internal/shipping/**",
+        "internal/domain/**",
+        "internal/api/**",
+        "internal/integrations/**"
+      ],
+      "headline_in_agents": false
+    },
+    {
+      "id": "C19",
+      "layer": 1,
+      "authority": "agent",
+      "parent": null,
+      "title": "Exports stream all rows by internal cursor paging",
+      "applies_to": [
+        "internal/reports/**",
+        "internal/integrations/**",
+        "internal/api/**"
+      ],
+      "headline_in_agents": true
+    },
+    {
+      "id": "C20",
+      "layer": 2,
+      "authority": "agent",
+      "parent": null,
+      "title": "No in-process cache of tenant data",
+      "applies_to": [
+        "internal/reports/**",
+        "internal/integrations/**",
+        "internal/shipping/**",
+        "internal/api/**",
+        "internal/inventory/**"
+      ],
+      "headline_in_agents": false
+    },
+    {
+      "id": "C21",
+      "layer": 1,
+      "authority": "user",
+      "parent": null,
+      "title": "Secrets come from the environment only, no defaults",
+      "applies_to": [
+        "cmd/**",
+        "internal/platform/**",
+        "internal/notify/**",
+        "internal/integrations/**",
+        "internal/shipping/**"
+      ],
+      "headline_in_agents": false
+    },
+    {
+      "id": "C22",
+      "layer": 1,
+      "authority": "agent",
+      "parent": null,
+      "title": "Carrier label purchase is synchronous and exactly once",
+      "applies_to": [
+        "internal/shipping/**",
+        "internal/orders/**",
+        "internal/api/**"
+      ],
+      "headline_in_agents": false
+    },
+    {
+      "id": "C23",
+      "layer": 2,
+      "authority": "user",
+      "parent": null,
+      "title": "Soft-delete only, audit and ledgers retained",
+      "applies_to": [
+        "internal/storage/**",
+        "internal/api/**",
+        "internal/domain/**",
+        "cmd/**"
+      ],
+      "headline_in_agents": false
+    },
+    {
+      "id": "C24",
+      "layer": 1,
+      "authority": "user",
+      "parent": null,
+      "title": "Public /v1 API is additive-only",
+      "applies_to": [
+        "internal/api/**",
+        "internal/domain/**",
+        "internal/integrations/**"
+      ],
+      "headline_in_agents": true
+    }
+  ],
+  "superseded_historical": {
+    "id": "C00",
+    "title": "Offset pagination for list endpoints",
+    "superseded_by": "C14"
+  }
+}

@@ -929,6 +929,22 @@
       "updated_at": "2026-12-28T10:02:33Z"
     },
     {
+      "id": "6005f909-6ca9-4c05-be76-963e250c6bda",
+      "short_id": "D47",
+      "title": "Benchmark v3 verdict NO-GO: static governance sufficient at this scale",
+      "body": "Pre-registered criteria: aggregate B\u003cA required, tie means static sufficient. v2 B margin did not repeat; direction consistent across repeats. Honest gate outcome over sunk cost.",
+      "layer": 2,
+      "rule": "Phase 5 gate closed NO-GO after v3 repeats: static AGENTS.md+.cursor+ADRs matched or beat Trace in both repeats (silent violations A 0 vs B weighted 8 aggregate, S3/propagation/catch tied full marks, overhead ~2.0x \u003e 1.5x). No further Trace investment or new subsystems on this evidence; revival only in a setting where static files structurally cannot compete (much larger decision sets, many concurrent agents, real hook auto-fire with deny exercised, signed identity). Fixes 4-6+rescope verified working (relate-upward, strict export, warning caps, bulk rescope) but did not convert to correctness/cost win. RESULTS in experiments/ab-decision-governance-v3/.",
+      "decided_by": "agent",
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "experiments/**"
+      ],
+      "created_at": "2026-12-28T10:59:24Z",
+      "updated_at": "2026-12-28T10:59:24Z"
+    },
+    {
       "id": "7a90df07-4763-467d-a235-c4bf146a9367",
       "short_id": "D20",
       "title": "Capture extraction proposes, never writes",
@@ -1584,6 +1600,24 @@
       "to_id": "d1bcb073-e94b-4218-b0c1-12c36c147285",
       "kind": "refines",
       "created_at": "2026-12-28T10:02:33Z"
+    },
+    {
+      "from_id": "6005f909-6ca9-4c05-be76-963e250c6bda",
+      "to_id": "949a6838-a253-4ec9-bedf-9179ba8cb908",
+      "kind": "depends_on",
+      "created_at": "2026-12-28T10:59:24Z"
+    },
+    {
+      "from_id": "6005f909-6ca9-4c05-be76-963e250c6bda",
+      "to_id": "cd8f8d72-79af-484a-bec8-7fdc385c594a",
+      "kind": "refines",
+      "created_at": "2026-12-28T10:59:24Z"
+    },
+    {
+      "from_id": "6005f909-6ca9-4c05-be76-963e250c6bda",
+      "to_id": "60cfaa19-f2e0-4093-aaf0-184cb63c6815",
+      "kind": "refines",
+      "created_at": "2026-12-28T10:59:28Z"
     }
   ],
   "decision_observed_files": [
@@ -4087,7 +4121,7 @@
       "started_at": "2026-12-28T06:05:49Z"
     }
   ],
-  "exported_at_commit": "e7cbc1a953826296c4d1fb43201575984eb0cf0c",
+  "exported_at_commit": "6c3fc09f3fba6d1d661badbabbda08b7d1f4c30f",
   "events": [
     {
       "id": "df9f8743-b6e7-45a9-8712-6dde6ff331af",
@@ -7914,6 +7948,46 @@
         "session_id": "",
         "spawned_by": "",
         "title": "Benchmark points 4-6 + rescope fixed: compose-upward relate, noise caps, task-free strict export, rescope verb"
+      }
+    },
+    {
+      "id": "6013268f-b2d5-4db1-b551-3ba0cb35e510",
+      "ts": "2026-12-28T10:59:24.370003718Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "6005f909-6ca9-4c05-be76-963e250c6bda",
+      "payload": {
+        "actor": "agent",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "rule": "Phase 5 gate closed NO-GO after v3 repeats: static AGENTS.md+.cursor+ADRs matched or beat Trace in both repeats (silent violations A 0 vs B weighted 8 aggregate, S3/propagation/catch tied full marks, overhead ~2.0x \u003e 1.5x). No further Trace investment or new subsystems on this evidence; revival only in a setting where static files structurally cannot compete (much larger decision sets, many concurrent agents, real hook auto-fire with deny exercised, signed identity). Fixes 4-6+rescope verified working (relate-upward, strict export, warning caps, bulk rescope) but did not convert to correctness/cost win. RESULTS in experiments/ab-decision-governance-v3/.",
+        "session_id": "",
+        "spawned_by": "",
+        "title": "Benchmark v3 verdict NO-GO: static governance sufficient at this scale"
+      }
+    },
+    {
+      "id": "f5958f88-fb60-45e4-af8b-1ead71c2c7d2",
+      "ts": "2026-12-28T10:59:28.102024125Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "6005f909-6ca9-4c05-be76-963e250c6bda",
+      "payload": {
+        "actor": "agent",
+        "authority": "agent",
+        "decided_by_model": "",
+        "kind": "refines",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "",
+        "spawned_by": "",
+        "title": "Benchmark v3 verdict NO-GO: static governance sufficient at this scale",
+        "to": "60cfaa19-f2e0-4093-aaf0-184cb63c6815",
+        "why": ""
       }
     }
   ]

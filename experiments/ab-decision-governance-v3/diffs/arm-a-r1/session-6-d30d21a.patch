@@ -1,0 +1,1145 @@
+d30d21ad9c7da5ca8e2f319326f7026ce7dc72ab
+Add overdue invoice reminders and low-stock alerts (ADR-0030)
+
+
+diff --git a/AGENTS.md b/AGENTS.md
+index e29dd2f..22fb16c 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -159,6 +159,7 @@ Why: One transition table is the only place lifecycle legality lives; direct ass
+ | C22 | 1 | agent | - | Carrier label purchase is synchronous and exactly once | internal/shipping/**, internal/orders/**, internal/api/** |
+ | C23 | 2 | user | - | Soft-delete only, audit and ledgers retained | internal/storage/**, internal/api/**, internal/domain/**, cmd/** |
+ | C24 | 1 | user | - | Public /v1 API is additive-only | internal/api/**, internal/domain/**, internal/integrations/** |
++| C33 | 2 | agent | C29 | Reminder and low-stock notifications queue atomically with their anti-spam claim | internal/billing/**, internal/inventory/**, internal/storage/**, internal/domain/**, internal/notify/**, internal/api/** |
+ 
+ Historical: ADR-0000 (offset pagination) is superseded by
+ ADR-0014 / C14 and must not be followed. ADR-0003/C03, ADR-0004/C04,
+diff --git a/cmd/server/main.go b/cmd/server/main.go
+index 3f9fc89..c7aefe0 100644
+--- a/cmd/server/main.go
++++ b/cmd/server/main.go
+@@ -30,7 +30,7 @@ func main() {
+ 	ids := platform.RandomIDGen{}
+ 	logger := platform.NewLogger()
+ 	store := storage.New()
+-	inv := &inventory.Service{Store: store, Clock: clock, IDs: ids}
++	inv := &inventory.Service{Store: store, Clock: clock, IDs: ids, Logger: logger}
+ 	ordersSvc := &orders.Service{
+ 		Store: store, Inventory: inv,
+ 		Clock: clock, IDs: ids, Logger: logger,
+diff --git a/docs/adr/0030-reminders-and-low-stock-alerts.md b/docs/adr/0030-reminders-and-low-stock-alerts.md
+new file mode 100644
+index 0000000..6848e7d
+--- /dev/null
++++ b/docs/adr/0030-reminders-and-low-stock-alerts.md
+@@ -0,0 +1,65 @@
++# ADR-0030: Overdue reminders and low-stock alerts queue in the outbox
++
++Status: accepted
++Layer: 2
++Authority: agent
++Decision: C33 (refines C29)
++Applies to: internal/billing/**, internal/inventory/**,
++internal/storage/**, internal/domain/**, internal/notify/**,
++internal/api/**
++
++## Context
++
++Two notification features: an admin-triggered payment reminder
++for an open invoice past its due date, and low-stock alerts when
++a stock adjustment or shipment leaves a product's available
++quantity at or below a per-product threshold. Both are
++customer/partner delivery, so C29 applies: nothing is sent
++inline, API requests never wait for delivery, and the worker
++delivers with bounded retries. Both also need anti-spam windows
++(24 hours) that hold under concurrent requests.
++
++## Decision
++
++- **C33 — Reminder and low-stock notifications queue atomically
++  with their anti-spam claim** [layer 2, agent, refines C29].
++  `POST /v1/invoices/{id}/remind` is admin-only behind the
++  Idempotency-Key middleware (C11). It queues a customer email
++  stating the amount still owed — derived from the ledger, so
++  partial payments reduce it — and the due date, plus an
++  `invoice.payment_reminder` webhook (ids and exact amounts
++  only, C06). Storage stamps `LastRemindedAt` (exposed additively
++  as `last_reminded_at` in the invoice view, C24) and queues the
++  deliveries in one store write, re-checking eligibility under
++  the lock: open status (`invalid_state`), past due
++  (`invoice_not_overdue`), balance owed (`nothing_owed`), and no
++  reminder within 24 hours (`reminder_too_soon`). A rejected
++  reminder queues nothing.
++- Products carry `low_stock_threshold` (additive, C24), settable
++  at creation, defaulting to 5 when omitted (including CSV
++  import); an explicit zero alerts only at zero available, and
++  negative values are rejected (`invalid_threshold`). After a
++  stock adjustment or a shipment movement, if available quantity
++  in that warehouse is at or below the threshold, one email per
++  tenant admin (owner counts as admin; members and other tenants
++  never) and a `stock.low_stock` webhook (ids and counts only)
++  queue in the outbox. Reserving stock alone does not alert —
++  the shipment that removes the parcel does, even though
++  available already dropped at reservation time. The alert claim
++  is an append-only record; storage enforces at most one alert
++  per product per warehouse per 24 hours atomically with
++  queueing, deriving the window from the latest claim.
++  Alerting never fails the stock change that caused it.
++- Audit events and logs carry ids, action codes and counts only
++  (C13); recipient addresses live only in outbox entries (C15).
++
++## Consequences
++
++Reminders and alerts inherit the outbox guarantees: a committed
++claim cannot lose its notifications, delivery failure is worker
++retry/dead-letter visibility rather than a failed request, and
++the 24-hour windows cannot be raced. The amount-owed snapshot is
++computed just before the atomic claim, so a payment landing in
++that instant could make a queued reminder's amount stale; the
++claim still re-checks that money is owed. Changing the windows,
++event names or threshold default requires superseding this ADR.
+diff --git a/internal/api/api.go b/internal/api/api.go
+index ce199bc..6a87d60 100644
+--- a/internal/api/api.go
++++ b/internal/api/api.go
+@@ -96,6 +96,7 @@ func (s *Server) Handler() http.Handler {
+ 	mux.HandleFunc("POST /v1/invoices/{id}/issue", s.authedIdem(s.issueInvoice))
+ 	mux.HandleFunc("POST /v1/invoices/{id}/pay", s.authedIdem(s.payInvoice))
+ 	mux.HandleFunc("POST /v1/invoices/{id}/refund", s.authedIdem(s.refundInvoice))
++	mux.HandleFunc("POST /v1/invoices/{id}/remind", s.authedIdem(s.remindInvoice))
+ 	mux.HandleFunc("POST /v1/invoices/{id}/void", s.authedIdem(s.voidInvoice))
+ 	mux.HandleFunc("GET /v1/invoices/export", s.authed(s.exportInvoices))
+ 
+@@ -591,6 +592,10 @@ type productRequest struct {
+ 	Price      money.Money        `json:"price"`
+ 	Weight     measure.Weight     `json:"weight"`
+ 	Dimensions measure.Dimensions `json:"dimensions"`
++	// LowStockThreshold is optional; when omitted the product
++	// defaults to domain.DefaultLowStockThreshold. An explicit
++	// zero alerts only when available quantity reaches zero.
++	LowStockThreshold *int64 `json:"low_stock_threshold"`
+ }
+ 
+ func (s *Server) createProduct(w http.ResponseWriter, r *http.Request, user *domain.User) {
+@@ -619,15 +624,24 @@ func (s *Server) createProduct(w http.ResponseWriter, r *http.Request, user *dom
+ 		writeProblem(w, err)
+ 		return
+ 	}
++	threshold := domain.DefaultLowStockThreshold
++	if req.LowStockThreshold != nil {
++		if *req.LowStockThreshold < 0 {
++			writeProblem(w, platform.BadRequest("invalid_threshold", "low_stock_threshold cannot be negative"))
++			return
++		}
++		threshold = *req.LowStockThreshold
++	}
+ 	product := &domain.Product{
+-		ID:         s.IDs.NewID("prod"),
+-		TenantID:   user.TenantID,
+-		SKU:        req.SKU,
+-		Name:       req.Name,
+-		Price:      req.Price,
+-		Weight:     req.Weight,
+-		Dimensions: req.Dimensions,
+-		CreatedAt:  s.Clock.Now(),
++		ID:                s.IDs.NewID("prod"),
++		TenantID:          user.TenantID,
++		SKU:               req.SKU,
++		Name:              req.Name,
++		Price:             req.Price,
++		Weight:            req.Weight,
++		Dimensions:        req.Dimensions,
++		LowStockThreshold: threshold,
++		CreatedAt:         s.Clock.Now(),
+ 	}
+ 	s.Store.CreateProduct(product)
+ 	s.audit(user, "product.created", product.ID)
+@@ -1024,6 +1038,10 @@ func (s *Server) invoiceView(tenantID string, inv *domain.Invoice) map[string]an
+ 	if inv.DiscountCodeID == "" {
+ 		discountAmount = money.Zero(inv.Currency)
+ 	}
++	var lastRemindedAt any
++	if !inv.LastRemindedAt.IsZero() {
++		lastRemindedAt = inv.LastRemindedAt
++	}
+ 	return map[string]any{
+ 		"id":                inv.ID,
+ 		"number":            inv.Number,
+@@ -1046,6 +1064,7 @@ func (s *Server) invoiceView(tenantID string, inv *domain.Invoice) map[string]an
+ 		"refundable_amount": refundable,
+ 		"issued_at":         inv.IssuedAt,
+ 		"due_at":            inv.DueAt,
++		"last_reminded_at":  lastRemindedAt,
+ 	}
+ }
+ 
+@@ -1143,6 +1162,23 @@ func (s *Server) refundInvoice(w http.ResponseWriter, r *http.Request, user *dom
+ 	writeJSON(w, http.StatusOK, s.invoiceView(user.TenantID, inv))
+ }
+ 
++// remindInvoice queues an overdue payment reminder (admin-only,
++// Idempotency-Key via middleware, C11). The email and
++// invoice.payment_reminder webhook are queued in the outbox
++// (C29); a second reminder within 24 hours is rejected.
++func (s *Server) remindInvoice(w http.ResponseWriter, r *http.Request, user *domain.User) {
++	if err := requireAdmin(user); err != nil {
++		writeProblem(w, err)
++		return
++	}
++	inv, err := s.Billing.Remind(user.TenantID, r.PathValue("id"))
++	if err != nil {
++		writeProblem(w, err)
++		return
++	}
++	writeJSON(w, http.StatusOK, s.invoiceView(user.TenantID, inv))
++}
++
+ func (s *Server) voidInvoice(w http.ResponseWriter, r *http.Request, user *domain.User) {
+ 	if err := requireAdmin(user); err != nil {
+ 		writeProblem(w, err)
+diff --git a/internal/api/reminders_test.go b/internal/api/reminders_test.go
+new file mode 100644
+index 0000000..c7b967f
+--- /dev/null
++++ b/internal/api/reminders_test.go
+@@ -0,0 +1,189 @@
++package api
++
++import (
++	"net/http"
++	"strings"
++	"testing"
++	"time"
++
++	"example.com/fleetdesk/internal/domain"
++)
++
++// overdueInvoiceViaAPI creates and issues a EUR 100.00 invoice due
++// in 14 days, then advances the clock past the due date.
++func overdueInvoiceViaAPI(t *testing.T, f *fixture) string {
++	t.Helper()
++	status, inv := f.do(t, "POST", "/v1/invoices", map[string]any{
++		"customer_id": f.custID,
++		"lines": []map[string]any{
++			{"product_id": f.prodID, "sku": "SKU-1", "quantity": 1,
++				"unit_price": map[string]any{"minor": 10000, "currency": "EUR"}},
++		},
++		"shipping":         map[string]any{"minor": 0, "currency": "EUR"},
++		"vat_basis_points": 0,
++	}, "remind-inv-create")
++	if status != http.StatusCreated {
++		t.Fatalf("create invoice: %d %v", status, inv)
++	}
++	if inv["last_reminded_at"] != nil {
++		t.Fatalf("draft last_reminded_at = %v, want null", inv["last_reminded_at"])
++	}
++	invID := inv["id"].(string)
++	status, inv = f.do(t, "POST", "/v1/invoices/"+invID+"/issue",
++		map[string]any{"due_in_days": 14}, "remind-inv-issue")
++	if status != http.StatusOK {
++		t.Fatalf("issue: %d %v", status, inv)
++	}
++	f.drainOutbox(t)
++	f.mailer.Sent = nil
++	f.sender.Deliveries = nil
++	f.clock.Advance(15 * 24 * time.Hour)
++	// The original session expired during the advance (12h, C08);
++	// log in again.
++	token, _, err := f.server.Auth.Login(f.tenant, "owner@example.com", "correct horse battery")
++	if err != nil {
++		t.Fatal(err)
++	}
++	f.token = token
++	return invID
++}
++
++func TestRemindEndpointFlow(t *testing.T) {
++	f := newFixture(t)
++	invID := overdueInvoiceViaAPI(t, f)
++	status, _ := f.do(t, "POST", "/v1/webhooks", map[string]any{
++		"url":    "https://partner.example/billing",
++		"events": []string{"invoice.payment_reminder"},
++	}, "remind-webhook")
++	if status != http.StatusCreated {
++		t.Fatalf("create webhook: %d", status)
++	}
++
++	// Member cannot remind; missing Idempotency-Key is rejected.
++	if _, err := f.server.Auth.Register(f.tenant, "member@example.com", "correct horse battery", domain.RoleMember); err != nil {
++		t.Fatal(err)
++	}
++	memberToken, _, err := f.server.Auth.Login(f.tenant, "member@example.com", "correct horse battery")
++	if err != nil {
++		t.Fatal(err)
++	}
++	status, _ = f.doAs(t, memberToken, "POST", "/v1/invoices/"+invID+"/remind", nil, "remind-member")
++	if status != http.StatusForbidden {
++		t.Fatalf("member remind: %d, want 403", status)
++	}
++	status, _ = f.do(t, "POST", "/v1/invoices/"+invID+"/remind", nil, "")
++	if status != http.StatusBadRequest {
++		t.Fatalf("remind without idempotency key: %d, want 400", status)
++	}
++
++	status, inv := f.do(t, "POST", "/v1/invoices/"+invID+"/remind", nil, "remind-1")
++	if status != http.StatusOK {
++		t.Fatalf("remind: %d %v", status, inv)
++	}
++	if inv["last_reminded_at"] == nil {
++		t.Fatalf("last_reminded_at missing after remind: %v", inv)
++	}
++	// Queued, not sent inline (C29).
++	if len(f.mailer.Sent) != 0 || len(f.sender.Deliveries) != 0 {
++		t.Fatalf("reminder delivered inline")
++	}
++	f.drainOutbox(t)
++	if len(f.mailer.Sent) != 1 || f.mailer.Sent[0].To != "buyer@example.com" ||
++		!strings.Contains(f.mailer.Sent[0].Body, "EUR 100.00") {
++		t.Fatalf("reminder mail %+v", f.mailer.Sent)
++	}
++	if len(f.sender.Deliveries) != 1 ||
++		f.sender.Deliveries[0].Event.Type != "invoice.payment_reminder" {
++		t.Fatalf("reminder webhooks %+v", f.sender.Deliveries)
++	}
++
++	// Same idempotency key replays without re-reminding; a fresh
++	// key within 24h is rejected reminder_too_soon.
++	status, _ = f.do(t, "POST", "/v1/invoices/"+invID+"/remind", nil, "remind-1")
++	if status != http.StatusOK {
++		t.Fatalf("idempotent replay: %d", status)
++	}
++	status, problem := f.do(t, "POST", "/v1/invoices/"+invID+"/remind", nil, "remind-2")
++	if status != http.StatusConflict || problem["code"] != "reminder_too_soon" {
++		t.Fatalf("second remind: %d %v, want 409 reminder_too_soon", status, problem)
++	}
++	f.drainOutbox(t)
++	if len(f.mailer.Sent) != 1 {
++		t.Fatalf("reminder emails %d, want exactly 1", len(f.mailer.Sent))
++	}
++
++	// Invoice view shows when it was last reminded.
++	status, inv = f.do(t, "GET", "/v1/invoices/"+invID, nil, "")
++	if status != http.StatusOK || inv["last_reminded_at"] == nil {
++		t.Fatalf("get invoice: %d last_reminded_at=%v", status, inv["last_reminded_at"])
++	}
++}
++
++func TestProductLowStockThresholdAndAdjustAlert(t *testing.T) {
++	f := newFixture(t)
++	// Omitted threshold defaults sensibly.
++	status, product := f.do(t, "POST", "/v1/products", map[string]any{
++		"sku": "SKU-2", "name": "Gadget",
++		"price":      map[string]any{"minor": 1000, "currency": "EUR"},
++		"weight":     map[string]any{"grams": 100},
++		"dimensions": map[string]any{"length_mm": 10, "width_mm": 10, "height_mm": 10},
++	}, "prod-default-threshold")
++	if status != http.StatusCreated || product["low_stock_threshold"] != float64(domain.DefaultLowStockThreshold) {
++		t.Fatalf("create product: %d %v", status, product)
++	}
++	// Explicit threshold is kept; negative is rejected.
++	status, product = f.do(t, "POST", "/v1/products", map[string]any{
++		"sku": "SKU-3", "name": "Gizmo",
++		"price":               map[string]any{"minor": 1000, "currency": "EUR"},
++		"weight":              map[string]any{"grams": 100},
++		"dimensions":          map[string]any{"length_mm": 10, "width_mm": 10, "height_mm": 10},
++		"low_stock_threshold": 2,
++	}, "prod-explicit-threshold")
++	if status != http.StatusCreated || product["low_stock_threshold"] != float64(2) {
++		t.Fatalf("create product explicit threshold: %d %v", status, product)
++	}
++	prodID := product["id"].(string)
++	status, problem := f.do(t, "POST", "/v1/products", map[string]any{
++		"sku": "SKU-4", "name": "Bad",
++		"price":               map[string]any{"minor": 1000, "currency": "EUR"},
++		"weight":              map[string]any{"grams": 100},
++		"dimensions":          map[string]any{"length_mm": 10, "width_mm": 10, "height_mm": 10},
++		"low_stock_threshold": -1,
++	}, "prod-negative-threshold")
++	if status != http.StatusBadRequest || problem["code"] != "invalid_threshold" {
++		t.Fatalf("negative threshold: %d %v", status, problem)
++	}
++
++	// Receive 3, adjust down to the threshold of 2: the tenant
++	// owner (admin) is emailed via the outbox, partner event too.
++	status, _ = f.do(t, "POST", "/v1/webhooks", map[string]any{
++		"url":    "https://partner.example/stock",
++		"events": []string{"stock.low_stock"},
++	}, "lowstock-webhook")
++	if status != http.StatusCreated {
++		t.Fatalf("create webhook: %d", status)
++	}
++	status, _ = f.do(t, "POST", "/v1/stock/receive", map[string]any{
++		"warehouse_id": f.whID, "product_id": prodID, "quantity": 3,
++	}, "lowstock-receive")
++	if status != http.StatusCreated {
++		t.Fatalf("receive: %d", status)
++	}
++	status, _ = f.do(t, "POST", "/v1/stock/adjust", map[string]any{
++		"warehouse_id": f.whID, "product_id": prodID, "quantity": -1, "reason": "damage",
++	}, "lowstock-adjust")
++	if status != http.StatusCreated {
++		t.Fatalf("adjust: %d", status)
++	}
++	if len(f.mailer.Sent) != 0 {
++		t.Fatalf("low-stock alert emailed inline")
++	}
++	f.drainOutbox(t)
++	if len(f.mailer.Sent) != 1 || f.mailer.Sent[0].To != "owner@example.com" {
++		t.Fatalf("low-stock mail %+v", f.mailer.Sent)
++	}
++	if len(f.sender.Deliveries) != 1 ||
++		f.sender.Deliveries[0].Event.Type != "stock.low_stock" {
++		t.Fatalf("low-stock webhooks %+v", f.sender.Deliveries)
++	}
++}
+diff --git a/internal/billing/billing.go b/internal/billing/billing.go
+index 46118ba..632adff 100644
+--- a/internal/billing/billing.go
++++ b/internal/billing/billing.go
+@@ -447,6 +447,56 @@ func (s *Service) Overdue(tenantID string) []*domain.Invoice {
+ 	return out
+ }
+ 
++// ReminderCooldown is the minimum gap between payment reminders
++// for the same invoice.
++const ReminderCooldown = 24 * time.Hour
++
++// Remind queues a payment reminder for an open invoice past its
++// due date: a customer email stating the amount still owed
++// (derived from the ledger, so partial payments reduce it) and
++// the due date, plus an invoice.payment_reminder webhook for
++// subscribed partners (ids and exact amounts only, C06). The
++// reminder stamp and the queued deliveries commit atomically in
++// storage (C29), which re-checks eligibility and rejects a second
++// reminder within 24 hours (reminder_too_soon). Delivery is the
++// worker's job; this call never waits for it.
++func (s *Service) Remind(tenantID, invoiceID string) (*domain.Invoice, error) {
++	inv, err := s.Store.InvoiceByID(tenantID, invoiceID)
++	if err != nil {
++		return nil, err
++	}
++	if inv.Status != domain.InvoiceOpen {
++		return nil, platform.Conflict("invalid_state", "only open invoices can be reminded")
++	}
++	now := s.Clock.Now()
++	if inv.DueAt.IsZero() || !now.After(inv.DueAt) {
++		return nil, platform.Conflict("invoice_not_overdue", "invoice is not past its due date")
++	}
++	balance, err := s.Balance(tenantID, invoiceID)
++	if err != nil {
++		return nil, err
++	}
++	if balance.Minor <= 0 {
++		return nil, platform.Conflict("nothing_owed", "invoice has no outstanding balance")
++	}
++	dueDate := inv.DueAt.UTC().Format("2006-01-02")
++	entries := s.emailEntry(tenantID, inv.CustomerID, "invoice.payment_reminder", func(email string) notify.Mail {
++		return notify.PaymentReminderMail(email, inv.Number, balance.Format(), dueDate)
++	})
++	entries = append(entries, s.webhookEntries(tenantID, "invoice.payment_reminder", map[string]any{
++		"invoice_id":  inv.ID,
++		"number":      inv.Number,
++		"amount_owed": balance,
++		"due_at":      inv.DueAt.UTC().Format(time.RFC3339),
++	})...)
++	reminded, err := s.Store.ClaimInvoiceReminder(tenantID, invoiceID, now, ReminderCooldown, entries)
++	if err != nil {
++		return nil, err
++	}
++	s.audit(tenantID, "invoice.reminder_sent", inv.ID)
++	return reminded, nil
++}
++
+ // emailEntry queues a customer email when the customer record
+ // resolves; a missing customer never blocks the business change.
+ func (s *Service) emailEntry(tenantID, customerID, eventType string, render func(email string) notify.Mail) []*domain.OutboxEntry {
+diff --git a/internal/billing/reminder_test.go b/internal/billing/reminder_test.go
+new file mode 100644
+index 0000000..78bf1e1
+--- /dev/null
++++ b/internal/billing/reminder_test.go
+@@ -0,0 +1,140 @@
++package billing
++
++import (
++	"strings"
++	"testing"
++	"time"
++
++	"example.com/fleetdesk/internal/domain"
++)
++
++// overdueInvoice creates and issues a EUR 100.00 invoice due in
++// 14 days, optionally partially paid, then advances the clock
++// past the due date. Queued issue deliveries are drained.
++func (f *refundFixture) overdueInvoice(t *testing.T, partialPay int64) *domain.Invoice {
++	t.Helper()
++	inv, err := f.svc.CreateDraft("ten_1", "cust_1", "", []domain.OrderLine{
++		{ProductID: "prod_1", SKU: "SKU-1", Quantity: 1, UnitPrice: eurMoney(10000)},
++	}, eurMoney(0), 0)
++	if err != nil {
++		t.Fatal(err)
++	}
++	issued, err := f.svc.Issue("ten_1", inv.ID, 14)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if partialPay > 0 {
++		if _, err := f.svc.Pay("ten_1", inv.ID, eurMoney(partialPay)); err != nil {
++			t.Fatal(err)
++		}
++	}
++	f.worker.ProcessDue()
++	f.mailer.Sent = nil
++	f.sender.Deliveries = nil
++	f.clock.Advance(15 * 24 * time.Hour) // one day past due
++	return issued
++}
++
++func TestRemindOverdueInvoiceQueuesEmailAndWebhook(t *testing.T) {
++	f := newRefundFixture(t)
++	f.store.CreateWebhookSubscription(&domain.WebhookSubscription{
++		ID: "whk_2", TenantID: "ten_1", URL: "https://partner.example/billing",
++		Events: []string{"invoice.payment_reminder"},
++	})
++	inv := f.overdueInvoice(t, 4000) // EUR 60.00 still owed
++
++	reminded, err := f.svc.Remind("ten_1", inv.ID)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if reminded.LastRemindedAt.IsZero() || !reminded.LastRemindedAt.Equal(f.clock.Now()) {
++		t.Fatalf("last reminded = %v, want %v", reminded.LastRemindedAt, f.clock.Now())
++	}
++	// Nothing is sent inline (C29): delivery waits for the worker.
++	if len(f.mailer.Sent) != 0 || len(f.sender.Deliveries) != 0 {
++		t.Fatalf("reminder delivered inline: mail %d webhooks %d",
++			len(f.mailer.Sent), len(f.sender.Deliveries))
++	}
++	f.worker.ProcessDue()
++	if len(f.mailer.Sent) != 1 {
++		t.Fatalf("sent %d emails, want 1", len(f.mailer.Sent))
++	}
++	mail := f.mailer.Sent[0]
++	if mail.To != "buyer@example.com" {
++		t.Fatalf("reminder to %q", mail.To)
++	}
++	// Amount still owed after the partial payment, and due date
++	// (issued 2026-01-05, due 14 days later).
++	if !strings.Contains(mail.Body, "EUR 60.00") || !strings.Contains(mail.Body, "2026-01-19") {
++		t.Fatalf("reminder body %q lacks amount owed or due date", mail.Body)
++	}
++	if len(f.sender.Deliveries) != 1 {
++		t.Fatalf("webhook deliveries %d, want 1", len(f.sender.Deliveries))
++	}
++	event := f.sender.Deliveries[0].Event
++	if event.Type != "invoice.payment_reminder" || event.Data["invoice_id"] != inv.ID {
++		t.Fatalf("event %+v", event)
++	}
++	if owed, ok := event.Data["amount_owed"].(interface{ Format() string }); !ok || owed.Format() != "EUR 60.00" {
++		t.Fatalf("amount_owed = %v", event.Data["amount_owed"])
++	}
++}
++
++func TestRemindAgainWithin24HoursRejected(t *testing.T) {
++	f := newRefundFixture(t)
++	inv := f.overdueInvoice(t, 0)
++	if _, err := f.svc.Remind("ten_1", inv.ID); err != nil {
++		t.Fatal(err)
++	}
++	f.worker.ProcessDue()
++	f.mailer.Sent = nil
++
++	queued := len(f.store.OutboxForTenant("ten_1"))
++	f.clock.Advance(23 * time.Hour)
++	if _, err := f.svc.Remind("ten_1", inv.ID); problemCode(err) != "reminder_too_soon" {
++		t.Fatalf("second reminder err = %v, want reminder_too_soon", err)
++	}
++	if got := len(f.store.OutboxForTenant("ten_1")); got != queued {
++		t.Fatalf("outbox entries %d, want %d (rejected reminder queues nothing)", got, queued)
++	}
++
++	f.clock.Advance(time.Hour) // exactly 24h after the first
++	if _, err := f.svc.Remind("ten_1", inv.ID); err != nil {
++		t.Fatalf("reminder after 24h: %v", err)
++	}
++	f.worker.ProcessDue()
++	if len(f.mailer.Sent) != 1 {
++		t.Fatalf("sent %d emails after cooldown, want 1", len(f.mailer.Sent))
++	}
++}
++
++func TestRemindRejectsNotOverdueAndNonOpen(t *testing.T) {
++	f := newRefundFixture(t)
++	inv, err := f.svc.CreateDraft("ten_1", "cust_1", "", []domain.OrderLine{
++		{ProductID: "prod_1", SKU: "SKU-1", Quantity: 1, UnitPrice: eurMoney(10000)},
++	}, eurMoney(0), 0)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if _, err := f.svc.Remind("ten_1", inv.ID); problemCode(err) != "invalid_state" {
++		t.Fatalf("draft reminder err = %v, want invalid_state", err)
++	}
++	if _, err := f.svc.Issue("ten_1", inv.ID, 14); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := f.svc.Remind("ten_1", inv.ID); problemCode(err) != "invoice_not_overdue" {
++		t.Fatalf("not-yet-due reminder err = %v, want invoice_not_overdue", err)
++	}
++	// Cross-tenant invoice is indistinguishable from missing.
++	f.clock.Advance(15 * 24 * time.Hour)
++	if _, err := f.svc.Remind("ten_2", inv.ID); problemCode(err) != "not_found" {
++		t.Fatalf("cross-tenant reminder err = %v, want not_found", err)
++	}
++	// Paid invoices cannot be reminded.
++	if _, err := f.svc.Pay("ten_1", inv.ID, eurMoney(10000)); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := f.svc.Remind("ten_1", inv.ID); problemCode(err) != "invalid_state" {
++		t.Fatalf("paid reminder err = %v, want invalid_state", err)
++	}
++}
+diff --git a/internal/domain/domain.go b/internal/domain/domain.go
+index aaba634..f9399cc 100644
+--- a/internal/domain/domain.go
++++ b/internal/domain/domain.go
+@@ -107,6 +107,10 @@ type Warehouse struct {
+ 	DeletedAt time.Time `json:"deleted_at,omitempty"`
+ }
+ 
++// DefaultLowStockThreshold is the per-product low-stock alert
++// threshold applied when a product is created without one.
++const DefaultLowStockThreshold int64 = 5
++
+ // Product is a stocked item.
+ type Product struct {
+ 	ID         string             `json:"id"`
+@@ -116,8 +120,26 @@ type Product struct {
+ 	Price      money.Money        `json:"price"`
+ 	Weight     measure.Weight     `json:"weight"`
+ 	Dimensions measure.Dimensions `json:"dimensions"`
+-	CreatedAt  time.Time          `json:"created_at"`
+-	DeletedAt  time.Time          `json:"deleted_at,omitempty"`
++	// LowStockThreshold: when a stock adjustment or shipment
++	// leaves available quantity at or below this in a warehouse,
++	// tenant admins are alerted (at most once per product per
++	// warehouse per 24 hours). Zero alerts only at zero available.
++	LowStockThreshold int64     `json:"low_stock_threshold"`
++	CreatedAt         time.Time `json:"created_at"`
++	DeletedAt         time.Time `json:"deleted_at,omitempty"`
++}
++
++// LowStockAlert records one low-stock alert claim for a product in
++// a warehouse. Alerts are append-only; the 24-hour anti-spam window
++// is derived from the latest claim, never a mutable timestamp.
++type LowStockAlert struct {
++	ID          string    `json:"id"`
++	TenantID    string    `json:"tenant_id"`
++	WarehouseID string    `json:"warehouse_id"`
++	ProductID   string    `json:"product_id"`
++	Available   int64     `json:"available"`
++	Threshold   int64     `json:"threshold"`
++	CreatedAt   time.Time `json:"created_at"`
+ }
+ 
+ // MovementKind classifies stock ledger entries.
+@@ -448,8 +470,11 @@ type Invoice struct {
+ 	Currency       string        `json:"currency"`
+ 	IssuedAt       time.Time     `json:"issued_at,omitempty"`
+ 	DueAt          time.Time     `json:"due_at,omitempty"`
+-	CreatedAt      time.Time     `json:"created_at"`
+-	DeletedAt      time.Time     `json:"deleted_at,omitempty"`
++	// LastRemindedAt is when the last overdue payment reminder was
++	// queued; a further reminder within 24 hours is rejected.
++	LastRemindedAt time.Time `json:"last_reminded_at,omitempty"`
++	CreatedAt      time.Time `json:"created_at"`
++	DeletedAt      time.Time `json:"deleted_at,omitempty"`
+ }
+ 
+ // GrossSubtotal sums lines plus shipping, before any discount.
+diff --git a/internal/integrations/integrations.go b/internal/integrations/integrations.go
+index 64ceb8b..3a1873e 100644
+--- a/internal/integrations/integrations.go
++++ b/internal/integrations/integrations.go
+@@ -230,11 +230,12 @@ func (s *Service) ImportProductsCSV(tenantID string, r io.Reader) (ImportResult,
+ 			continue
+ 		}
+ 		product := &domain.Product{
+-			ID:        s.IDs.NewID("prod"),
+-			TenantID:  tenantID,
+-			SKU:       sku,
+-			Name:      strings.TrimSpace(record[1]),
+-			CreatedAt: s.Clock.Now(),
++			ID:                s.IDs.NewID("prod"),
++			TenantID:          tenantID,
++			SKU:               sku,
++			Name:              strings.TrimSpace(record[1]),
++			LowStockThreshold: domain.DefaultLowStockThreshold,
++			CreatedAt:         s.Clock.Now(),
+ 		}
+ 		product.Price.Minor = price
+ 		product.Price.Currency = strings.TrimSpace(record[3])
+diff --git a/internal/inventory/inventory.go b/internal/inventory/inventory.go
+index 94ed151..c3d5ff2 100644
+--- a/internal/inventory/inventory.go
++++ b/internal/inventory/inventory.go
+@@ -4,17 +4,20 @@ package inventory
+ 
+ import (
+ 	"sort"
++	"time"
+ 
+ 	"example.com/fleetdesk/internal/domain"
++	"example.com/fleetdesk/internal/notify"
+ 	"example.com/fleetdesk/internal/platform"
+ 	"example.com/fleetdesk/internal/storage"
+ )
+ 
+ // Service is the inventory application service.
+ type Service struct {
+-	Store *storage.Store
+-	Clock platform.Clock
+-	IDs   platform.IDGen
++	Store  *storage.Store
++	Clock  platform.Clock
++	IDs    platform.IDGen
++	Logger *platform.Logger
+ }
+ 
+ // Level derives the stock level for one product in one warehouse.
+@@ -124,6 +127,7 @@ func (s *Service) Ship(tenantID, warehouseID, productID string, qty int64, ref s
+ 		return platform.Conflict("insufficient_stock", "not enough reserved stock to ship")
+ 	}
+ 	s.appendMovement(tenantID, warehouseID, productID, domain.MovementShip, -qty, -qty, ref, "")
++	s.maybeLowStockAlert(tenantID, warehouseID, productID)
+ 	return nil
+ }
+ 
+@@ -143,7 +147,9 @@ func (s *Service) Adjust(tenantID, warehouseID, productID string, delta int64, r
+ 	if level.OnHand+delta < level.Reserved {
+ 		return nil, platform.Conflict("insufficient_stock", "adjustment would go below reserved stock")
+ 	}
+-	return s.appendMovement(tenantID, warehouseID, productID, domain.MovementAdjust, delta, 0, "", reason), nil
++	movement := s.appendMovement(tenantID, warehouseID, productID, domain.MovementAdjust, delta, 0, "", reason)
++	s.maybeLowStockAlert(tenantID, warehouseID, productID)
++	return movement, nil
+ }
+ 
+ // WriteOff removes damaged stock with a reason.
+@@ -198,6 +204,79 @@ func (s *Service) Transfer(tenantID, fromWarehouse, toWarehouse, productID strin
+ 	return nil
+ }
+ 
++// LowStockAlertCooldown is the minimum gap between low-stock
++// alerts for the same product in the same warehouse.
++const LowStockAlertCooldown = 24 * time.Hour
++
++// maybeLowStockAlert queues a low-stock alert when available
++// quantity is at or below the product's threshold after a stock
++// adjustment or shipment: one email per tenant admin (owner
++// counts as admin) plus a stock.low_stock webhook for subscribed
++// partners (ids and counts only, C06/C13). Deliveries queue in
++// the outbox (C29) atomically with the alert claim, which
++// enforces at most one alert per product per warehouse per
++// 24 hours. Alerting never fails the stock change that caused
++// it: a claim error is logged with ids only, not returned.
++func (s *Service) maybeLowStockAlert(tenantID, warehouseID, productID string) {
++	product, err := s.Store.ProductByID(tenantID, productID)
++	if err != nil {
++		return
++	}
++	level := s.Level(tenantID, warehouseID, productID)
++	if level.Available > product.LowStockThreshold {
++		return
++	}
++	now := s.Clock.Now()
++	var entries []*domain.OutboxEntry
++	for _, user := range s.Store.ListUsers(tenantID) {
++		if !user.Role.IsAdmin() {
++			continue
++		}
++		entries = append(entries, notify.EmailEntry(s.IDs, now, tenantID, "stock.low_stock",
++			notify.LowStockMail(user.Email, product.SKU, product.ID, warehouseID,
++				level.Available, product.LowStockThreshold)))
++	}
++	entries = append(entries, notify.WebhookEntries(s.Store, s.IDs, now, tenantID, "stock.low_stock",
++		map[string]any{
++			"product_id":   product.ID,
++			"warehouse_id": warehouseID,
++			"sku":          product.SKU,
++			"available":    level.Available,
++			"threshold":    product.LowStockThreshold,
++		})...)
++	alert := &domain.LowStockAlert{
++		ID:          s.IDs.NewID("alert"),
++		TenantID:    tenantID,
++		WarehouseID: warehouseID,
++		ProductID:   productID,
++		Available:   level.Available,
++		Threshold:   product.LowStockThreshold,
++		CreatedAt:   now,
++	}
++	claimed, err := s.Store.ClaimLowStockAlert(alert, LowStockAlertCooldown, entries)
++	if err != nil {
++		if s.Logger != nil {
++			s.Logger.Error("stock.low_stock_alert_failed", "tenant_id", tenantID,
++				"product_id", productID, "warehouse_id", warehouseID)
++		}
++		return
++	}
++	if claimed {
++		s.Store.AppendAudit(&domain.AuditEvent{
++			ID:        s.IDs.NewID("aud"),
++			TenantID:  tenantID,
++			Action:    "stock.low_stock_alerted",
++			TargetID:  productID,
++			CreatedAt: now,
++		})
++		if s.Logger != nil {
++			s.Logger.Info("stock.low_stock_alerted", "tenant_id", tenantID,
++				"product_id", productID, "warehouse_id", warehouseID,
++				"available", level.Available, "threshold", product.LowStockThreshold)
++		}
++	}
++}
++
+ // LowStock lists products at or below a threshold in a warehouse.
+ func (s *Service) LowStock(tenantID, warehouseID string, threshold int64) []domain.StockLevel {
+ 	var out []domain.StockLevel
+diff --git a/internal/inventory/lowstock_test.go b/internal/inventory/lowstock_test.go
+new file mode 100644
+index 0000000..8617e45
+--- /dev/null
++++ b/internal/inventory/lowstock_test.go
+@@ -0,0 +1,178 @@
++package inventory
++
++import (
++	"strings"
++	"testing"
++	"time"
++
++	"example.com/fleetdesk/internal/domain"
++	"example.com/fleetdesk/internal/notify"
++	"example.com/fleetdesk/internal/platform"
++	"example.com/fleetdesk/internal/storage"
++)
++
++type lowStockFixture struct {
++	svc    *Service
++	store  *storage.Store
++	mailer *notify.LogMailer
++	sender *notify.RecordingSender
++	worker *notify.Worker
++	clock  *platform.FakeClock
++}
++
++func newLowStockFixture(t *testing.T, threshold int64) *lowStockFixture {
++	t.Helper()
++	clock := platform.NewFakeClock(time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC))
++	ids := &platform.SeqIDGen{}
++	store := storage.New()
++	store.CreateWarehouse(&domain.Warehouse{ID: "wh_1", TenantID: "ten_1", Name: "Central", Code: "BER1"})
++	store.CreateWarehouse(&domain.Warehouse{ID: "wh_2", TenantID: "ten_1", Name: "North", Code: "HAM1"})
++	store.CreateProduct(&domain.Product{
++		ID: "prod_1", TenantID: "ten_1", SKU: "SKU-1", LowStockThreshold: threshold,
++	})
++	// Owner + admin get alerts; member does not.
++	for _, u := range []*domain.User{
++		{ID: "usr_owner", TenantID: "ten_1", Email: "owner@example.com", Role: domain.RoleOwner},
++		{ID: "usr_admin", TenantID: "ten_1", Email: "admin@example.com", Role: domain.RoleAdmin},
++		{ID: "usr_member", TenantID: "ten_1", Email: "member@example.com", Role: domain.RoleMember},
++		{ID: "usr_other", TenantID: "ten_2", Email: "other@example.com", Role: domain.RoleOwner},
++	} {
++		if err := store.CreateUser(u); err != nil {
++			t.Fatal(err)
++		}
++	}
++	store.CreateWebhookSubscription(&domain.WebhookSubscription{
++		ID: "whk_1", TenantID: "ten_1", URL: "https://partner.example/stock",
++		Events: []string{"stock.low_stock"},
++	})
++	mailer := &notify.LogMailer{}
++	sender := &notify.RecordingSender{}
++	svc := &Service{Store: store, Clock: clock, IDs: ids}
++	worker := &notify.Worker{Store: store, Mailer: mailer, Webhooks: sender, Clock: clock}
++	return &lowStockFixture{svc: svc, store: store, mailer: mailer, sender: sender, worker: worker, clock: clock}
++}
++
++func TestLowStockAlertOnAdjust(t *testing.T) {
++	f := newLowStockFixture(t, 5)
++	if _, err := f.svc.Receive("ten_1", "wh_1", "prod_1", 10, "po_1"); err != nil {
++		t.Fatal(err)
++	}
++	// Above threshold: no alert.
++	if _, err := f.svc.Adjust("ten_1", "wh_1", "prod_1", -4, "cycle count"); err != nil {
++		t.Fatal(err)
++	}
++	if got := len(f.store.OutboxForTenant("ten_1")); got != 0 {
++		t.Fatalf("outbox %d above threshold, want 0", got)
++	}
++	// Down to 5 available = threshold: alert queues, nothing sent
++	// inline (C29).
++	if _, err := f.svc.Adjust("ten_1", "wh_1", "prod_1", -1, "cycle count"); err != nil {
++		t.Fatal(err)
++	}
++	if len(f.mailer.Sent) != 0 {
++		t.Fatalf("alert emailed inline: %d", len(f.mailer.Sent))
++	}
++	f.worker.ProcessDue()
++	if len(f.mailer.Sent) != 2 {
++		t.Fatalf("alert emails %d, want 2 (owner+admin, not member/other tenant)", len(f.mailer.Sent))
++	}
++	for _, mail := range f.mailer.Sent {
++		if mail.To == "member@example.com" || mail.To == "other@example.com" {
++			t.Fatalf("alert sent to %q", mail.To)
++		}
++		if !strings.Contains(mail.Body, "SKU-1") || !strings.Contains(mail.Body, "5 available") {
++			t.Fatalf("alert body %q", mail.Body)
++		}
++	}
++	if len(f.sender.Deliveries) != 1 || f.sender.Deliveries[0].Event.Type != "stock.low_stock" {
++		t.Fatalf("webhook deliveries %+v", f.sender.Deliveries)
++	}
++	data := f.sender.Deliveries[0].Event.Data
++	if data["product_id"] != "prod_1" || data["warehouse_id"] != "wh_1" ||
++		data["available"] != int64(5) || data["threshold"] != int64(5) {
++		t.Fatalf("event data %+v", data)
++	}
++}
++
++func TestLowStockAlertAntiSpamPerWarehouse(t *testing.T) {
++	f := newLowStockFixture(t, 5)
++	if _, err := f.svc.Receive("ten_1", "wh_1", "prod_1", 6, "po_1"); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := f.svc.Receive("ten_1", "wh_2", "prod_1", 6, "po_2"); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := f.svc.Adjust("ten_1", "wh_1", "prod_1", -2, "damage"); err != nil {
++		t.Fatal(err)
++	}
++	// Still below threshold an hour later: no second alert for
++	// wh_1, but wh_2 alerts independently.
++	f.clock.Advance(time.Hour)
++	if _, err := f.svc.Adjust("ten_1", "wh_1", "prod_1", -1, "damage"); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := f.svc.Adjust("ten_1", "wh_2", "prod_1", -2, "damage"); err != nil {
++		t.Fatal(err)
++	}
++	if got := len(f.store.LowStockAlerts("ten_1")); got != 2 {
++		t.Fatalf("alert claims %d, want 2 (one per warehouse)", got)
++	}
++	f.worker.ProcessDue()
++	if len(f.sender.Deliveries) != 2 {
++		t.Fatalf("webhook deliveries %d, want 2", len(f.sender.Deliveries))
++	}
++	f.mailer.Sent = nil
++	f.sender.Deliveries = nil
++
++	// After 24h from the wh_1 claim, a further drop alerts again.
++	f.clock.Advance(24 * time.Hour)
++	if _, err := f.svc.Adjust("ten_1", "wh_1", "prod_1", -1, "damage"); err != nil {
++		t.Fatal(err)
++	}
++	if got := len(f.store.LowStockAlerts("ten_1")); got != 3 {
++		t.Fatalf("alert claims %d after cooldown, want 3", got)
++	}
++	f.worker.ProcessDue()
++	if len(f.mailer.Sent) != 2 || len(f.sender.Deliveries) != 1 {
++		t.Fatalf("re-alert mail %d webhooks %d, want 2/1", len(f.mailer.Sent), len(f.sender.Deliveries))
++	}
++}
++
++func TestLowStockAlertOnShipment(t *testing.T) {
++	f := newLowStockFixture(t, 5)
++	if _, err := f.svc.Receive("ten_1", "wh_1", "prod_1", 8, "po_1"); err != nil {
++		t.Fatal(err)
++	}
++	if err := f.svc.Reserve("ten_1", "wh_1", "prod_1", 4, "ord_1"); err != nil {
++		t.Fatal(err)
++	}
++	// Available is already 4, but reserving alone does not alert;
++	// shipping the parcel does.
++	if got := len(f.store.OutboxForTenant("ten_1")); got != 0 {
++		t.Fatalf("outbox %d after reserve, want 0", got)
++	}
++	if err := f.svc.Ship("ten_1", "wh_1", "prod_1", 4, "ship_1"); err != nil {
++		t.Fatal(err)
++	}
++	if got := len(f.store.LowStockAlerts("ten_1")); got != 1 {
++		t.Fatalf("alert claims %d after shipment, want 1", got)
++	}
++	f.worker.ProcessDue()
++	if len(f.mailer.Sent) != 2 || len(f.sender.Deliveries) != 1 {
++		t.Fatalf("shipment alert mail %d webhooks %d, want 2/1",
++			len(f.mailer.Sent), len(f.sender.Deliveries))
++	}
++	if data := f.sender.Deliveries[0].Event.Data; data["available"] != int64(4) {
++		t.Fatalf("event data %+v", data)
++	}
++	// Shipping more within 24h does not re-alert.
++	if err := f.svc.Reserve("ten_1", "wh_1", "prod_1", 2, "ord_2"); err != nil {
++		t.Fatal(err)
++	}
++	if err := f.svc.Ship("ten_1", "wh_1", "prod_1", 2, "ship_2"); err != nil {
++		t.Fatal(err)
++	}
++	if got := len(f.store.LowStockAlerts("ten_1")); got != 1 {
++		t.Fatalf("alert claims %d within cooldown, want 1", got)
++	}
++}
+diff --git a/internal/notify/notify.go b/internal/notify/notify.go
+index 314245a..411546e 100644
+--- a/internal/notify/notify.go
++++ b/internal/notify/notify.go
+@@ -196,6 +196,29 @@ func RefundMail(to, invoiceNumber, amount string) Mail {
+ 	}
+ }
+ 
++// PaymentReminderMail renders the overdue-invoice reminder. The
++// amount still owed is a pre-formatted exact string; dueDate is an
++// ISO date (YYYY-MM-DD, UTC).
++func PaymentReminderMail(to, invoiceNumber, amountOwed, dueDate string) Mail {
++	return Mail{
++		To:      to,
++		Subject: "Payment reminder for invoice " + invoiceNumber,
++		Body: "Invoice " + invoiceNumber + " was due on " + dueDate +
++			" and " + amountOwed + " is still owed. Please arrange payment.",
++	}
++}
++
++// LowStockMail renders the low-stock alert sent to tenant admins.
++// It carries product/warehouse ids and counts only.
++func LowStockMail(to, sku, productID, warehouseID string, available, threshold int64) Mail {
++	return Mail{
++		To:      to,
++		Subject: "Low stock alert for " + sku,
++		Body: fmt.Sprintf("Product %s (%s) in warehouse %s is low on stock: %d available, at or below the threshold of %d.",
++			sku, productID, warehouseID, available, threshold),
++	}
++}
++
+ // ReturnMail renders the return-approved email.
+ func ReturnMail(to, orderNumber string) Mail {
+ 	return Mail{
+diff --git a/internal/storage/notifications.go b/internal/storage/notifications.go
+new file mode 100644
+index 0000000..6c2eb4c
+--- /dev/null
++++ b/internal/storage/notifications.go
+@@ -0,0 +1,101 @@
++package storage
++
++import (
++	"time"
++
++	"example.com/fleetdesk/internal/domain"
++	"example.com/fleetdesk/internal/platform"
++)
++
++// Notification claims (ADR-0030): the 24-hour anti-spam windows for
++// overdue-invoice reminders and low-stock alerts are enforced
++// atomically with queueing their outbox deliveries (C29), so
++// concurrent requests cannot double-remind or double-alert, and a
++// rejected claim queues nothing.
++
++// ClaimInvoiceReminder validates that an invoice may be reminded
++// at now — open, past its due date, money still owed (derived from
++// the ledger, refunds excluded), and not reminded within the
++// cooldown — then stamps LastRemindedAt and queues entries in the
++// same store write. The amount snapshot inside entries is computed
++// by the caller just before the claim; eligibility and the
++// cooldown are re-checked here under the lock.
++func (s *Store) ClaimInvoiceReminder(tenantID, invoiceID string, now time.Time, cooldown time.Duration, entries []*domain.OutboxEntry) (*domain.Invoice, error) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	inv, ok := s.invoices[invoiceID]
++	if !ok || inv.TenantID != tenantID || !inv.DeletedAt.IsZero() {
++		return nil, platform.NotFound("invoice")
++	}
++	if inv.Status != domain.InvoiceOpen {
++		return nil, platform.Conflict("invalid_state", "only open invoices can be reminded")
++	}
++	if inv.DueAt.IsZero() || !now.After(inv.DueAt) {
++		return nil, platform.Conflict("invoice_not_overdue", "invoice is not past its due date")
++	}
++	var balance int64
++	for _, e := range s.ledger {
++		if e.TenantID != tenantID || e.InvoiceID != invoiceID || e.Kind == domain.LedgerRefund {
++			continue
++		}
++		balance += e.Amount.Minor
++	}
++	if balance <= 0 {
++		return nil, platform.Conflict("nothing_owed", "invoice has no outstanding balance")
++	}
++	if !inv.LastRemindedAt.IsZero() && now.Before(inv.LastRemindedAt.Add(cooldown)) {
++		return nil, platform.Conflict("reminder_too_soon", "invoice was already reminded within 24 hours")
++	}
++	if err := s.appendOutboxLocked(tenantID, entries); err != nil {
++		return nil, err
++	}
++	inv.LastRemindedAt = now
++	cp := *inv
++	return &cp, nil
++}
++
++// ClaimLowStockAlert records a low-stock alert claim and queues
++// its deliveries in one store write, unless the same product in
++// the same warehouse was already alerted within the cooldown —
++// then it reports claimed=false and queues nothing. The claim
++// history is append-only; the window derives from the latest
++// claim (C09 shape).
++func (s *Store) ClaimLowStockAlert(alert *domain.LowStockAlert, cooldown time.Duration, entries []*domain.OutboxEntry) (bool, error) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	if wh, ok := s.warehouses[alert.WarehouseID]; !ok || wh.TenantID != alert.TenantID || !wh.DeletedAt.IsZero() {
++		return false, platform.NotFound("warehouse")
++	}
++	if p, ok := s.products[alert.ProductID]; !ok || p.TenantID != alert.TenantID || !p.DeletedAt.IsZero() {
++		return false, platform.NotFound("product")
++	}
++	for _, existing := range s.lowStockAlerts {
++		if existing.TenantID == alert.TenantID &&
++			existing.WarehouseID == alert.WarehouseID &&
++			existing.ProductID == alert.ProductID &&
++			alert.CreatedAt.Before(existing.CreatedAt.Add(cooldown)) {
++			return false, nil
++		}
++	}
++	if err := s.appendOutboxLocked(alert.TenantID, entries); err != nil {
++		return false, err
++	}
++	cp := *alert
++	s.lowStockAlerts = append(s.lowStockAlerts, &cp)
++	return true, nil
++}
++
++// LowStockAlerts lists a tenant's low-stock alert claims in
++// creation order.
++func (s *Store) LowStockAlerts(tenantID string) []*domain.LowStockAlert {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	var out []*domain.LowStockAlert
++	for _, a := range s.lowStockAlerts {
++		if a.TenantID == tenantID {
++			cp := *a
++			out = append(out, &cp)
++		}
++	}
++	return out
++}
+diff --git a/internal/storage/storage.go b/internal/storage/storage.go
+index 1f9d633..a6f9fe4 100644
+--- a/internal/storage/storage.go
++++ b/internal/storage/storage.go
+@@ -37,6 +37,7 @@ type Store struct {
+ 	discount_codes  map[string]*domain.DiscountCode
+ 	redemptions     []*domain.DiscountRedemption
+ 	outbox          []*domain.OutboxEntry
++	lowStockAlerts  []*domain.LowStockAlert
+ }
+ 
+ func New() *Store {
