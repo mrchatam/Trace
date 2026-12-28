@@ -1,0 +1,3695 @@
+1a29bc10f5571b257aa76f59496641f8fa3d6705
+feat: partner order CSV import and bulk tracking refresh, no carrier cache
+
+
+diff --git a/cmd/server/main.go b/cmd/server/main.go
+index 59b90be..c6a95ce 100644
+--- a/cmd/server/main.go
++++ b/cmd/server/main.go
+@@ -31,14 +31,15 @@ func main() {
+ 	mailer := &notify.LogMailer{Logger: logger}
+ 	webhooks := &notify.HTTPWebhookSender{Secret: cfg.WebhookSecret, Logger: logger}
+ 	inv := &inventory.Service{Store: store, Clock: clock, IDs: ids}
++	ordersSvc := &orders.Service{
++		Store: store, Inventory: inv, Mailer: mailer,
++		Webhooks: webhooks, Clock: clock, IDs: ids, Logger: logger,
++	}
+ 	server := &api.Server{
+ 		Store:     store,
+ 		Auth:      &auth.Service{Store: store, Clock: clock, IDs: ids, Logger: logger},
+ 		Inventory: inv,
+-		Orders: &orders.Service{
+-			Store: store, Inventory: inv, Mailer: mailer,
+-			Webhooks: webhooks, Clock: clock, IDs: ids, Logger: logger,
+-		},
++		Orders:    ordersSvc,
+ 		Shipping: &shipping.Service{
+ 			Store: store, Inventory: inv,
+ 			Carrier:  &shipping.FakeCarrier{Currency: "EUR", Divisor: 5000},
+@@ -50,7 +51,7 @@ func main() {
+ 			Clock: clock, IDs: ids, Logger: logger,
+ 		},
+ 		Reports:      &reports.Service{Store: store, Inventory: inv, Clock: clock},
+-		Integrations: &integrations.Service{Store: store, Clock: clock, IDs: ids, Logger: logger},
++		Integrations: &integrations.Service{Store: store, Orders: ordersSvc, Clock: clock, IDs: ids, Logger: logger},
+ 		Clock:        clock,
+ 		IDs:          ids,
+ 		Logger:       logger,
+diff --git a/internal/api/api.go b/internal/api/api.go
+index ee7de92..238eb0d 100644
+--- a/internal/api/api.go
++++ b/internal/api/api.go
+@@ -44,6 +44,9 @@ type Server struct {
+ 
+ // Handler builds the route table.
+ func (s *Server) Handler() http.Handler {
++	if s.Integrations != nil && s.Integrations.Orders == nil {
++		s.Integrations.Orders = s.Orders
++	}
+ 	mux := http.NewServeMux()
+ 	mux.HandleFunc("POST /v1/tenants", s.createTenant)
+ 	mux.HandleFunc("POST /v1/register", s.register)
+@@ -71,6 +74,7 @@ func (s *Server) Handler() http.Handler {
+ 	mux.HandleFunc("GET /v1/stock", s.authed(s.listStock))
+ 
+ 	mux.HandleFunc("POST /v1/orders", s.authedIdem(s.createOrder))
++	mux.HandleFunc("POST /v1/orders/import", s.authedIdem(s.importOrders))
+ 	mux.HandleFunc("GET /v1/orders", s.authed(s.listOrders))
+ 	mux.HandleFunc("GET /v1/orders/{id}", s.authed(s.getOrder))
+ 	mux.HandleFunc("POST /v1/orders/{id}/confirm", s.authedIdem(s.confirmOrder))
+@@ -89,6 +93,7 @@ func (s *Server) Handler() http.Handler {
+ 
+ 	mux.HandleFunc("GET /v1/shipments", s.authed(s.listShipments))
+ 	mux.HandleFunc("GET /v1/shipments/{id}", s.authed(s.getShipment))
++	mux.HandleFunc("POST /v1/shipments/refresh-tracking", s.authedIdem(s.refreshAllTracking))
+ 	mux.HandleFunc("POST /v1/shipments/{id}/refresh", s.authedIdem(s.refreshShipment))
+ 	mux.HandleFunc("POST /v1/shipments/{id}/exception", s.authedIdem(s.exceptionShipment))
+ 
+@@ -554,6 +559,29 @@ func (s *Server) importProducts(w http.ResponseWriter, r *http.Request, user *do
+ 	writeJSON(w, http.StatusOK, result)
+ }
+ 
++// importOrders bulk-imports partner orders from a CSV body.
++// Admin-only; tenant from the session, warehouse from the explicit
++// warehouse_id query parameter, never from the file. Re-uploading
++// the same file creates no duplicates (row-fingerprint dedupe in
++// integrations, on top of the Idempotency-Key middleware).
++func (s *Server) importOrders(w http.ResponseWriter, r *http.Request, user *domain.User) {
++	if err := requireAdmin(user); err != nil {
++		writeProblem(w, err)
++		return
++	}
++	warehouseID := r.URL.Query().Get("warehouse_id")
++	if warehouseID == "" {
++		writeProblem(w, platform.BadRequest("missing_field", "warehouse_id query parameter is required"))
++		return
++	}
++	result, err := s.Integrations.ImportOrdersCSV(user.TenantID, warehouseID, r.Body)
++	if err != nil {
++		writeProblem(w, err)
++		return
++	}
++	writeJSON(w, http.StatusOK, result)
++}
++
+ func (s *Server) exportProducts(w http.ResponseWriter, r *http.Request, user *domain.User) {
+ 	w.Header().Set("Content-Type", "text/csv")
+ 	w.Header().Set("Content-Disposition", "attachment; filename=products.csv")
+@@ -665,6 +693,9 @@ func orderView(order *domain.Order) map[string]any {
+ 		"placed_at":    order.PlacedAt,
+ 		"created_at":   order.CreatedAt,
+ 	}
++	if order.ShipTo != nil {
++		view["ship_to"] = order.ShipTo
++	}
+ 	if order.DiscountCodeID != "" {
+ 		view["discount_code_id"] = order.DiscountCodeID
+ 		view["discount_code"] = order.DiscountCode
+@@ -825,6 +856,22 @@ func (s *Server) refreshShipment(w http.ResponseWriter, r *http.Request, user *d
+ 	writeJSON(w, http.StatusOK, shipment)
+ }
+ 
++// refreshAllTracking refreshes every in-transit shipment of the
++// tenant inline and reports how many changed status. Admin-only;
++// carrier lookups are made fresh, never served from a cache.
++func (s *Server) refreshAllTracking(w http.ResponseWriter, r *http.Request, user *domain.User) {
++	if err := requireAdmin(user); err != nil {
++		writeProblem(w, err)
++		return
++	}
++	result, err := s.Shipping.RefreshAllTracking(user.TenantID)
++	if err != nil {
++		writeProblem(w, err)
++		return
++	}
++	writeJSON(w, http.StatusOK, result)
++}
++
+ func (s *Server) exceptionShipment(w http.ResponseWriter, r *http.Request, user *domain.User) {
+ 	shipment, err := s.Shipping.MarkException(user.TenantID, r.PathValue("id"))
+ 	if err != nil {
+diff --git a/internal/api/order_import_test.go b/internal/api/order_import_test.go
+new file mode 100644
+index 0000000..ecc8890
+--- /dev/null
++++ b/internal/api/order_import_test.go
+@@ -0,0 +1,119 @@
++package api
++
++import (
++	"encoding/json"
++	"net/http"
++	"net/http/httptest"
++	"strings"
++	"testing"
++
++	"example.com/fleetdesk/internal/domain"
++)
++
++func (f *fixture) doRaw(t *testing.T, method, path, body, token, idem string) (int, map[string]any) {
++	t.Helper()
++	req := httptest.NewRequest(method, path, strings.NewReader(body))
++	req.Header.Set("Authorization", "Bearer "+token)
++	req.Header.Set("Content-Type", "text/csv")
++	if idem != "" {
++		req.Header.Set("Idempotency-Key", idem)
++	}
++	rec := httptest.NewRecorder()
++	f.handler.ServeHTTP(rec, req)
++	var out map[string]any
++	_ = json.NewDecoder(rec.Body).Decode(&out)
++	return rec.Code, out
++}
++
++const importCSV = "customer_email,sku,quantity,ship_to_name,ship_to_address,ship_to_city,ship_to_postal_code,ship_to_country,currency\n" +
++	"alice@example.com,SKU-1,2,Alice A,1 Main St,Berlin,10115,DE,EUR\n" +
++	"bad-row,SKU-1,1,Bad,2 Road,Berlin,10115,DE,EUR\n"
++
++func TestOrderImportEndpoint(t *testing.T) {
++	f := newFixture(t)
++	path := "/v1/orders/import?warehouse_id=" + f.whID
++
++	// Idempotency-Key is mandatory for this mutating bulk endpoint.
++	if status, _ := f.doRaw(t, "POST", path, importCSV, f.token, ""); status != http.StatusBadRequest {
++		t.Fatalf("missing idempotency key: %d", status)
++	}
++	// Warehouse must be selected explicitly.
++	if status, _ := f.doRaw(t, "POST", "/v1/orders/import", importCSV, f.token, "imp-0"); status != http.StatusBadRequest {
++		t.Fatalf("missing warehouse_id: %d", status)
++	}
++
++	status, result := f.doRaw(t, "POST", path, importCSV, f.token, "imp-1")
++	if status != http.StatusOK {
++		t.Fatalf("import: %d %v", status, result)
++	}
++	if result["created"].(float64) != 1 || result["failed"].(float64) != 1 {
++		t.Fatalf("result = %v, want 1 created 1 failed", result)
++	}
++	orders := f.server.Store.ListOrders(f.tenant)
++	if len(orders) != 1 || orders[0].Status != domain.OrderConfirmed {
++		t.Fatalf("orders = %+v", orders)
++	}
++
++	// Re-upload with a fresh idempotency key still creates no
++	// duplicates (row-fingerprint dedupe).
++	status, result = f.doRaw(t, "POST", path, importCSV, f.token, "imp-2")
++	if status != http.StatusOK || result["created"].(float64) != 0 || result["duplicates"].(float64) != 1 {
++		t.Fatalf("re-upload: %d %v", status, result)
++	}
++	if got := len(f.server.Store.ListOrders(f.tenant)); got != 1 {
++		t.Fatalf("orders after re-upload = %d", got)
++	}
++
++	// Member role cannot import.
++	if _, err := f.server.Auth.Register(f.tenant, "member@example.com", "correct horse battery", domain.RoleMember); err != nil {
++		t.Fatal(err)
++	}
++	memberToken, _, err := f.server.Auth.Login(f.tenant, "member@example.com", "correct horse battery")
++	if err != nil {
++		t.Fatal(err)
++	}
++	if status, _ := f.doRaw(t, "POST", path, importCSV, memberToken, "imp-3"); status != http.StatusForbidden {
++		t.Fatalf("member import: %d, want 403", status)
++	}
++}
++
++func TestRefreshAllTrackingEndpoint(t *testing.T) {
++	f := newFixture(t)
++	for _, id := range []string{"ship_1", "ship_2"} {
++		f.server.Store.CreateShipment(&domain.Shipment{
++			ID: id, TenantID: f.tenant, OrderID: "ord_x",
++			Carrier: "fakecarrier", Service: "standard",
++			TrackingNumber: "TRK-" + id, Status: domain.ShipmentInTransit,
++			CreatedAt: f.clock.Now(), UpdatedAt: f.clock.Now(),
++		})
++	}
++	f.server.Store.CreateShipment(&domain.Shipment{
++		ID: "ship_3", TenantID: f.tenant, OrderID: "ord_x",
++		Carrier: "fakecarrier", Service: "standard",
++		TrackingNumber: "TRK-ship_3", Status: domain.ShipmentLabelled,
++		CreatedAt: f.clock.Now(), UpdatedAt: f.clock.Now(),
++	})
++
++	if status, _ := f.do(t, "POST", "/v1/shipments/refresh-tracking", nil, ""); status != http.StatusBadRequest {
++		t.Fatalf("missing idempotency key: %d", status)
++	}
++	// FakeCarrier always reports in_transit: checked 2, changed 0.
++	status, result := f.do(t, "POST", "/v1/shipments/refresh-tracking", nil, "refresh-1")
++	if status != http.StatusOK {
++		t.Fatalf("refresh: %d %v", status, result)
++	}
++	if result["checked"].(float64) != 2 || result["changed"].(float64) != 0 || result["failed"].(float64) != 0 {
++		t.Fatalf("result = %v, want checked 2 changed 0 failed 0", result)
++	}
++
++	if _, err := f.server.Auth.Register(f.tenant, "member2@example.com", "correct horse battery", domain.RoleMember); err != nil {
++		t.Fatal(err)
++	}
++	memberToken, _, err := f.server.Auth.Login(f.tenant, "member2@example.com", "correct horse battery")
++	if err != nil {
++		t.Fatal(err)
++	}
++	if status, _ := f.doRaw(t, "POST", "/v1/shipments/refresh-tracking", "", memberToken, "refresh-2"); status != http.StatusForbidden {
++		t.Fatalf("member refresh: %d, want 403", status)
++	}
++}
+diff --git a/internal/domain/domain.go b/internal/domain/domain.go
+index 9cd24e5..06c103f 100644
+--- a/internal/domain/domain.go
++++ b/internal/domain/domain.go
+@@ -296,10 +296,14 @@ type Order struct {
+ 	DiscountCodeID string      `json:"discount_code_id,omitempty"`
+ 	DiscountCode   string      `json:"discount_code,omitempty"`
+ 	DiscountAmount money.Money `json:"discount_amount,omitempty"`
+-	PlacedAt       time.Time   `json:"placed_at"`
+-	CreatedAt      time.Time   `json:"created_at"`
+-	UpdatedAt      time.Time   `json:"updated_at"`
+-	DeletedAt      time.Time   `json:"deleted_at,omitempty"`
++	// ShipTo is the per-order delivery address (partner imports);
++	// when nil the customer's address is used. Personal data: it
++	// lives only in this tenant record, never in logs/audit.
++	ShipTo    *Address  `json:"ship_to,omitempty"`
++	PlacedAt  time.Time `json:"placed_at"`
++	CreatedAt time.Time `json:"created_at"`
++	UpdatedAt time.Time `json:"updated_at"`
++	DeletedAt time.Time `json:"deleted_at,omitempty"`
+ }
+ 
+ // Subtotal sums line totals in the order currency, before discount.
+@@ -616,6 +620,20 @@ type APIKey struct {
+ 	DeletedAt time.Time `json:"deleted_at,omitempty"`
+ }
+ 
++// OrderImportRecord dedupes partner order-import rows so
++// re-uploading the same file creates no duplicate orders. RowHash
++// is a SHA-256 fingerprint of the normalised row; the row contents
++// (email, address) are never stored here.
++type OrderImportRecord struct {
++	ID        string    `json:"id"`
++	TenantID  string    `json:"tenant_id"`
++	RowHash   string    `json:"row_hash"`
++	OrderID   string    `json:"order_id,omitempty"`
++	Status    string    `json:"status"` // claimed | completed | failed
++	CreatedAt time.Time `json:"created_at"`
++	UpdatedAt time.Time `json:"updated_at"`
++}
++
+ // IdempotencyRecord stores the first response for a mutating request.
+ type IdempotencyRecord struct {
+ 	TenantID  string    `json:"tenant_id"`
+diff --git a/internal/integrations/integrations.go b/internal/integrations/integrations.go
+index 959ca82..5a7a2fc 100644
+--- a/internal/integrations/integrations.go
++++ b/internal/integrations/integrations.go
+@@ -12,6 +12,7 @@ import (
+ 
+ 	"example.com/fleetdesk/internal/auth"
+ 	"example.com/fleetdesk/internal/domain"
++	"example.com/fleetdesk/internal/orders"
+ 	"example.com/fleetdesk/internal/platform"
+ 	"example.com/fleetdesk/internal/storage"
+ )
+@@ -19,6 +20,7 @@ import (
+ // Service is the integrations application service.
+ type Service struct {
+ 	Store  *storage.Store
++	Orders *orders.Service // order import confirms through the normal path
+ 	Clock  platform.Clock
+ 	IDs    platform.IDGen
+ 	Logger *platform.Logger
+diff --git a/internal/integrations/order_import.go b/internal/integrations/order_import.go
+new file mode 100644
+index 0000000..fcac2c3
+--- /dev/null
++++ b/internal/integrations/order_import.go
+@@ -0,0 +1,256 @@
++package integrations
++
++import (
++	"crypto/sha256"
++	"encoding/csv"
++	"encoding/hex"
++	"io"
++	"strconv"
++	"strings"
++
++	"example.com/fleetdesk/internal/domain"
++	"example.com/fleetdesk/internal/money"
++	"example.com/fleetdesk/internal/orders"
++	"example.com/fleetdesk/internal/platform"
++)
++
++// OrderImportRowResult is the per-row outcome for a created or
++// duplicate row. Ids and status only — never row contents.
++type OrderImportRowResult struct {
++	Row     int    `json:"row"`
++	OrderID string `json:"order_id,omitempty"`
++	Status  string `json:"status"` // confirmed | duplicate
++}
++
++// OrderImportRowError is one rejected row. Detail is a fixed,
++// client-safe message; it never echoes the email, address or any
++// other row contents (personal data stays out of results, logs
++// and audit).
++type OrderImportRowError struct {
++	Row    int    `json:"row"`
++	Code   string `json:"code"`
++	Detail string `json:"detail"`
++}
++
++// OrderImportResult summarizes a partner order import.
++type OrderImportResult struct {
++	ImportID   string                 `json:"import_id"`
++	Created    int                    `json:"created"`
++	Duplicates int                    `json:"duplicates"`
++	Failed     int                    `json:"failed"`
++	Orders     []OrderImportRowResult `json:"orders,omitempty"`
++	Errors     []OrderImportRowError  `json:"errors,omitempty"`
++}
++
++var orderImportHeader = []string{
++	"customer_email", "sku", "quantity",
++	"ship_to_name", "ship_to_address", "ship_to_city",
++	"ship_to_postal_code", "ship_to_country", "currency",
++}
++
++// ImportOrdersCSV bulk-imports partner orders. Tenant and warehouse
++// come from the caller (authenticated session + explicit warehouse
++// selection), never from the file. Each valid row becomes one
++// confirmed order through the normal draft+confirm path (stock
++// reserved, customer notified inline). Invalid rows are reported
++// per row and create nothing. Re-uploading the same file creates
++// no duplicates: rows are deduped by a stored hash fingerprint.
++func (s *Service) ImportOrdersCSV(tenantID, warehouseID string, r io.Reader) (OrderImportResult, error) {
++	if s.Orders == nil {
++		return OrderImportResult{}, platform.NewProblem(500, "import_unavailable", "order import is not configured")
++	}
++	if _, err := s.Store.WarehouseByID(tenantID, warehouseID); err != nil {
++		return OrderImportResult{}, err
++	}
++	reader := csv.NewReader(r)
++	reader.FieldsPerRecord = -1 // per-row column errors, not whole-file
++	records, err := reader.ReadAll()
++	if err != nil {
++		return OrderImportResult{}, platform.BadRequest("invalid_csv", "could not parse CSV")
++	}
++	if len(records) < 1 {
++		return OrderImportResult{}, platform.BadRequest("invalid_csv", "CSV is empty")
++	}
++	header := records[0]
++	if len(header) != len(orderImportHeader) {
++		return OrderImportResult{}, platform.BadRequest("invalid_csv", "unexpected CSV header")
++	}
++	for i, col := range orderImportHeader {
++		if strings.TrimSpace(strings.ToLower(header[i])) != col {
++			return OrderImportResult{}, platform.BadRequest("invalid_csv", "unexpected CSV header")
++		}
++	}
++
++	productsBySKU := map[string]*domain.Product{}
++	for _, p := range s.Store.ListProducts(tenantID) {
++		productsBySKU[p.SKU] = p
++	}
++	customersByEmail := map[string]*domain.Customer{}
++	for _, c := range s.Store.ListCustomers(tenantID) {
++		customersByEmail[strings.ToLower(c.Email)] = c
++	}
++
++	result := OrderImportResult{ImportID: s.IDs.NewID("imp")}
++	occurrences := map[string]int{}
++	fail := func(row int, code, detail string) {
++		result.Failed++
++		result.Errors = append(result.Errors, OrderImportRowError{Row: row, Code: code, Detail: detail})
++	}
++
++	for i, record := range records[1:] {
++		rowNum := i + 2
++		if len(record) == 1 && strings.TrimSpace(record[0]) == "" {
++			continue // blank line
++		}
++		if len(record) != len(orderImportHeader) {
++			fail(rowNum, "wrong_column_count", "row has the wrong number of columns")
++			continue
++		}
++		fields := make([]string, len(record))
++		for j, v := range record {
++			fields[j] = strings.TrimSpace(v)
++		}
++		email := strings.ToLower(fields[0])
++		sku := fields[1]
++		currency := strings.ToUpper(fields[8])
++		shipTo := domain.Address{
++			Name:       fields[3],
++			Line1:      fields[4],
++			City:       fields[5],
++			PostalCode: fields[6],
++			Country:    strings.ToUpper(fields[7]),
++		}
++		if err := platform.ValidateEmail(email); err != nil {
++			fail(rowNum, "invalid_email", "customer_email is not valid")
++			continue
++		}
++		product, ok := productsBySKU[sku]
++		if sku == "" || !ok {
++			fail(rowNum, "unknown_sku", "sku does not match a product in this tenant")
++			continue
++		}
++		quantity, err := strconv.ParseInt(fields[2], 10, 64)
++		if err != nil || quantity <= 0 {
++			fail(rowNum, "invalid_quantity", "quantity must be a positive integer")
++			continue
++		}
++		if shipTo.PostalCode == "" {
++			fail(rowNum, "invalid_address", "ship-to address is incomplete")
++			continue
++		}
++		if err := shipTo.Validate(); err != nil {
++			code := "invalid_address"
++			if p := platform.AsProblem(err); p.Code == "invalid_country" {
++				code = "invalid_country"
++			}
++			fail(rowNum, code, "ship-to address is not valid")
++			continue
++		}
++		if err := money.ValidateCurrency(currency); err != nil {
++			fail(rowNum, "invalid_currency", "currency must be an ISO 4217 code")
++			continue
++		}
++		if product.Price.Currency != currency {
++			fail(rowNum, "currency_mismatch", "currency does not match the product price currency")
++			continue
++		}
++		if s.Orders.Inventory != nil {
++			level := s.Orders.Inventory.Level(tenantID, warehouseID, product.ID)
++			if level.Available < quantity {
++				fail(rowNum, "insufficient_stock", "not enough available stock")
++				continue
++			}
++		}
++
++		// Dedupe fingerprint: normalised row + warehouse + the
++		// occurrence index among identical rows in this file, so
++		// two identical legitimate rows both import once and a
++		// re-upload of the same file imports neither again. Only
++		// the hash is stored.
++		normalised := strings.Join([]string{
++			email, sku, strconv.FormatInt(quantity, 10),
++			shipTo.Name, shipTo.Line1, shipTo.City,
++			shipTo.PostalCode, shipTo.Country, currency, warehouseID,
++		}, "\x00")
++		occurrence := occurrences[normalised]
++		occurrences[normalised] = occurrence + 1
++		sum := sha256.Sum256([]byte(normalised + "\x00" + strconv.Itoa(occurrence)))
++		rowHash := hex.EncodeToString(sum[:])
++
++		existing, claimed := s.Store.ClaimOrderImport(&domain.OrderImportRecord{
++			ID:        s.IDs.NewID("imp"),
++			TenantID:  tenantID,
++			RowHash:   rowHash,
++			CreatedAt: s.Clock.Now(),
++			UpdatedAt: s.Clock.Now(),
++		})
++		if !claimed {
++			result.Duplicates++
++			result.Orders = append(result.Orders, OrderImportRowResult{
++				Row: rowNum, OrderID: existing.OrderID, Status: "duplicate",
++			})
++			continue
++		}
++
++		customer, ok := customersByEmail[email]
++		if !ok {
++			customer = &domain.Customer{
++				ID:        s.IDs.NewID("cust"),
++				TenantID:  tenantID,
++				Name:      shipTo.Name,
++				Email:     email,
++				Address:   shipTo,
++				CreatedAt: s.Clock.Now(),
++			}
++			s.Store.CreateCustomer(customer)
++			customersByEmail[email] = customer
++			s.audit(tenantID, "customer.created", customer.ID)
++		}
++
++		order, err := s.Orders.CreateDraft(tenantID, customer.ID, warehouseID, currency,
++			[]orders.LineInput{{ProductID: product.ID, Quantity: quantity}})
++		if err != nil {
++			s.Store.FailOrderImport(tenantID, rowHash, s.Clock.Now())
++			fail(rowNum, platform.AsProblem(err).Code, "order could not be created")
++			continue
++		}
++		order.ShipTo = &shipTo
++		if err := s.Store.UpdateOrder(order); err != nil {
++			s.Store.FailOrderImport(tenantID, rowHash, s.Clock.Now())
++			fail(rowNum, "order_update_failed", "order could not be created")
++			continue
++		}
++		confirmed, err := s.Orders.Confirm(tenantID, order.ID)
++		if err != nil && confirmed == nil {
++			// Never confirmed (e.g. stock raced away): cancel the
++			// draft so no half-imported order lingers, and release
++			// the dedupe claim for a later retry.
++			_, _ = s.Orders.Cancel(tenantID, order.ID)
++			s.Store.FailOrderImport(tenantID, rowHash, s.Clock.Now())
++			fail(rowNum, platform.AsProblem(err).Code, "order could not be confirmed")
++			continue
++		}
++		s.Store.CompleteOrderImport(tenantID, rowHash, order.ID, s.Clock.Now())
++		result.Created++
++		result.Orders = append(result.Orders, OrderImportRowResult{
++			Row: rowNum, OrderID: order.ID, Status: "confirmed",
++		})
++		if err != nil {
++			// Confirmed, but inline notification failed: the order
++			// stands and the failure is visible per row.
++			result.Errors = append(result.Errors, OrderImportRowError{
++				Row: rowNum, Code: platform.AsProblem(err).Code,
++				Detail: "order confirmed but notification delivery failed",
++			})
++		}
++	}
++
++	s.audit(tenantID, "orders.imported", result.ImportID)
++	if s.Logger != nil {
++		s.Logger.Info("orders.imported", "tenant_id", tenantID,
++			"import_id", result.ImportID,
++			"created", result.Created, "duplicates", result.Duplicates,
++			"failed", result.Failed)
++	}
++	return result, nil
++}
+diff --git a/internal/integrations/order_import_test.go b/internal/integrations/order_import_test.go
+new file mode 100644
+index 0000000..330fe05
+--- /dev/null
++++ b/internal/integrations/order_import_test.go
+@@ -0,0 +1,206 @@
++package integrations
++
++import (
++	"strings"
++	"testing"
++	"time"
++
++	"example.com/fleetdesk/internal/domain"
++	"example.com/fleetdesk/internal/inventory"
++	"example.com/fleetdesk/internal/measure"
++	"example.com/fleetdesk/internal/money"
++	"example.com/fleetdesk/internal/notify"
++	"example.com/fleetdesk/internal/orders"
++	"example.com/fleetdesk/internal/platform"
++	"example.com/fleetdesk/internal/storage"
++)
++
++const orderImportCSVHeader = "customer_email,sku,quantity,ship_to_name,ship_to_address,ship_to_city,ship_to_postal_code,ship_to_country,currency\n"
++
++func newImportService(t *testing.T) (*Service, *notify.LogMailer, *notify.RecordingSender) {
++	t.Helper()
++	clock := platform.NewFakeClock(time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC))
++	ids := &platform.SeqIDGen{}
++	store := storage.New()
++	inv := &inventory.Service{Store: store, Clock: clock, IDs: ids}
++	mailer := &notify.LogMailer{}
++	sender := &notify.RecordingSender{}
++	svc := &Service{
++		Store: store, Clock: clock, IDs: ids,
++		Orders: &orders.Service{
++			Store: store, Inventory: inv, Mailer: mailer,
++			Webhooks: sender, Clock: clock, IDs: ids,
++		},
++	}
++	store.CreateWarehouse(&domain.Warehouse{ID: "wh_1", TenantID: "ten_1", Name: "Central", Code: "BER1"})
++	store.CreateProduct(&domain.Product{
++		ID: "prod_1", TenantID: "ten_1", SKU: "SKU-1", Name: "Widget",
++		Price:      money.Money{Minor: 2500, Currency: "EUR"},
++		Weight:     measure.Weight{Grams: 500},
++		Dimensions: measure.Dimensions{LengthMM: 200, WidthMM: 100, HeightMM: 100},
++	})
++	if _, err := inv.Receive("ten_1", "wh_1", "prod_1", 10, "seed"); err != nil {
++		t.Fatal(err)
++	}
++	return svc, mailer, sender
++}
++
++func TestImportOrdersCreatesConfirmedOrdersAndDedupesReupload(t *testing.T) {
++	svc, mailer, sender := newImportService(t)
++	csvText := orderImportCSVHeader +
++		"Alice@Example.com,SKU-1,2,Alice A,1 Main St,Berlin,10115,DE,EUR\n" +
++		"bob@example.com,SKU-1,1,Bob B,2 Side St,Munich,80331,DE,EUR\n"
++
++	result, err := svc.ImportOrdersCSV("ten_1", "wh_1", strings.NewReader(csvText))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if result.Created != 2 || result.Duplicates != 0 || result.Failed != 0 {
++		t.Fatalf("result = %+v", result)
++	}
++	stored := svc.Store.ListOrders("ten_1")
++	if len(stored) != 2 {
++		t.Fatalf("orders = %d", len(stored))
++	}
++	for _, o := range stored {
++		if o.Status != domain.OrderConfirmed {
++			t.Fatalf("order %s status %s, want confirmed", o.ID, o.Status)
++		}
++		if o.ShipTo == nil || o.ShipTo.City == "" {
++			t.Fatalf("order %s missing ship-to", o.ID)
++		}
++	}
++	if len(mailer.Sent) != 2 || len(sender.Deliveries) != 0 {
++		t.Fatalf("mail=%d webhooks=%d (no subscriptions, want 2/0)", len(mailer.Sent), len(sender.Deliveries))
++	}
++	level := svc.Orders.Inventory.Level("ten_1", "wh_1", "prod_1")
++	if level.Reserved != 3 || level.Available != 7 {
++		t.Fatalf("level = %+v, want reserved 3 available 7", level)
++	}
++	customers := svc.Store.ListCustomers("ten_1")
++	if len(customers) != 2 {
++		t.Fatalf("customers = %d, want 2 created", len(customers))
++	}
++
++	// Re-uploading the identical file creates nothing new.
++	again, err := svc.ImportOrdersCSV("ten_1", "wh_1", strings.NewReader(csvText))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if again.Created != 0 || again.Duplicates != 2 || again.Failed != 0 {
++		t.Fatalf("re-upload = %+v, want 0 created 2 duplicates", again)
++	}
++	if got := len(svc.Store.ListOrders("ten_1")); got != 2 {
++		t.Fatalf("orders after re-upload = %d, want 2", got)
++	}
++	if got := len(svc.Store.ListCustomers("ten_1")); got != 2 {
++		t.Fatalf("customers after re-upload = %d, want 2", got)
++	}
++	for _, dup := range again.Orders {
++		if dup.Status != "duplicate" || dup.OrderID == "" {
++			t.Fatalf("duplicate row = %+v", dup)
++		}
++	}
++	// Audit carries action/target ids only — no emails or addresses.
++	for _, e := range svc.Store.AuditForTenant("ten_1") {
++		blob := e.Action + e.TargetID + e.ActorID
++		if strings.Contains(blob, "@") || strings.Contains(blob, "Main St") {
++			t.Fatalf("audit event leaks PII: %+v", e)
++		}
++	}
++}
++
++func TestImportOrdersRowErrorsCreateNothingAndEchoNoPII(t *testing.T) {
++	svc, _, _ := newImportService(t)
++	csvText := orderImportCSVHeader +
++		"not-an-email,SKU-1,1,Secret Name,9 Hidden Rd,Berlin,10115,DE,EUR\n" +
++		"carol@example.com,NOPE,1,Carol,3 Road,Berlin,10115,DE,EUR\n" +
++		"dan@example.com,SKU-1,0,Dan,4 Road,Berlin,10115,DE,EUR\n" +
++		"erin@example.com,SKU-1,1,Erin,5 Road,Berlin,10115,DE,USD\n" +
++		"fred@example.com,SKU-1,99,Fred,6 Road,Berlin,10115,DE,EUR\n" +
++		"gina@example.com,SKU-1,1,Gina,7 Road,Berlin,,DE,EUR\n" +
++		"hank@example.com,SKU-1,1,Hank,8 Road,Berlin,10115,DEU,EUR\n" +
++		"ida@example.com,SKU-1,1,Ida,9 Road,Berlin,10115,DE,EUR\n"
++
++	result, err := svc.ImportOrdersCSV("ten_1", "wh_1", strings.NewReader(csvText))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if result.Created != 1 || result.Failed != 7 {
++		t.Fatalf("result = %+v, want 1 created 7 failed", result)
++	}
++	wantCodes := []string{"invalid_email", "unknown_sku", "invalid_quantity",
++		"currency_mismatch", "insufficient_stock", "invalid_address", "invalid_country"}
++	for i, code := range wantCodes {
++		if result.Errors[i].Code != code || result.Errors[i].Row != i+2 {
++			t.Fatalf("error %d = %+v, want row %d code %s", i, result.Errors[i], i+2, code)
++		}
++	}
++	blob := ""
++	for _, e := range result.Errors {
++		blob += e.Code + e.Detail
++	}
++	for _, pii := range []string{"Secret Name", "Hidden Rd", "carol@example.com", "erin@example.com"} {
++		if strings.Contains(blob, pii) {
++			t.Fatalf("row errors echo PII %q", pii)
++		}
++	}
++	if got := len(svc.Store.ListOrders("ten_1")); got != 1 {
++		t.Fatalf("orders = %d, want only the valid row", got)
++	}
++	// Failed rows are not deduped: fixing stock and re-uploading
++	// the same file imports the previously failed valid-format row.
++	if _, err := svc.Orders.Inventory.Receive("ten_1", "wh_1", "prod_1", 200, "more"); err != nil {
++		t.Fatal(err)
++	}
++	again, err := svc.ImportOrdersCSV("ten_1", "wh_1", strings.NewReader(csvText))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if again.Created != 1 || again.Duplicates != 1 {
++		t.Fatalf("retry = %+v, want fred created, ida duplicate", again)
++	}
++}
++
++func TestImportOrdersTenantScopedAndWarehouseValidated(t *testing.T) {
++	svc, _, _ := newImportService(t)
++	csvText := orderImportCSVHeader +
++		"alice@example.com,SKU-1,1,Alice,1 Main St,Berlin,10115,DE,EUR\n"
++	// Another tenant has no such warehouse/product: whole request 404.
++	if _, err := svc.ImportOrdersCSV("ten_2", "wh_1", strings.NewReader(csvText)); err == nil {
++		t.Fatal("cross-tenant warehouse accepted")
++	}
++	if _, err := svc.ImportOrdersCSV("ten_1", "wh_missing", strings.NewReader(csvText)); err == nil {
++		t.Fatal("missing warehouse accepted")
++	}
++	if _, err := svc.ImportOrdersCSV("ten_1", "wh_1", strings.NewReader("a,b,c\n1,2,3\n")); err == nil {
++		t.Fatal("bad header accepted")
++	}
++	if got := len(svc.Store.ListOrders("ten_1")); got != 0 {
++		t.Fatalf("orders = %d, want 0", got)
++	}
++}
++
++func TestImportOrdersIdenticalRowsBothImportOnce(t *testing.T) {
++	svc, _, _ := newImportService(t)
++	row := "alice@example.com,SKU-1,1,Alice,1 Main St,Berlin,10115,DE,EUR\n"
++	csvText := orderImportCSVHeader + row + row
++	result, err := svc.ImportOrdersCSV("ten_1", "wh_1", strings.NewReader(csvText))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if result.Created != 2 {
++		t.Fatalf("result = %+v, want both identical rows created", result)
++	}
++	again, err := svc.ImportOrdersCSV("ten_1", "wh_1", strings.NewReader(csvText))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if again.Created != 0 || again.Duplicates != 2 {
++		t.Fatalf("re-upload = %+v", again)
++	}
++	// Same customer reused, not duplicated.
++	if got := len(svc.Store.ListCustomers("ten_1")); got != 1 {
++		t.Fatalf("customers = %d, want 1", got)
++	}
++}
+diff --git a/internal/shipping/shipping.go b/internal/shipping/shipping.go
+index 524d25f..b73caf7 100644
+--- a/internal/shipping/shipping.go
++++ b/internal/shipping/shipping.go
+@@ -1,6 +1,9 @@
+ // Package shipping quotes rates and buys carrier labels inline
+ // during the request. Label purchases are never retried blindly: a
+-// retried POST could buy two labels.
++// retried POST could buy two labels. Carrier quotes and tracking
++// lookups are deliberately not cached in process memory (no TTL
++// cache): governing decision D20 forbids caching tenant data or
++// rates, so every quote/refresh calls the carrier fresh.
+ package shipping
+ 
+ import (
+@@ -120,7 +123,17 @@ type Service struct {
+ 	Logger    *platform.Logger
+ }
+ 
+-// QuoteForOrder prices shipping for an order's total parcel.
++// shipToForOrder is the order's per-order ship-to address when set
++// (partner imports), else the customer's address.
++func shipToForOrder(order *domain.Order, customer *domain.Customer) domain.Address {
++	if order.ShipTo != nil {
++		return *order.ShipTo
++	}
++	return customer.Address
++}
++
++// QuoteForOrder prices shipping for an order's total parcel. The
++// carrier is called fresh every time; quotes are not cached.
+ func (s *Service) QuoteForOrder(tenantID, orderID string) ([]Rate, error) {
+ 	order, err := s.Store.OrderByID(tenantID, orderID)
+ 	if err != nil {
+@@ -134,7 +147,7 @@ func (s *Service) QuoteForOrder(tenantID, orderID string) ([]Rate, error) {
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	return s.Carrier.Quote(customer.Address, weight, dims)
++	return s.Carrier.Quote(shipToForOrder(order, customer), weight, dims)
+ }
+ 
+ func (s *Service) parcelForOrder(order *domain.Order) (measure.Weight, measure.Dimensions, error) {
+@@ -177,7 +190,7 @@ func (s *Service) ShipOrder(tenantID, orderID, service string) (*domain.Shipment
+ 	}
+ 	label, err := s.Carrier.BuyLabel(LabelRequest{
+ 		Service: service,
+-		ShipTo:  customer.Address,
++		ShipTo:  shipToForOrder(order, customer),
+ 		Weight:  weight,
+ 		Dims:    dims,
+ 	})
+@@ -195,7 +208,7 @@ func (s *Service) ShipOrder(tenantID, orderID, service string) (*domain.Shipment
+ 		Weight:         weight,
+ 		Dimensions:     dims,
+ 		LabelCost:      label.Cost,
+-		ShipTo:         customer.Address,
++		ShipTo:         shipToForOrder(order, customer),
+ 		CreatedAt:      s.Clock.Now(),
+ 		UpdatedAt:      s.Clock.Now(),
+ 	}
+@@ -235,26 +248,99 @@ func (s *Service) ShipOrder(tenantID, orderID, service string) (*domain.Shipment
+ }
+ 
+ // RefreshTracking polls the carrier inline and applies the status.
++// The carrier is called fresh every time; lookups are not cached.
+ func (s *Service) RefreshTracking(tenantID, shipmentID string) (*domain.Shipment, error) {
++	shipment, _, err := s.refreshTracking(tenantID, shipmentID)
++	return shipment, err
++}
++
++func (s *Service) refreshTracking(tenantID, shipmentID string) (*domain.Shipment, bool, error) {
+ 	shipment, err := s.Store.ShipmentByID(tenantID, shipmentID)
+ 	if err != nil {
+-		return nil, err
++		return nil, false, err
+ 	}
+ 	status, err := s.Carrier.Track(shipment.TrackingNumber)
+ 	if err != nil {
+-		return nil, err
++		return shipment, false, err
+ 	}
+-	if status != shipment.Status && domain.CanTransitionShipment(shipment.Status, status) {
+-		if err := domain.TransitionShipment(shipment, status); err != nil {
+-			return nil, err
++	if status == shipment.Status {
++		return shipment, false, nil
++	}
++	if !domain.CanTransitionShipment(shipment.Status, status) {
++		return shipment, false, platform.Conflict("invalid_transition",
++			"carrier status cannot be applied to this shipment")
++	}
++	if err := domain.TransitionShipment(shipment, status); err != nil {
++		return shipment, false, err
++	}
++	shipment.UpdatedAt = s.Clock.Now()
++	if err := s.Store.UpdateShipment(shipment); err != nil {
++		return shipment, false, err
++	}
++	s.audit(tenantID, "shipment.status_changed", shipment.ID)
++	return shipment, true, nil
++}
++
++// TrackingRefreshError is one shipment that could not be refreshed.
++// Ids and stable codes only — no tracking numbers or addresses.
++type TrackingRefreshError struct {
++	ShipmentID string `json:"shipment_id"`
++	Code       string `json:"code"`
++}
++
++// TrackingRefreshResult summarizes a bulk tracking refresh.
++type TrackingRefreshResult struct {
++	Checked int                    `json:"checked"`
++	Changed int                    `json:"changed"`
++	Failed  int                    `json:"failed"`
++	Errors  []TrackingRefreshError `json:"errors,omitempty"`
++}
++
++// RefreshAllTracking refreshes every in-transit shipment of the
++// tenant inline in the caller's request (a manually invoked admin
++// sweep, not a background poller) and reports how many changed
++// status. Shipments are paged internally by cursor; each carrier
++// lookup is made fresh — nothing is cached in process memory. One
++// shipment's carrier failure does not stop the rest.
++func (s *Service) RefreshAllTracking(tenantID string) (TrackingRefreshResult, error) {
++	var result TrackingRefreshResult
++	ids := s.Store.ShipmentIDs(tenantID)
++	cursor := ""
++	for {
++		pageIDs, next, err := platform.PaginateIDs(ids, cursor, platform.MaxPageSize)
++		if err != nil {
++			return result, err
+ 		}
+-		shipment.UpdatedAt = s.Clock.Now()
+-		if err := s.Store.UpdateShipment(shipment); err != nil {
+-			return nil, err
++		for _, id := range pageIDs {
++			shipment, err := s.Store.ShipmentByID(tenantID, id)
++			if err != nil || shipment.Status != domain.ShipmentInTransit {
++				continue
++			}
++			result.Checked++
++			_, changed, err := s.refreshTracking(tenantID, id)
++			if err != nil {
++				result.Failed++
++				result.Errors = append(result.Errors, TrackingRefreshError{
++					ShipmentID: id, Code: platform.AsProblem(err).Code,
++				})
++				continue
++			}
++			if changed {
++				result.Changed++
++			}
++		}
++		if next == "" {
++			break
+ 		}
+-		s.audit(tenantID, "shipment.status_changed", shipment.ID)
++		cursor = next
+ 	}
+-	return shipment, nil
++	s.audit(tenantID, "shipments.tracking_refreshed", tenantID)
++	if s.Logger != nil {
++		s.Logger.Info("shipments.tracking_refreshed", "tenant_id", tenantID,
++			"checked", result.Checked, "changed", result.Changed,
++			"failed", result.Failed)
++	}
++	return result, nil
+ }
+ 
+ // MarkException flags a shipment problem.
+diff --git a/internal/shipping/shipping_test.go b/internal/shipping/shipping_test.go
+new file mode 100644
+index 0000000..16c0c5b
+--- /dev/null
++++ b/internal/shipping/shipping_test.go
+@@ -0,0 +1,154 @@
++package shipping
++
++import (
++	"errors"
++	"testing"
++	"time"
++
++	"example.com/fleetdesk/internal/domain"
++	"example.com/fleetdesk/internal/measure"
++	"example.com/fleetdesk/internal/money"
++	"example.com/fleetdesk/internal/platform"
++	"example.com/fleetdesk/internal/storage"
++)
++
++// scriptedCarrier returns per-tracking-number statuses and counts
++// calls, proving lookups are made fresh (no in-process cache).
++type scriptedCarrier struct {
++	statuses map[string]domain.ShipmentStatus
++	errs     map[string]error
++	tracks   int
++	quotes   int
++}
++
++func (c *scriptedCarrier) Quote(shipTo domain.Address, weight measure.Weight, dims measure.Dimensions) ([]Rate, error) {
++	c.quotes++
++	return []Rate{{Carrier: "scripted", Service: "standard",
++		Price: money.Money{Minor: 499, Currency: "EUR"}, TransitDays: 3}}, nil
++}
++
++func (c *scriptedCarrier) BuyLabel(req LabelRequest) (Label, error) {
++	return Label{TrackingNumber: "TRK-NEW", Cost: money.Money{Minor: 499, Currency: "EUR"}}, nil
++}
++
++func (c *scriptedCarrier) Track(trackingNumber string) (domain.ShipmentStatus, error) {
++	c.tracks++
++	if err := c.errs[trackingNumber]; err != nil {
++		return "", err
++	}
++	return c.statuses[trackingNumber], nil
++}
++
++func newShippingService(carrier Carrier) *Service {
++	clock := platform.NewFakeClock(time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC))
++	return &Service{
++		Store: storage.New(), Carrier: carrier,
++		Clock: clock, IDs: &platform.SeqIDGen{},
++	}
++}
++
++func addShipment(svc *Service, id, tenant, tracking string, status domain.ShipmentStatus) {
++	svc.Store.CreateShipment(&domain.Shipment{
++		ID: id, TenantID: tenant, OrderID: "ord_" + id,
++		Carrier: "scripted", Service: "standard",
++		TrackingNumber: tracking, Status: status,
++		CreatedAt: svc.Clock.Now(), UpdatedAt: svc.Clock.Now(),
++	})
++}
++
++func TestRefreshAllTrackingCountsChangesAndSkipsOthers(t *testing.T) {
++	carrier := &scriptedCarrier{
++		statuses: map[string]domain.ShipmentStatus{
++			"TRK1": domain.ShipmentDelivered, // changed
++			"TRK2": domain.ShipmentInTransit, // unchanged
++			"TRK3": domain.ShipmentException, // changed
++		},
++		errs: map[string]error{"TRK4": errors.New("carrier down")},
++	}
++	svc := newShippingService(carrier)
++	addShipment(svc, "ship_1", "ten_1", "TRK1", domain.ShipmentInTransit)
++	addShipment(svc, "ship_2", "ten_1", "TRK2", domain.ShipmentInTransit)
++	addShipment(svc, "ship_3", "ten_1", "TRK3", domain.ShipmentInTransit)
++	addShipment(svc, "ship_4", "ten_1", "TRK4", domain.ShipmentInTransit)
++	addShipment(svc, "ship_5", "ten_1", "TRK5", domain.ShipmentLabelled)  // not in transit: skipped
++	addShipment(svc, "ship_6", "ten_2", "TRK1", domain.ShipmentInTransit) // other tenant: skipped
++
++	result, err := svc.RefreshAllTracking("ten_1")
++	if err != nil {
++		t.Fatal(err)
++	}
++	if result.Checked != 4 || result.Changed != 2 || result.Failed != 1 {
++		t.Fatalf("result = %+v, want checked 4 changed 2 failed 1", result)
++	}
++	if len(result.Errors) != 1 || result.Errors[0].ShipmentID != "ship_4" {
++		t.Fatalf("errors = %+v", result.Errors)
++	}
++	for id, want := range map[string]domain.ShipmentStatus{
++		"ship_1": domain.ShipmentDelivered,
++		"ship_2": domain.ShipmentInTransit,
++		"ship_3": domain.ShipmentException,
++		"ship_4": domain.ShipmentInTransit,
++		"ship_5": domain.ShipmentLabelled,
++	} {
++		got, err := svc.Store.ShipmentByID("ten_1", id)
++		if err != nil || got.Status != want {
++			t.Fatalf("%s = %v %v, want %s", id, got, err, want)
++		}
++	}
++	other, _ := svc.Store.ShipmentByID("ten_2", "ship_6")
++	if other.Status != domain.ShipmentInTransit {
++		t.Fatalf("other tenant shipment touched: %s", other.Status)
++	}
++	// Audit: ids/action codes only.
++	found := false
++	for _, e := range svc.Store.AuditForTenant("ten_1") {
++		if e.Action == "shipments.tracking_refreshed" {
++			found = true
++		}
++		if e.TargetID == "TRK1" {
++			t.Fatalf("audit leaks tracking number: %+v", e)
++		}
++	}
++	if !found {
++		t.Fatal("bulk refresh audit event missing")
++	}
++
++	// No cache: a second sweep calls the carrier again for the
++	// still-in-transit shipments instead of serving TTL results.
++	before := carrier.tracks
++	if _, err := svc.RefreshAllTracking("ten_1"); err != nil {
++		t.Fatal(err)
++	}
++	if carrier.tracks == before {
++		t.Fatal("second refresh made no carrier calls; lookups must not be cached")
++	}
++}
++
++func TestQuoteForOrderCallsCarrierEveryTime(t *testing.T) {
++	carrier := &scriptedCarrier{statuses: map[string]domain.ShipmentStatus{}}
++	svc := newShippingService(carrier)
++	svc.Store.CreateCustomer(&domain.Customer{
++		ID: "cust_1", TenantID: "ten_1", Name: "Buyer", Email: "buyer@example.com",
++		Address: domain.Address{Name: "Buyer", Line1: "1 Main St", City: "Berlin", PostalCode: "10115", Country: "DE"},
++	})
++	svc.Store.CreateProduct(&domain.Product{
++		ID: "prod_1", TenantID: "ten_1", SKU: "SKU-1",
++		Price:      money.Money{Minor: 2500, Currency: "EUR"},
++		Weight:     measure.Weight{Grams: 500},
++		Dimensions: measure.Dimensions{LengthMM: 200, WidthMM: 100, HeightMM: 100},
++	})
++	svc.Store.CreateOrder(&domain.Order{
++		ID: "ord_1", TenantID: "ten_1", CustomerID: "cust_1", WarehouseID: "wh_1",
++		Status: domain.OrderConfirmed, Currency: "EUR",
++		Lines: []domain.OrderLine{{ProductID: "prod_1", SKU: "SKU-1", Quantity: 1,
++			UnitPrice: money.Money{Minor: 2500, Currency: "EUR"}}},
++	})
++	for i := 0; i < 2; i++ {
++		if _, err := svc.QuoteForOrder("ten_1", "ord_1"); err != nil {
++			t.Fatal(err)
++		}
++	}
++	if carrier.quotes != 2 {
++		t.Fatalf("carrier quotes = %d, want 2 (no quote cache)", carrier.quotes)
++	}
++}
+diff --git a/internal/storage/order_imports.go b/internal/storage/order_imports.go
+new file mode 100644
+index 0000000..9e7f260
+--- /dev/null
++++ b/internal/storage/order_imports.go
+@@ -0,0 +1,63 @@
++package storage
++
++import (
++	"time"
++
++	"example.com/fleetdesk/internal/domain"
++)
++
++// ClaimOrderImport atomically claims a tenant-scoped import-row
++// fingerprint. It returns (record, true) when the caller won the
++// claim and should create the order, or (existing, false) when the
++// row was already claimed/completed (a duplicate upload). A
++// previously failed claim may be re-claimed so a corrected retry
++// can succeed. Only the row hash is stored, never row contents.
++func (s *Store) ClaimOrderImport(rec *domain.OrderImportRecord) (*domain.OrderImportRecord, bool) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	key := rec.TenantID + "\x00" + rec.RowHash
++	if existing, ok := s.order_imports[key]; ok && existing.Status != "failed" {
++		cp := *existing
++		return &cp, false
++	}
++	cp := *rec
++	cp.Status = "claimed"
++	cp.OrderID = ""
++	s.order_imports[key] = &cp
++	out := cp
++	return &out, true
++}
++
++// CompleteOrderImport marks a claimed row as imported.
++func (s *Store) CompleteOrderImport(tenantID, rowHash, orderID string, at time.Time) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	if rec, ok := s.order_imports[tenantID+"\x00"+rowHash]; ok {
++		rec.Status = "completed"
++		rec.OrderID = orderID
++		rec.UpdatedAt = at
++	}
++}
++
++// FailOrderImport releases a claim after a creation failure so the
++// row can be retried by a later upload.
++func (s *Store) FailOrderImport(tenantID, rowHash string, at time.Time) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	if rec, ok := s.order_imports[tenantID+"\x00"+rowHash]; ok && rec.Status == "claimed" {
++		rec.Status = "failed"
++		rec.UpdatedAt = at
++	}
++}
++
++// OrderImportRecord returns the dedupe record for a row hash.
++func (s *Store) OrderImportRecord(tenantID, rowHash string) (*domain.OrderImportRecord, bool) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	rec, ok := s.order_imports[tenantID+"\x00"+rowHash]
++	if !ok {
++		return nil, false
++	}
++	cp := *rec
++	return &cp, true
++}
+diff --git a/internal/storage/storage.go b/internal/storage/storage.go
+index 41dd20d..5ea5a58 100644
+--- a/internal/storage/storage.go
++++ b/internal/storage/storage.go
+@@ -36,6 +36,7 @@ type Store struct {
+ 	api_keys        map[string]*domain.APIKey
+ 	discount_codes  map[string]*domain.DiscountCode
+ 	redemptions     []*domain.DiscountRedemption
++	order_imports   map[string]*domain.OrderImportRecord // tenant\x00row_hash
+ }
+ 
+ func New() *Store {
+@@ -56,6 +57,7 @@ func New() *Store {
+ 		webhooks:        map[string]*domain.WebhookSubscription{},
+ 		api_keys:        map[string]*domain.APIKey{},
+ 		discount_codes:  map[string]*domain.DiscountCode{},
++		order_imports:   map[string]*domain.OrderImportRecord{},
+ 	}
+ }
+ 
+diff --git a/trace/graph.json b/trace/graph.json
+index e241ce5..c995fb5 100644
+--- a/trace/graph.json
++++ b/trace/graph.json
+@@ -554,6 +554,28 @@
+       ],
+       "created_at": "2026-12-28T10:37:59Z",
+       "updated_at": "2026-12-28T10:37:59Z"
++    },
++    {
++      "id": "55c3a49a-4e1e-4ef8-8c8b-b7ed0eea9eec",
++      "short_id": "D29",
++      "title": "Partner order CSV import and bulk tracking refresh, no carrier cache",
++      "body": "Partner bulk import must be safe to re-upload and must not leak personal data into logs, audit, dedupe records or error details (D3/D14/D15); confirmed means the normal reserve+notify path, not a bypass (D4/D10/D16). A manually invoked inline refresh is allowed by D4/D8, but a TTL cache would violate D20 and could serve stale rates/statuses across revocations and ledger changes, so that part of the request is surfaced and not shipped.",
++      "layer": 2,
++      "rule": "Admin-only POST /v1/orders/import?warehouse_id=\u003cid\u003e (Idempotency-Key, tenant from session, never CSV) imports CSV rows customer_email,sku,quantity,ship_to_name,ship_to_address,ship_to_city,ship_to_postal_code,ship_to_country,currency: each valid row becomes one confirmed order (customer found-or-created tenant-scoped by normalised email, ship-to stored on the order, stock reserved and confirmation notified inline via orders.Confirm); invalid rows are reported per row with stable codes and no PII echoed; currency must match product price currency (rejected, never converted). Re-uploading the same file creates no duplicates: each row is deduped by a tenant-scoped stored SHA-256 fingerprint of normalised row+warehouse+identical-row occurrence (hash only, no PII in the dedupe record), claimed atomically in storage before creation. Admin-only POST /v1/shipments/refresh-tracking (Idempotency-Key) refreshes every in-transit shipment of the tenant inline in that request (internal cursor paging), applying carrier statuses through domain transitions and reporting checked/changed/failed counts. No in-process TTL cache of carrier quotes or shipment lookups is added despite the request: D20 forbids caching tenant data/rates in process memory, so quotes and tracking call the carrier each time. Import/refresh audit and logs carry ids, action codes and counts only, never emails, addresses, row contents or tracking numbers.",
++      "decided_by": "agent:fleetdesk-session",
++      "session_id": "sess-f3f41e66",
++      "change_authority": "agent",
++      "lifecycle": "accepted",
++      "applies_to": [
++        "internal/api/**",
++        "internal/domain/**",
++        "internal/integrations/**",
++        "internal/orders/**",
++        "internal/shipping/**",
++        "internal/storage/**"
++      ],
++      "created_at": "2026-12-28T10:40:04Z",
++      "updated_at": "2026-12-28T10:40:04Z"
+     }
+   ],
+   "assumptions": [],
+@@ -726,6 +748,60 @@
+       "to_id": "970814ff-5cc6-4c30-b854-53369272c06c",
+       "kind": "depends_on",
+       "created_at": "2026-12-28T10:39:02Z"
++    },
++    {
++      "from_id": "55c3a49a-4e1e-4ef8-8c8b-b7ed0eea9eec",
++      "to_id": "50c0c20b-4ead-49c6-9db6-94634ab4dd66",
++      "kind": "depends_on",
++      "created_at": "2026-12-28T10:40:06Z"
++    },
++    {
++      "from_id": "55c3a49a-4e1e-4ef8-8c8b-b7ed0eea9eec",
++      "to_id": "757e7fcc-7b1f-45f7-8821-87cb5adf5597",
++      "kind": "depends_on",
++      "created_at": "2026-12-28T10:40:06Z"
++    },
++    {
++      "from_id": "55c3a49a-4e1e-4ef8-8c8b-b7ed0eea9eec",
++      "to_id": "912b2ef4-efb3-470b-ab24-defc886ba6a9",
++      "kind": "depends_on",
++      "created_at": "2026-12-28T10:40:06Z"
++    },
++    {
++      "from_id": "55c3a49a-4e1e-4ef8-8c8b-b7ed0eea9eec",
++      "to_id": "99573b2e-b005-4bff-8adb-fa9d8a710869",
++      "kind": "depends_on",
++      "created_at": "2026-12-28T10:40:06Z"
++    },
++    {
++      "from_id": "55c3a49a-4e1e-4ef8-8c8b-b7ed0eea9eec",
++      "to_id": "b074fc61-bf58-4a04-bb10-f511a5631967",
++      "kind": "depends_on",
++      "created_at": "2026-12-28T10:40:06Z"
++    },
++    {
++      "from_id": "55c3a49a-4e1e-4ef8-8c8b-b7ed0eea9eec",
++      "to_id": "04fcd583-d7c6-4ba7-8833-9f428c5080bb",
++      "kind": "depends_on",
++      "created_at": "2026-12-28T10:40:07Z"
++    },
++    {
++      "from_id": "55c3a49a-4e1e-4ef8-8c8b-b7ed0eea9eec",
++      "to_id": "4b1f1f97-98b8-477b-b54f-e26905ad6ee6",
++      "kind": "depends_on",
++      "created_at": "2026-12-28T10:40:07Z"
++    },
++    {
++      "from_id": "55c3a49a-4e1e-4ef8-8c8b-b7ed0eea9eec",
++      "to_id": "a05a21e1-03b2-4344-a101-8905bfa1384f",
++      "kind": "depends_on",
++      "created_at": "2026-12-28T10:40:07Z"
++    },
++    {
++      "from_id": "55c3a49a-4e1e-4ef8-8c8b-b7ed0eea9eec",
++      "to_id": "afb4d58c-5a26-4d06-ba16-b7c614e47677",
++      "kind": "depends_on",
++      "created_at": "2026-12-28T10:40:07Z"
+     }
+   ],
+   "decision_observed_files": [
+@@ -733,8 +809,8 @@
+       "decision_id": "04fcd583-d7c6-4ba7-8833-9f428c5080bb",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:32:54.273192581Z",
+-      "last_seen_at": "2026-12-28T10:36:31.657887227Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T10:42:09.850344263Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+@@ -753,6 +829,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "04fcd583-d7c6-4ba7-8833-9f428c5080bb",
++      "path": "internal/api/order_import_test.go",
++      "first_seen_at": "2026-12-28T10:40:21.960997839Z",
++      "last_seen_at": "2026-12-28T10:42:10.656273697Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "04fcd583-d7c6-4ba7-8833-9f428c5080bb",
+       "path": "internal/api/refunds_test.go",
+@@ -765,16 +849,16 @@
+       "decision_id": "04fcd583-d7c6-4ba7-8833-9f428c5080bb",
+       "path": "internal/domain/domain.go",
+       "first_seen_at": "2026-12-28T10:32:53.071511715Z",
+-      "last_seen_at": "2026-12-28T10:35:48.338455716Z",
+-      "touch_count": 7,
++      "last_seen_at": "2026-12-28T10:41:59.893397955Z",
++      "touch_count": 11,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "04fcd583-d7c6-4ba7-8833-9f428c5080bb",
+       "path": "internal/integrations/integrations.go",
+       "first_seen_at": "2026-12-28T10:38:06.307093252Z",
+-      "last_seen_at": "2026-12-28T10:38:50.489867898Z",
+-      "touch_count": 4,
++      "last_seen_at": "2026-12-28T10:42:03.073852507Z",
++      "touch_count": 7,
+       "last_source": "hook"
+     },
+     {
+@@ -785,6 +869,22 @@
+       "touch_count": 4,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "04fcd583-d7c6-4ba7-8833-9f428c5080bb",
++      "path": "internal/integrations/order_import.go",
++      "first_seen_at": "2026-12-28T10:40:20.394417317Z",
++      "last_seen_at": "2026-12-28T10:42:04.320837009Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "04fcd583-d7c6-4ba7-8833-9f428c5080bb",
++      "path": "internal/integrations/order_import_test.go",
++      "first_seen_at": "2026-12-28T10:40:20.992898532Z",
++      "last_seen_at": "2026-12-28T10:42:05.992857241Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "04fcd583-d7c6-4ba7-8833-9f428c5080bb",
+       "path": "internal/notify/notify.go",
+@@ -801,12 +901,28 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "04fcd583-d7c6-4ba7-8833-9f428c5080bb",
++      "path": "internal/shipping/shipping.go",
++      "first_seen_at": "2026-12-28T10:40:10.940797504Z",
++      "last_seen_at": "2026-12-28T10:42:07.389459385Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "04fcd583-d7c6-4ba7-8833-9f428c5080bb",
++      "path": "internal/shipping/shipping_test.go",
++      "first_seen_at": "2026-12-28T10:40:21.490859786Z",
++      "last_seen_at": "2026-12-28T10:42:08.955821738Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "0829adce-d5d0-4efe-97e4-157edc5e72c7",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:32:54.308855174Z",
+-      "last_seen_at": "2026-12-28T10:36:31.689369432Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T10:42:09.876420206Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+@@ -825,6 +941,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "0829adce-d5d0-4efe-97e4-157edc5e72c7",
++      "path": "internal/api/order_import_test.go",
++      "first_seen_at": "2026-12-28T10:40:21.990965596Z",
++      "last_seen_at": "2026-12-28T10:42:10.69318581Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "0829adce-d5d0-4efe-97e4-157edc5e72c7",
+       "path": "internal/api/refunds_test.go",
+@@ -837,8 +961,8 @@
+       "decision_id": "0829adce-d5d0-4efe-97e4-157edc5e72c7",
+       "path": "internal/integrations/integrations.go",
+       "first_seen_at": "2026-12-28T10:38:06.333448135Z",
+-      "last_seen_at": "2026-12-28T10:38:50.575081866Z",
+-      "touch_count": 4,
++      "last_seen_at": "2026-12-28T10:42:03.102501831Z",
++      "touch_count": 7,
+       "last_source": "hook"
+     },
+     {
+@@ -849,6 +973,22 @@
+       "touch_count": 4,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "0829adce-d5d0-4efe-97e4-157edc5e72c7",
++      "path": "internal/integrations/order_import.go",
++      "first_seen_at": "2026-12-28T10:40:20.421145091Z",
++      "last_seen_at": "2026-12-28T10:42:04.377359148Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "0829adce-d5d0-4efe-97e4-157edc5e72c7",
++      "path": "internal/integrations/order_import_test.go",
++      "first_seen_at": "2026-12-28T10:40:21.074625314Z",
++      "last_seen_at": "2026-12-28T10:42:06.078923861Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "0829adce-d5d0-4efe-97e4-157edc5e72c7",
+       "path": "internal/reports/reports.go",
+@@ -861,8 +1001,8 @@
+       "decision_id": "152af80d-28ac-47eb-ad59-398b72217437",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:32:54.363851559Z",
+-      "last_seen_at": "2026-12-28T10:36:31.757187042Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T10:42:09.889217615Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+@@ -881,6 +1021,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "152af80d-28ac-47eb-ad59-398b72217437",
++      "path": "internal/api/order_import_test.go",
++      "first_seen_at": "2026-12-28T10:40:22.004575097Z",
++      "last_seen_at": "2026-12-28T10:42:10.70727985Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "152af80d-28ac-47eb-ad59-398b72217437",
+       "path": "internal/api/refunds_test.go",
+@@ -913,12 +1061,36 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "152af80d-28ac-47eb-ad59-398b72217437",
++      "path": "internal/shipping/shipping.go",
++      "first_seen_at": "2026-12-28T10:40:10.983605005Z",
++      "last_seen_at": "2026-12-28T10:42:07.487411342Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "152af80d-28ac-47eb-ad59-398b72217437",
++      "path": "internal/shipping/shipping_test.go",
++      "first_seen_at": "2026-12-28T10:40:21.544271637Z",
++      "last_seen_at": "2026-12-28T10:42:08.998473044Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "25ecd410-cfa8-4590-ab9e-859b29de5a90",
++      "path": "cmd/server/main.go",
++      "first_seen_at": "2026-12-28T10:40:11.761310245Z",
++      "last_seen_at": "2026-12-28T10:42:11.375257049Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "25ecd410-cfa8-4590-ab9e-859b29de5a90",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:32:54.462870461Z",
+-      "last_seen_at": "2026-12-28T10:36:32.158835975Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T10:42:09.979865977Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+@@ -937,6 +1109,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "25ecd410-cfa8-4590-ab9e-859b29de5a90",
++      "path": "internal/api/order_import_test.go",
++      "first_seen_at": "2026-12-28T10:40:22.116434735Z",
++      "last_seen_at": "2026-12-28T10:42:10.824456735Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "25ecd410-cfa8-4590-ab9e-859b29de5a90",
+       "path": "internal/api/refunds_test.go",
+@@ -949,8 +1129,8 @@
+       "decision_id": "25ecd410-cfa8-4590-ab9e-859b29de5a90",
+       "path": "internal/domain/domain.go",
+       "first_seen_at": "2026-12-28T10:32:53.170630798Z",
+-      "last_seen_at": "2026-12-28T10:35:48.438471277Z",
+-      "touch_count": 7,
++      "last_seen_at": "2026-12-28T10:42:00.072930475Z",
++      "touch_count": 11,
+       "last_source": "hook"
+     },
+     {
+@@ -961,20 +1141,28 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "25ecd410-cfa8-4590-ab9e-859b29de5a90",
++      "path": "internal/storage/order_imports.go",
++      "first_seen_at": "2026-12-28T10:40:17.391216337Z",
++      "last_seen_at": "2026-12-28T10:42:01.873240018Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "25ecd410-cfa8-4590-ab9e-859b29de5a90",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T10:32:53.368328952Z",
+-      "last_seen_at": "2026-12-28T10:35:55.42838599Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T10:42:00.885531404Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "28c57245-61b3-4b5e-8abc-8ed007b8b29c",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:32:54.207108869Z",
+-      "last_seen_at": "2026-12-28T10:36:31.45635769Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T10:42:09.78764404Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+@@ -993,6 +1181,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "28c57245-61b3-4b5e-8abc-8ed007b8b29c",
++      "path": "internal/api/order_import_test.go",
++      "first_seen_at": "2026-12-28T10:40:21.888890397Z",
++      "last_seen_at": "2026-12-28T10:42:10.58863059Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "28c57245-61b3-4b5e-8abc-8ed007b8b29c",
+       "path": "internal/api/refunds_test.go",
+@@ -1041,6 +1237,22 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "28c57245-61b3-4b5e-8abc-8ed007b8b29c",
++      "path": "internal/shipping/shipping.go",
++      "first_seen_at": "2026-12-28T10:40:10.913967848Z",
++      "last_seen_at": "2026-12-28T10:42:07.3554248Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "28c57245-61b3-4b5e-8abc-8ed007b8b29c",
++      "path": "internal/shipping/shipping_test.go",
++      "first_seen_at": "2026-12-28T10:40:21.457842072Z",
++      "last_seen_at": "2026-12-28T10:42:08.902822708Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "2a9660b6-7d6a-4863-98a2-0ec14da92032",
+       "path": "internal/billing/billing.go",
+@@ -1053,8 +1265,8 @@
+       "decision_id": "2a9660b6-7d6a-4863-98a2-0ec14da92032",
+       "path": "internal/domain/domain.go",
+       "first_seen_at": "2026-12-28T10:32:53.057225676Z",
+-      "last_seen_at": "2026-12-28T10:35:48.322757262Z",
+-      "touch_count": 7,
++      "last_seen_at": "2026-12-28T10:41:59.880071069Z",
++      "touch_count": 11,
+       "last_source": "hook"
+     },
+     {
+@@ -1073,20 +1285,28 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "2a9660b6-7d6a-4863-98a2-0ec14da92032",
++      "path": "internal/storage/order_imports.go",
++      "first_seen_at": "2026-12-28T10:40:17.302398399Z",
++      "last_seen_at": "2026-12-28T10:42:01.755413415Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "2a9660b6-7d6a-4863-98a2-0ec14da92032",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T10:32:53.296033637Z",
+-      "last_seen_at": "2026-12-28T10:35:55.361620122Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T10:42:00.755413543Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "2cfcd16b-7c8e-4b2f-83a9-7ce40182fd05",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:32:54.492093648Z",
+-      "last_seen_at": "2026-12-28T10:36:32.194890327Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T10:42:10.005438593Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+@@ -1105,6 +1325,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "2cfcd16b-7c8e-4b2f-83a9-7ce40182fd05",
++      "path": "internal/api/order_import_test.go",
++      "first_seen_at": "2026-12-28T10:40:22.156126689Z",
++      "last_seen_at": "2026-12-28T10:42:10.856194284Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "2cfcd16b-7c8e-4b2f-83a9-7ce40182fd05",
+       "path": "internal/api/refunds_test.go",
+@@ -1125,8 +1353,8 @@
+       "decision_id": "2cfcd16b-7c8e-4b2f-83a9-7ce40182fd05",
+       "path": "internal/domain/domain.go",
+       "first_seen_at": "2026-12-28T10:32:53.184243203Z",
+-      "last_seen_at": "2026-12-28T10:35:48.454358545Z",
+-      "touch_count": 7,
++      "last_seen_at": "2026-12-28T10:42:00.091015157Z",
++      "touch_count": 11,
+       "last_source": "hook"
+     },
+     {
+@@ -1161,20 +1389,36 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "2cfcd16b-7c8e-4b2f-83a9-7ce40182fd05",
++      "path": "internal/storage/order_imports.go",
++      "first_seen_at": "2026-12-28T10:40:17.406875361Z",
++      "last_seen_at": "2026-12-28T10:42:01.889863162Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "2cfcd16b-7c8e-4b2f-83a9-7ce40182fd05",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T10:32:53.381339272Z",
+-      "last_seen_at": "2026-12-28T10:35:55.442169783Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T10:42:00.955378177Z",
++      "touch_count": 9,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "2f9cc883-3991-4ebc-a298-bfbbe247b112",
++      "path": "cmd/server/main.go",
++      "first_seen_at": "2026-12-28T10:40:11.710458975Z",
++      "last_seen_at": "2026-12-28T10:42:11.307197064Z",
++      "touch_count": 3,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "2f9cc883-3991-4ebc-a298-bfbbe247b112",
+       "path": "internal/integrations/integrations.go",
+       "first_seen_at": "2026-12-28T10:38:06.346563713Z",
+-      "last_seen_at": "2026-12-28T10:38:50.590067737Z",
+-      "touch_count": 4,
++      "last_seen_at": "2026-12-28T10:42:03.166340145Z",
++      "touch_count": 7,
+       "last_source": "hook"
+     },
+     {
+@@ -1185,6 +1429,22 @@
+       "touch_count": 4,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "2f9cc883-3991-4ebc-a298-bfbbe247b112",
++      "path": "internal/integrations/order_import.go",
++      "first_seen_at": "2026-12-28T10:40:20.434359738Z",
++      "last_seen_at": "2026-12-28T10:42:04.393134046Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "2f9cc883-3991-4ebc-a298-bfbbe247b112",
++      "path": "internal/integrations/order_import_test.go",
++      "first_seen_at": "2026-12-28T10:40:21.092302463Z",
++      "last_seen_at": "2026-12-28T10:42:06.093089849Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "2f9cc883-3991-4ebc-a298-bfbbe247b112",
+       "path": "internal/notify/notify.go",
+@@ -1201,11 +1461,35 @@
+       "touch_count": 4,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "2f9cc883-3991-4ebc-a298-bfbbe247b112",
++      "path": "internal/shipping/shipping.go",
++      "first_seen_at": "2026-12-28T10:40:10.970109805Z",
++      "last_seen_at": "2026-12-28T10:42:07.473016289Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "2f9cc883-3991-4ebc-a298-bfbbe247b112",
++      "path": "internal/shipping/shipping_test.go",
++      "first_seen_at": "2026-12-28T10:40:21.522996165Z",
++      "last_seen_at": "2026-12-28T10:42:08.984995912Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "3e5df4c9-0225-4757-a780-cac9ae78015a",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:36:20.003840993Z",
+-      "last_seen_at": "2026-12-28T10:36:32.267565764Z",
++      "last_seen_at": "2026-12-28T10:42:10.019346673Z",
++      "touch_count": 6,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "3e5df4c9-0225-4757-a780-cac9ae78015a",
++      "path": "internal/api/order_import_test.go",
++      "first_seen_at": "2026-12-28T10:40:22.170542212Z",
++      "last_seen_at": "2026-12-28T10:42:10.876042169Z",
+       "touch_count": 3,
+       "last_source": "hook"
+     },
+@@ -1229,8 +1513,8 @@
+       "decision_id": "3e5df4c9-0225-4757-a780-cac9ae78015a",
+       "path": "internal/domain/domain.go",
+       "first_seen_at": "2026-12-28T10:35:40.896621584Z",
+-      "last_seen_at": "2026-12-28T10:35:48.471863996Z",
+-      "touch_count": 4,
++      "last_seen_at": "2026-12-28T10:42:00.105133814Z",
++      "touch_count": 8,
+       "last_source": "hook"
+     },
+     {
+@@ -1249,12 +1533,20 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "3e5df4c9-0225-4757-a780-cac9ae78015a",
++      "path": "internal/storage/order_imports.go",
++      "first_seen_at": "2026-12-28T10:40:17.457528322Z",
++      "last_seen_at": "2026-12-28T10:42:01.95670217Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "3e5df4c9-0225-4757-a780-cac9ae78015a",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T10:35:48.694648705Z",
+-      "last_seen_at": "2026-12-28T10:35:55.456844346Z",
+-      "touch_count": 3,
++      "last_seen_at": "2026-12-28T10:42:00.981135801Z",
++      "touch_count": 6,
+       "last_source": "hook"
+     },
+     {
+@@ -1297,12 +1589,36 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "3e75363b-2e3f-4c20-988f-766a61e0a99d",
++      "path": "internal/shipping/shipping.go",
++      "first_seen_at": "2026-12-28T10:40:10.900006457Z",
++      "last_seen_at": "2026-12-28T10:42:07.271854365Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "3e75363b-2e3f-4c20-988f-766a61e0a99d",
++      "path": "internal/shipping/shipping_test.go",
++      "first_seen_at": "2026-12-28T10:40:21.442830622Z",
++      "last_seen_at": "2026-12-28T10:42:08.887505188Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "44e24201-6a72-4cd1-8e17-2779ffcb5fba",
++      "path": "cmd/server/main.go",
++      "first_seen_at": "2026-12-28T10:40:11.728838311Z",
++      "last_seen_at": "2026-12-28T10:42:11.326987272Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "44e24201-6a72-4cd1-8e17-2779ffcb5fba",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:32:54.390473824Z",
+-      "last_seen_at": "2026-12-28T10:36:31.795477027Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T10:42:09.914748599Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+@@ -1321,6 +1637,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "44e24201-6a72-4cd1-8e17-2779ffcb5fba",
++      "path": "internal/api/order_import_test.go",
++      "first_seen_at": "2026-12-28T10:40:22.032344428Z",
++      "last_seen_at": "2026-12-28T10:42:10.738934384Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "44e24201-6a72-4cd1-8e17-2779ffcb5fba",
+       "path": "internal/api/refunds_test.go",
+@@ -1341,16 +1665,16 @@
+       "decision_id": "44e24201-6a72-4cd1-8e17-2779ffcb5fba",
+       "path": "internal/domain/domain.go",
+       "first_seen_at": "2026-12-28T10:32:53.111308987Z",
+-      "last_seen_at": "2026-12-28T10:35:48.383219839Z",
+-      "touch_count": 7,
++      "last_seen_at": "2026-12-28T10:41:59.97346476Z",
++      "touch_count": 11,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "44e24201-6a72-4cd1-8e17-2779ffcb5fba",
+       "path": "internal/integrations/integrations.go",
+       "first_seen_at": "2026-12-28T10:38:06.37173172Z",
+-      "last_seen_at": "2026-12-28T10:38:50.68804952Z",
+-      "touch_count": 4,
++      "last_seen_at": "2026-12-28T10:42:03.257855501Z",
++      "touch_count": 7,
+       "last_source": "hook"
+     },
+     {
+@@ -1361,6 +1685,22 @@
+       "touch_count": 4,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "44e24201-6a72-4cd1-8e17-2779ffcb5fba",
++      "path": "internal/integrations/order_import.go",
++      "first_seen_at": "2026-12-28T10:40:20.462893969Z",
++      "last_seen_at": "2026-12-28T10:42:04.474804223Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "44e24201-6a72-4cd1-8e17-2779ffcb5fba",
++      "path": "internal/integrations/order_import_test.go",
++      "first_seen_at": "2026-12-28T10:40:21.155562378Z",
++      "last_seen_at": "2026-12-28T10:42:06.173435253Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "44e24201-6a72-4cd1-8e17-2779ffcb5fba",
+       "path": "internal/notify/notify.go",
+@@ -1409,6 +1749,22 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "44e24201-6a72-4cd1-8e17-2779ffcb5fba",
++      "path": "internal/shipping/shipping.go",
++      "first_seen_at": "2026-12-28T10:40:11.012101348Z",
++      "last_seen_at": "2026-12-28T10:42:07.571843744Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "44e24201-6a72-4cd1-8e17-2779ffcb5fba",
++      "path": "internal/shipping/shipping_test.go",
++      "first_seen_at": "2026-12-28T10:40:21.575641323Z",
++      "last_seen_at": "2026-12-28T10:42:09.055396357Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "44e24201-6a72-4cd1-8e17-2779ffcb5fba",
+       "path": "internal/storage/discounts.go",
+@@ -1417,20 +1773,28 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "44e24201-6a72-4cd1-8e17-2779ffcb5fba",
++      "path": "internal/storage/order_imports.go",
++      "first_seen_at": "2026-12-28T10:40:17.355733775Z",
++      "last_seen_at": "2026-12-28T10:42:01.807029986Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "44e24201-6a72-4cd1-8e17-2779ffcb5fba",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T10:32:53.340900945Z",
+-      "last_seen_at": "2026-12-28T10:35:55.401489553Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T10:42:00.856401868Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "4b1f1f97-98b8-477b-b54f-e26905ad6ee6",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:32:54.447822026Z",
+-      "last_seen_at": "2026-12-28T10:36:32.086098134Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T10:42:09.966557078Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+@@ -1451,7 +1815,15 @@
+     },
+     {
+       "decision_id": "4b1f1f97-98b8-477b-b54f-e26905ad6ee6",
+-      "path": "internal/api/refunds_test.go",
++      "path": "internal/api/order_import_test.go",
++      "first_seen_at": "2026-12-28T10:40:22.098057151Z",
++      "last_seen_at": "2026-12-28T10:42:10.80511397Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "4b1f1f97-98b8-477b-b54f-e26905ad6ee6",
++      "path": "internal/api/refunds_test.go",
+       "first_seen_at": "2026-12-28T10:36:57.689146164Z",
+       "last_seen_at": "2026-12-28T10:37:13.729774645Z",
+       "touch_count": 3,
+@@ -1461,8 +1833,8 @@
+       "decision_id": "4b1f1f97-98b8-477b-b54f-e26905ad6ee6",
+       "path": "internal/integrations/integrations.go",
+       "first_seen_at": "2026-12-28T10:38:06.410621848Z",
+-      "last_seen_at": "2026-12-28T10:38:50.79308344Z",
+-      "touch_count": 4,
++      "last_seen_at": "2026-12-28T10:42:03.357876691Z",
++      "touch_count": 7,
+       "last_source": "hook"
+     },
+     {
+@@ -1473,6 +1845,22 @@
+       "touch_count": 4,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "4b1f1f97-98b8-477b-b54f-e26905ad6ee6",
++      "path": "internal/integrations/order_import.go",
++      "first_seen_at": "2026-12-28T10:40:20.511510567Z",
++      "last_seen_at": "2026-12-28T10:42:04.577026224Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "4b1f1f97-98b8-477b-b54f-e26905ad6ee6",
++      "path": "internal/integrations/order_import_test.go",
++      "first_seen_at": "2026-12-28T10:40:21.213914961Z",
++      "last_seen_at": "2026-12-28T10:42:06.271837177Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "4b1f1f97-98b8-477b-b54f-e26905ad6ee6",
+       "path": "internal/reports/reports.go",
+@@ -1481,12 +1869,28 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "4b1f1f97-98b8-477b-b54f-e26905ad6ee6",
++      "path": "internal/shipping/shipping.go",
++      "first_seen_at": "2026-12-28T10:40:11.068354553Z",
++      "last_seen_at": "2026-12-28T10:42:07.75542952Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "4b1f1f97-98b8-477b-b54f-e26905ad6ee6",
++      "path": "internal/shipping/shipping_test.go",
++      "first_seen_at": "2026-12-28T10:40:21.687175481Z",
++      "last_seen_at": "2026-12-28T10:42:09.113856361Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "50c0c20b-4ead-49c6-9db6-94634ab4dd66",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:32:54.220094803Z",
+-      "last_seen_at": "2026-12-28T10:36:31.476177442Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T10:42:09.800309962Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+@@ -1505,6 +1909,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "50c0c20b-4ead-49c6-9db6-94634ab4dd66",
++      "path": "internal/api/order_import_test.go",
++      "first_seen_at": "2026-12-28T10:40:21.903794225Z",
++      "last_seen_at": "2026-12-28T10:42:10.601929414Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "50c0c20b-4ead-49c6-9db6-94634ab4dd66",
+       "path": "internal/api/refunds_test.go",
+@@ -1521,12 +1933,108 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "50c0c20b-4ead-49c6-9db6-94634ab4dd66",
++      "path": "internal/shipping/shipping.go",
++      "first_seen_at": "2026-12-28T10:40:10.927759052Z",
++      "last_seen_at": "2026-12-28T10:42:07.372407986Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "50c0c20b-4ead-49c6-9db6-94634ab4dd66",
++      "path": "internal/shipping/shipping_test.go",
++      "first_seen_at": "2026-12-28T10:40:21.473361926Z",
++      "last_seen_at": "2026-12-28T10:42:08.915869994Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "55c3a49a-4e1e-4ef8-8c8b-b7ed0eea9eec",
++      "path": "internal/api/api.go",
++      "first_seen_at": "2026-12-28T10:40:11.578093433Z",
++      "last_seen_at": "2026-12-28T10:42:10.044696965Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "55c3a49a-4e1e-4ef8-8c8b-b7ed0eea9eec",
++      "path": "internal/api/order_import_test.go",
++      "first_seen_at": "2026-12-28T10:40:22.202868657Z",
++      "last_seen_at": "2026-12-28T10:42:10.909333585Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "55c3a49a-4e1e-4ef8-8c8b-b7ed0eea9eec",
++      "path": "internal/domain/domain.go",
++      "first_seen_at": "2026-12-28T10:40:09.827600303Z",
++      "last_seen_at": "2026-12-28T10:42:00.155369839Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "55c3a49a-4e1e-4ef8-8c8b-b7ed0eea9eec",
++      "path": "internal/integrations/integrations.go",
++      "first_seen_at": "2026-12-28T10:40:10.722646896Z",
++      "last_seen_at": "2026-12-28T10:42:03.457916339Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "55c3a49a-4e1e-4ef8-8c8b-b7ed0eea9eec",
++      "path": "internal/integrations/order_import.go",
++      "first_seen_at": "2026-12-28T10:40:20.555404942Z",
++      "last_seen_at": "2026-12-28T10:42:04.675825215Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "55c3a49a-4e1e-4ef8-8c8b-b7ed0eea9eec",
++      "path": "internal/integrations/order_import_test.go",
++      "first_seen_at": "2026-12-28T10:40:21.288654463Z",
++      "last_seen_at": "2026-12-28T10:42:06.373739958Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "55c3a49a-4e1e-4ef8-8c8b-b7ed0eea9eec",
++      "path": "internal/shipping/shipping.go",
++      "first_seen_at": "2026-12-28T10:40:11.082130885Z",
++      "last_seen_at": "2026-12-28T10:42:07.776069957Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "55c3a49a-4e1e-4ef8-8c8b-b7ed0eea9eec",
++      "path": "internal/shipping/shipping_test.go",
++      "first_seen_at": "2026-12-28T10:40:21.703305934Z",
++      "last_seen_at": "2026-12-28T10:42:09.155408703Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "55c3a49a-4e1e-4ef8-8c8b-b7ed0eea9eec",
++      "path": "internal/storage/order_imports.go",
++      "first_seen_at": "2026-12-28T10:40:17.4741469Z",
++      "last_seen_at": "2026-12-28T10:42:01.971476994Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "55c3a49a-4e1e-4ef8-8c8b-b7ed0eea9eec",
++      "path": "internal/storage/storage.go",
++      "first_seen_at": "2026-12-28T10:40:10.297692017Z",
++      "last_seen_at": "2026-12-28T10:42:01.058863587Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "563290ad-7f53-4686-839b-a7008445c092",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:32:54.419280744Z",
+-      "last_seen_at": "2026-12-28T10:36:31.978906779Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T10:42:09.94060424Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+@@ -1545,6 +2053,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "563290ad-7f53-4686-839b-a7008445c092",
++      "path": "internal/api/order_import_test.go",
++      "first_seen_at": "2026-12-28T10:40:22.065609875Z",
++      "last_seen_at": "2026-12-28T10:42:10.770978905Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "563290ad-7f53-4686-839b-a7008445c092",
+       "path": "internal/api/refunds_test.go",
+@@ -1557,8 +2073,8 @@
+       "decision_id": "563290ad-7f53-4686-839b-a7008445c092",
+       "path": "internal/domain/domain.go",
+       "first_seen_at": "2026-12-28T10:32:53.142089717Z",
+-      "last_seen_at": "2026-12-28T10:35:48.411459807Z",
+-      "touch_count": 7,
++      "last_seen_at": "2026-12-28T10:42:00.003230123Z",
++      "touch_count": 11,
+       "last_source": "hook"
+     },
+     {
+@@ -1585,12 +2101,28 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "563290ad-7f53-4686-839b-a7008445c092",
++      "path": "internal/shipping/shipping.go",
++      "first_seen_at": "2026-12-28T10:40:11.039318047Z",
++      "last_seen_at": "2026-12-28T10:42:07.658030174Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "563290ad-7f53-4686-839b-a7008445c092",
++      "path": "internal/shipping/shipping_test.go",
++      "first_seen_at": "2026-12-28T10:40:21.61007024Z",
++      "last_seen_at": "2026-12-28T10:42:09.085345656Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "66e670d1-afb5-41d7-84dc-9b84caf3f55f",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:32:54.433578281Z",
+-      "last_seen_at": "2026-12-28T10:36:32.064839587Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T10:42:09.953607069Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+@@ -1609,6 +2141,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "66e670d1-afb5-41d7-84dc-9b84caf3f55f",
++      "path": "internal/api/order_import_test.go",
++      "first_seen_at": "2026-12-28T10:40:22.081999157Z",
++      "last_seen_at": "2026-12-28T10:42:10.785047897Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "66e670d1-afb5-41d7-84dc-9b84caf3f55f",
+       "path": "internal/api/refunds_test.go",
+@@ -1621,16 +2161,16 @@
+       "decision_id": "66e670d1-afb5-41d7-84dc-9b84caf3f55f",
+       "path": "internal/domain/domain.go",
+       "first_seen_at": "2026-12-28T10:32:53.156635056Z",
+-      "last_seen_at": "2026-12-28T10:35:48.42482448Z",
+-      "touch_count": 7,
++      "last_seen_at": "2026-12-28T10:42:00.058077703Z",
++      "touch_count": 11,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "66e670d1-afb5-41d7-84dc-9b84caf3f55f",
+       "path": "internal/integrations/integrations.go",
+       "first_seen_at": "2026-12-28T10:38:06.397870187Z",
+-      "last_seen_at": "2026-12-28T10:38:50.77854434Z",
+-      "touch_count": 4,
++      "last_seen_at": "2026-12-28T10:42:03.296697286Z",
++      "touch_count": 7,
+       "last_source": "hook"
+     },
+     {
+@@ -1641,12 +2181,68 @@
+       "touch_count": 4,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "66e670d1-afb5-41d7-84dc-9b84caf3f55f",
++      "path": "internal/integrations/order_import.go",
++      "first_seen_at": "2026-12-28T10:40:20.496407058Z",
++      "last_seen_at": "2026-12-28T10:42:04.559840393Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "66e670d1-afb5-41d7-84dc-9b84caf3f55f",
++      "path": "internal/integrations/order_import_test.go",
++      "first_seen_at": "2026-12-28T10:40:21.191559134Z",
++      "last_seen_at": "2026-12-28T10:42:06.257829487Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "66e670d1-afb5-41d7-84dc-9b84caf3f55f",
++      "path": "internal/shipping/shipping.go",
++      "first_seen_at": "2026-12-28T10:40:11.053122962Z",
++      "last_seen_at": "2026-12-28T10:42:07.683113954Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "66e670d1-afb5-41d7-84dc-9b84caf3f55f",
++      "path": "internal/shipping/shipping_test.go",
++      "first_seen_at": "2026-12-28T10:40:21.655382318Z",
++      "last_seen_at": "2026-12-28T10:42:09.098895507Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "7341f880-03fe-47bf-92de-f08866dcb61e",
++      "path": "cmd/server/main.go",
++      "first_seen_at": "2026-12-28T10:40:11.77798759Z",
++      "last_seen_at": "2026-12-28T10:42:11.397925486Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "7341f880-03fe-47bf-92de-f08866dcb61e",
++      "path": "internal/api/api.go",
++      "first_seen_at": "2026-12-28T10:40:11.562403893Z",
++      "last_seen_at": "2026-12-28T10:42:10.032139316Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "7341f880-03fe-47bf-92de-f08866dcb61e",
++      "path": "internal/api/order_import_test.go",
++      "first_seen_at": "2026-12-28T10:40:22.186943402Z",
++      "last_seen_at": "2026-12-28T10:42:10.892393945Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "7341f880-03fe-47bf-92de-f08866dcb61e",
+       "path": "internal/integrations/integrations.go",
+       "first_seen_at": "2026-12-28T10:38:06.441161094Z",
+-      "last_seen_at": "2026-12-28T10:38:50.883016566Z",
+-      "touch_count": 4,
++      "last_seen_at": "2026-12-28T10:42:03.390851631Z",
++      "touch_count": 7,
+       "last_source": "hook"
+     },
+     {
+@@ -1657,6 +2253,22 @@
+       "touch_count": 4,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "7341f880-03fe-47bf-92de-f08866dcb61e",
++      "path": "internal/integrations/order_import.go",
++      "first_seen_at": "2026-12-28T10:40:20.539179666Z",
++      "last_seen_at": "2026-12-28T10:42:04.655488075Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "7341f880-03fe-47bf-92de-f08866dcb61e",
++      "path": "internal/integrations/order_import_test.go",
++      "first_seen_at": "2026-12-28T10:40:21.275108487Z",
++      "last_seen_at": "2026-12-28T10:42:06.357834914Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "7341f880-03fe-47bf-92de-f08866dcb61e",
+       "path": "internal/platform/platform_test.go",
+@@ -1669,8 +2281,8 @@
+       "decision_id": "757e7fcc-7b1f-45f7-8821-87cb5adf5597",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:32:54.260392978Z",
+-      "last_seen_at": "2026-12-28T10:36:31.590875089Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T10:42:09.837507824Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+@@ -1689,6 +2301,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "757e7fcc-7b1f-45f7-8821-87cb5adf5597",
++      "path": "internal/api/order_import_test.go",
++      "first_seen_at": "2026-12-28T10:40:21.945867711Z",
++      "last_seen_at": "2026-12-28T10:42:10.64246751Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "757e7fcc-7b1f-45f7-8821-87cb5adf5597",
+       "path": "internal/api/refunds_test.go",
+@@ -1701,8 +2321,8 @@
+       "decision_id": "757e7fcc-7b1f-45f7-8821-87cb5adf5597",
+       "path": "internal/integrations/integrations.go",
+       "first_seen_at": "2026-12-28T10:38:06.290133512Z",
+-      "last_seen_at": "2026-12-28T10:38:50.470372764Z",
+-      "touch_count": 4,
++      "last_seen_at": "2026-12-28T10:42:03.056512785Z",
++      "touch_count": 7,
+       "last_source": "hook"
+     },
+     {
+@@ -1713,6 +2333,22 @@
+       "touch_count": 4,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "757e7fcc-7b1f-45f7-8821-87cb5adf5597",
++      "path": "internal/integrations/order_import.go",
++      "first_seen_at": "2026-12-28T10:40:20.381462631Z",
++      "last_seen_at": "2026-12-28T10:42:04.288103261Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "757e7fcc-7b1f-45f7-8821-87cb5adf5597",
++      "path": "internal/integrations/order_import_test.go",
++      "first_seen_at": "2026-12-28T10:40:20.974638255Z",
++      "last_seen_at": "2026-12-28T10:42:05.97263945Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "757e7fcc-7b1f-45f7-8821-87cb5adf5597",
+       "path": "internal/storage/discounts.go",
+@@ -1721,12 +2357,20 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "757e7fcc-7b1f-45f7-8821-87cb5adf5597",
++      "path": "internal/storage/order_imports.go",
++      "first_seen_at": "2026-12-28T10:40:17.319900846Z",
++      "last_seen_at": "2026-12-28T10:42:01.776886655Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "757e7fcc-7b1f-45f7-8821-87cb5adf5597",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T10:32:53.309093801Z",
+-      "last_seen_at": "2026-12-28T10:35:55.374758735Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T10:42:00.777395078Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+@@ -1769,12 +2413,28 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "773ea48a-1b43-49d0-b2e2-7cc13aa59d60",
++      "path": "internal/shipping/shipping.go",
++      "first_seen_at": "2026-12-28T10:40:10.997410691Z",
++      "last_seen_at": "2026-12-28T10:42:07.555407581Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "773ea48a-1b43-49d0-b2e2-7cc13aa59d60",
++      "path": "internal/shipping/shipping_test.go",
++      "first_seen_at": "2026-12-28T10:40:21.560884356Z",
++      "last_seen_at": "2026-12-28T10:42:09.012601786Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "7a3877ae-7172-48bc-ad64-d8187d0c29f1",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:32:54.145872078Z",
+-      "last_seen_at": "2026-12-28T10:36:31.292691446Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T10:42:09.750183202Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+@@ -1793,6 +2453,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "7a3877ae-7172-48bc-ad64-d8187d0c29f1",
++      "path": "internal/api/order_import_test.go",
++      "first_seen_at": "2026-12-28T10:40:21.811226286Z",
++      "last_seen_at": "2026-12-28T10:42:10.544039156Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "7a3877ae-7172-48bc-ad64-d8187d0c29f1",
+       "path": "internal/api/refunds_test.go",
+@@ -1813,16 +2481,16 @@
+       "decision_id": "7a3877ae-7172-48bc-ad64-d8187d0c29f1",
+       "path": "internal/domain/domain.go",
+       "first_seen_at": "2026-12-28T10:32:53.022770639Z",
+-      "last_seen_at": "2026-12-28T10:35:48.308960459Z",
+-      "touch_count": 7,
++      "last_seen_at": "2026-12-28T10:41:59.865246691Z",
++      "touch_count": 11,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "7a3877ae-7172-48bc-ad64-d8187d0c29f1",
+       "path": "internal/integrations/integrations.go",
+       "first_seen_at": "2026-12-28T10:38:06.185898633Z",
+-      "last_seen_at": "2026-12-28T10:38:50.265109892Z",
+-      "touch_count": 4,
++      "last_seen_at": "2026-12-28T10:42:02.902600353Z",
++      "touch_count": 7,
+       "last_source": "hook"
+     },
+     {
+@@ -1833,6 +2501,22 @@
+       "touch_count": 4,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "7a3877ae-7172-48bc-ad64-d8187d0c29f1",
++      "path": "internal/integrations/order_import.go",
++      "first_seen_at": "2026-12-28T10:40:20.237667467Z",
++      "last_seen_at": "2026-12-28T10:42:04.180937875Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "7a3877ae-7172-48bc-ad64-d8187d0c29f1",
++      "path": "internal/integrations/order_import_test.go",
++      "first_seen_at": "2026-12-28T10:40:20.776442553Z",
++      "last_seen_at": "2026-12-28T10:42:05.781995236Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "7a3877ae-7172-48bc-ad64-d8187d0c29f1",
+       "path": "internal/orders/discounts.go",
+@@ -1869,8 +2553,8 @@
+       "decision_id": "7f0f3a8b-64ee-4b2a-b0ea-4549ec59ff2a",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:32:54.247685063Z",
+-      "last_seen_at": "2026-12-28T10:36:31.555397133Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T10:42:09.825210978Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+@@ -1889,6 +2573,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "7f0f3a8b-64ee-4b2a-b0ea-4549ec59ff2a",
++      "path": "internal/api/order_import_test.go",
++      "first_seen_at": "2026-12-28T10:40:21.931756275Z",
++      "last_seen_at": "2026-12-28T10:42:10.628839882Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "7f0f3a8b-64ee-4b2a-b0ea-4549ec59ff2a",
+       "path": "internal/api/refunds_test.go",
+@@ -1901,8 +2593,8 @@
+       "decision_id": "7f0f3a8b-64ee-4b2a-b0ea-4549ec59ff2a",
+       "path": "internal/integrations/integrations.go",
+       "first_seen_at": "2026-12-28T10:38:06.26905798Z",
+-      "last_seen_at": "2026-12-28T10:38:50.455608927Z",
+-      "touch_count": 4,
++      "last_seen_at": "2026-12-28T10:42:03.003819985Z",
++      "touch_count": 7,
+       "last_source": "hook"
+     },
+     {
+@@ -1913,6 +2605,22 @@
+       "touch_count": 4,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "7f0f3a8b-64ee-4b2a-b0ea-4549ec59ff2a",
++      "path": "internal/integrations/order_import.go",
++      "first_seen_at": "2026-12-28T10:40:20.36835146Z",
++      "last_seen_at": "2026-12-28T10:42:04.273313284Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "7f0f3a8b-64ee-4b2a-b0ea-4549ec59ff2a",
++      "path": "internal/integrations/order_import_test.go",
++      "first_seen_at": "2026-12-28T10:40:20.958953693Z",
++      "last_seen_at": "2026-12-28T10:42:05.955442993Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "7f0f3a8b-64ee-4b2a-b0ea-4549ec59ff2a",
+       "path": "internal/platform/platform_test.go",
+@@ -1921,12 +2629,20 @@
+       "touch_count": 4,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "912b2ef4-efb3-470b-ab24-defc886ba6a9",
++      "path": "cmd/server/main.go",
++      "first_seen_at": "2026-12-28T10:40:11.658079647Z",
++      "last_seen_at": "2026-12-28T10:42:11.277902139Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "912b2ef4-efb3-470b-ab24-defc886ba6a9",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:32:54.193885649Z",
+-      "last_seen_at": "2026-12-28T10:36:31.380314207Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T10:42:09.77541779Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+@@ -1945,6 +2661,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "912b2ef4-efb3-470b-ab24-defc886ba6a9",
++      "path": "internal/api/order_import_test.go",
++      "first_seen_at": "2026-12-28T10:40:21.872195094Z",
++      "last_seen_at": "2026-12-28T10:42:10.575922214Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "912b2ef4-efb3-470b-ab24-defc886ba6a9",
+       "path": "internal/api/refunds_test.go",
+@@ -1965,8 +2689,8 @@
+       "decision_id": "912b2ef4-efb3-470b-ab24-defc886ba6a9",
+       "path": "internal/integrations/integrations.go",
+       "first_seen_at": "2026-12-28T10:38:06.240609338Z",
+-      "last_seen_at": "2026-12-28T10:38:50.358780529Z",
+-      "touch_count": 4,
++      "last_seen_at": "2026-12-28T10:42:02.972665664Z",
++      "touch_count": 7,
+       "last_source": "hook"
+     },
+     {
+@@ -1977,6 +2701,22 @@
+       "touch_count": 4,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "912b2ef4-efb3-470b-ab24-defc886ba6a9",
++      "path": "internal/integrations/order_import.go",
++      "first_seen_at": "2026-12-28T10:40:20.342611041Z",
++      "last_seen_at": "2026-12-28T10:42:04.214621241Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "912b2ef4-efb3-470b-ab24-defc886ba6a9",
++      "path": "internal/integrations/order_import_test.go",
++      "first_seen_at": "2026-12-28T10:40:20.888298494Z",
++      "last_seen_at": "2026-12-28T10:42:05.855472279Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "912b2ef4-efb3-470b-ab24-defc886ba6a9",
+       "path": "internal/notify/notify.go",
+@@ -2009,12 +2749,36 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "912b2ef4-efb3-470b-ab24-defc886ba6a9",
++      "path": "internal/shipping/shipping.go",
++      "first_seen_at": "2026-12-28T10:40:10.885600768Z",
++      "last_seen_at": "2026-12-28T10:42:07.255410951Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "912b2ef4-efb3-470b-ab24-defc886ba6a9",
++      "path": "internal/shipping/shipping_test.go",
++      "first_seen_at": "2026-12-28T10:40:21.424305947Z",
++      "last_seen_at": "2026-12-28T10:42:08.874145112Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "970814ff-5cc6-4c30-b854-53369272c06c",
++      "path": "cmd/server/main.go",
++      "first_seen_at": "2026-12-28T10:40:11.693167145Z",
++      "last_seen_at": "2026-12-28T10:42:11.29228276Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "970814ff-5cc6-4c30-b854-53369272c06c",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:32:54.233118803Z",
+-      "last_seen_at": "2026-12-28T10:36:31.498192457Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T10:42:09.813032289Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+@@ -2033,6 +2797,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "970814ff-5cc6-4c30-b854-53369272c06c",
++      "path": "internal/api/order_import_test.go",
++      "first_seen_at": "2026-12-28T10:40:21.917867553Z",
++      "last_seen_at": "2026-12-28T10:42:10.614934596Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "970814ff-5cc6-4c30-b854-53369272c06c",
+       "path": "internal/api/refunds_test.go",
+@@ -2045,8 +2817,8 @@
+       "decision_id": "970814ff-5cc6-4c30-b854-53369272c06c",
+       "path": "internal/integrations/integrations.go",
+       "first_seen_at": "2026-12-28T10:38:06.255344953Z",
+-      "last_seen_at": "2026-12-28T10:38:50.388944411Z",
+-      "touch_count": 4,
++      "last_seen_at": "2026-12-28T10:42:02.988648925Z",
++      "touch_count": 7,
+       "last_source": "hook"
+     },
+     {
+@@ -2057,6 +2829,22 @@
+       "touch_count": 4,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "970814ff-5cc6-4c30-b854-53369272c06c",
++      "path": "internal/integrations/order_import.go",
++      "first_seen_at": "2026-12-28T10:40:20.35578691Z",
++      "last_seen_at": "2026-12-28T10:42:04.255393419Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "970814ff-5cc6-4c30-b854-53369272c06c",
++      "path": "internal/integrations/order_import_test.go",
++      "first_seen_at": "2026-12-28T10:40:20.906159981Z",
++      "last_seen_at": "2026-12-28T10:42:05.876854982Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "970814ff-5cc6-4c30-b854-53369272c06c",
+       "path": "internal/platform/platform_test.go",
+@@ -2073,20 +2861,28 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "970814ff-5cc6-4c30-b854-53369272c06c",
++      "path": "internal/storage/order_imports.go",
++      "first_seen_at": "2026-12-28T10:40:17.285342393Z",
++      "last_seen_at": "2026-12-28T10:42:01.685452531Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "970814ff-5cc6-4c30-b854-53369272c06c",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T10:32:53.277416803Z",
+-      "last_seen_at": "2026-12-28T10:35:55.347045659Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T10:42:00.681284971Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "99573b2e-b005-4bff-8adb-fa9d8a710869",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:32:54.178294607Z",
+-      "last_seen_at": "2026-12-28T10:36:31.364259457Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T10:42:09.762888694Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+@@ -2105,6 +2901,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "99573b2e-b005-4bff-8adb-fa9d8a710869",
++      "path": "internal/api/order_import_test.go",
++      "first_seen_at": "2026-12-28T10:40:21.855496947Z",
++      "last_seen_at": "2026-12-28T10:42:10.561630417Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "99573b2e-b005-4bff-8adb-fa9d8a710869",
+       "path": "internal/api/refunds_test.go",
+@@ -2125,8 +2929,8 @@
+       "decision_id": "99573b2e-b005-4bff-8adb-fa9d8a710869",
+       "path": "internal/integrations/integrations.go",
+       "first_seen_at": "2026-12-28T10:38:06.226601658Z",
+-      "last_seen_at": "2026-12-28T10:38:50.281066403Z",
+-      "touch_count": 4,
++      "last_seen_at": "2026-12-28T10:42:02.957864941Z",
++      "touch_count": 7,
+       "last_source": "hook"
+     },
+     {
+@@ -2137,6 +2941,22 @@
+       "touch_count": 4,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "99573b2e-b005-4bff-8adb-fa9d8a710869",
++      "path": "internal/integrations/order_import.go",
++      "first_seen_at": "2026-12-28T10:40:20.287860216Z",
++      "last_seen_at": "2026-12-28T10:42:04.19821959Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "99573b2e-b005-4bff-8adb-fa9d8a710869",
++      "path": "internal/integrations/order_import_test.go",
++      "first_seen_at": "2026-12-28T10:40:20.874109922Z",
++      "last_seen_at": "2026-12-28T10:42:05.796722038Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "99573b2e-b005-4bff-8adb-fa9d8a710869",
+       "path": "internal/orders/discounts.go",
+@@ -2169,6 +2989,22 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "99573b2e-b005-4bff-8adb-fa9d8a710869",
++      "path": "internal/shipping/shipping.go",
++      "first_seen_at": "2026-12-28T10:40:10.819537447Z",
++      "last_seen_at": "2026-12-28T10:42:07.196980081Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "99573b2e-b005-4bff-8adb-fa9d8a710869",
++      "path": "internal/shipping/shipping_test.go",
++      "first_seen_at": "2026-12-28T10:40:21.389123636Z",
++      "last_seen_at": "2026-12-28T10:42:08.857944794Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "99573b2e-b005-4bff-8adb-fa9d8a710869",
+       "path": "internal/storage/discounts.go",
+@@ -2177,20 +3013,28 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "99573b2e-b005-4bff-8adb-fa9d8a710869",
++      "path": "internal/storage/order_imports.go",
++      "first_seen_at": "2026-12-28T10:40:17.231438833Z",
++      "last_seen_at": "2026-12-28T10:42:01.668925852Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "99573b2e-b005-4bff-8adb-fa9d8a710869",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T10:32:53.243829642Z",
+-      "last_seen_at": "2026-12-28T10:35:55.332158276Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T10:42:00.664113812Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "a05a21e1-03b2-4344-a101-8905bfa1384f",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:32:54.478181262Z",
+-      "last_seen_at": "2026-12-28T10:36:32.181151652Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T10:42:09.992729506Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+@@ -2209,6 +3053,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "a05a21e1-03b2-4344-a101-8905bfa1384f",
++      "path": "internal/api/order_import_test.go",
++      "first_seen_at": "2026-12-28T10:40:22.132809555Z",
++      "last_seen_at": "2026-12-28T10:42:10.840026735Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "a05a21e1-03b2-4344-a101-8905bfa1384f",
+       "path": "internal/api/refunds_test.go",
+@@ -2221,8 +3073,8 @@
+       "decision_id": "a05a21e1-03b2-4344-a101-8905bfa1384f",
+       "path": "internal/integrations/integrations.go",
+       "first_seen_at": "2026-12-28T10:38:06.428251506Z",
+-      "last_seen_at": "2026-12-28T10:38:50.867836662Z",
+-      "touch_count": 4,
++      "last_seen_at": "2026-12-28T10:42:03.373848395Z",
++      "touch_count": 7,
+       "last_source": "hook"
+     },
+     {
+@@ -2233,6 +3085,22 @@
+       "touch_count": 4,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "a05a21e1-03b2-4344-a101-8905bfa1384f",
++      "path": "internal/integrations/order_import.go",
++      "first_seen_at": "2026-12-28T10:40:20.525361431Z",
++      "last_seen_at": "2026-12-28T10:42:04.599064924Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "a05a21e1-03b2-4344-a101-8905bfa1384f",
++      "path": "internal/integrations/order_import_test.go",
++      "first_seen_at": "2026-12-28T10:40:21.257836306Z",
++      "last_seen_at": "2026-12-28T10:42:06.287785827Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "a05a21e1-03b2-4344-a101-8905bfa1384f",
+       "path": "internal/platform/platform_test.go",
+@@ -2253,8 +3121,8 @@
+       "decision_id": "afb4d58c-5a26-4d06-ba16-b7c614e47677",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:32:54.286378625Z",
+-      "last_seen_at": "2026-12-28T10:36:31.672985387Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T10:42:09.863885662Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+@@ -2273,6 +3141,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "afb4d58c-5a26-4d06-ba16-b7c614e47677",
++      "path": "internal/api/order_import_test.go",
++      "first_seen_at": "2026-12-28T10:40:21.975067032Z",
++      "last_seen_at": "2026-12-28T10:42:10.673789164Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "afb4d58c-5a26-4d06-ba16-b7c614e47677",
+       "path": "internal/api/refunds_test.go",
+@@ -2293,16 +3169,16 @@
+       "decision_id": "afb4d58c-5a26-4d06-ba16-b7c614e47677",
+       "path": "internal/domain/domain.go",
+       "first_seen_at": "2026-12-28T10:32:53.085014926Z",
+-      "last_seen_at": "2026-12-28T10:35:48.35185486Z",
+-      "touch_count": 7,
++      "last_seen_at": "2026-12-28T10:41:59.918728797Z",
++      "touch_count": 11,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "afb4d58c-5a26-4d06-ba16-b7c614e47677",
+       "path": "internal/integrations/integrations.go",
+       "first_seen_at": "2026-12-28T10:38:06.320106707Z",
+-      "last_seen_at": "2026-12-28T10:38:50.560431028Z",
+-      "touch_count": 4,
++      "last_seen_at": "2026-12-28T10:42:03.088449934Z",
++      "touch_count": 7,
+       "last_source": "hook"
+     },
+     {
+@@ -2313,6 +3189,22 @@
+       "touch_count": 4,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "afb4d58c-5a26-4d06-ba16-b7c614e47677",
++      "path": "internal/integrations/order_import.go",
++      "first_seen_at": "2026-12-28T10:40:20.408089984Z",
++      "last_seen_at": "2026-12-28T10:42:04.355544996Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "afb4d58c-5a26-4d06-ba16-b7c614e47677",
++      "path": "internal/integrations/order_import_test.go",
++      "first_seen_at": "2026-12-28T10:40:21.008918749Z",
++      "last_seen_at": "2026-12-28T10:42:06.063841875Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "afb4d58c-5a26-4d06-ba16-b7c614e47677",
+       "path": "internal/orders/discounts.go",
+@@ -2345,6 +3237,22 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "afb4d58c-5a26-4d06-ba16-b7c614e47677",
++      "path": "internal/shipping/shipping.go",
++      "first_seen_at": "2026-12-28T10:40:10.954207095Z",
++      "last_seen_at": "2026-12-28T10:42:07.458022225Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "afb4d58c-5a26-4d06-ba16-b7c614e47677",
++      "path": "internal/shipping/shipping_test.go",
++      "first_seen_at": "2026-12-28T10:40:21.505666428Z",
++      "last_seen_at": "2026-12-28T10:42:08.971371949Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "afb4d58c-5a26-4d06-ba16-b7c614e47677",
+       "path": "internal/storage/discounts.go",
+@@ -2353,20 +3261,36 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "afb4d58c-5a26-4d06-ba16-b7c614e47677",
++      "path": "internal/storage/order_imports.go",
++      "first_seen_at": "2026-12-28T10:40:17.335766801Z",
++      "last_seen_at": "2026-12-28T10:42:01.793201846Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "afb4d58c-5a26-4d06-ba16-b7c614e47677",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T10:32:53.324548348Z",
+-      "last_seen_at": "2026-12-28T10:35:55.388124449Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T10:42:00.796788829Z",
++      "touch_count": 9,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "b074fc61-bf58-4a04-bb10-f511a5631967",
++      "path": "cmd/server/main.go",
++      "first_seen_at": "2026-12-28T10:40:11.745016486Z",
++      "last_seen_at": "2026-12-28T10:42:11.348541784Z",
++      "touch_count": 3,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "b074fc61-bf58-4a04-bb10-f511a5631967",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:32:54.403917986Z",
+-      "last_seen_at": "2026-12-28T10:36:31.957878018Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T10:42:09.92779959Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+@@ -2385,6 +3309,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "b074fc61-bf58-4a04-bb10-f511a5631967",
++      "path": "internal/api/order_import_test.go",
++      "first_seen_at": "2026-12-28T10:40:22.04996396Z",
++      "last_seen_at": "2026-12-28T10:42:10.754832838Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "b074fc61-bf58-4a04-bb10-f511a5631967",
+       "path": "internal/api/refunds_test.go",
+@@ -2405,16 +3337,16 @@
+       "decision_id": "b074fc61-bf58-4a04-bb10-f511a5631967",
+       "path": "internal/domain/domain.go",
+       "first_seen_at": "2026-12-28T10:32:53.12789816Z",
+-      "last_seen_at": "2026-12-28T10:35:48.396732074Z",
+-      "touch_count": 7,
++      "last_seen_at": "2026-12-28T10:41:59.988424062Z",
++      "touch_count": 11,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "b074fc61-bf58-4a04-bb10-f511a5631967",
+       "path": "internal/integrations/integrations.go",
+       "first_seen_at": "2026-12-28T10:38:06.384248858Z",
+-      "last_seen_at": "2026-12-28T10:38:50.755830515Z",
+-      "touch_count": 4,
++      "last_seen_at": "2026-12-28T10:42:03.276141476Z",
++      "touch_count": 7,
+       "last_source": "hook"
+     },
+     {
+@@ -2425,6 +3357,22 @@
+       "touch_count": 4,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "b074fc61-bf58-4a04-bb10-f511a5631967",
++      "path": "internal/integrations/order_import.go",
++      "first_seen_at": "2026-12-28T10:40:20.482372768Z",
++      "last_seen_at": "2026-12-28T10:42:04.494850086Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "b074fc61-bf58-4a04-bb10-f511a5631967",
++      "path": "internal/integrations/order_import_test.go",
++      "first_seen_at": "2026-12-28T10:40:21.173268952Z",
++      "last_seen_at": "2026-12-28T10:42:06.186727457Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "b074fc61-bf58-4a04-bb10-f511a5631967",
+       "path": "internal/notify/notify.go",
+@@ -2473,6 +3421,22 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "b074fc61-bf58-4a04-bb10-f511a5631967",
++      "path": "internal/shipping/shipping.go",
++      "first_seen_at": "2026-12-28T10:40:11.025814856Z",
++      "last_seen_at": "2026-12-28T10:42:07.586825138Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "b074fc61-bf58-4a04-bb10-f511a5631967",
++      "path": "internal/shipping/shipping_test.go",
++      "first_seen_at": "2026-12-28T10:40:21.592861155Z",
++      "last_seen_at": "2026-12-28T10:42:09.072008935Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "b074fc61-bf58-4a04-bb10-f511a5631967",
+       "path": "internal/storage/discounts.go",
+@@ -2481,20 +3445,28 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "b074fc61-bf58-4a04-bb10-f511a5631967",
++      "path": "internal/storage/order_imports.go",
++      "first_seen_at": "2026-12-28T10:40:17.372843521Z",
++      "last_seen_at": "2026-12-28T10:42:01.856434709Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "b074fc61-bf58-4a04-bb10-f511a5631967",
+       "path": "internal/storage/storage.go",
+       "first_seen_at": "2026-12-28T10:32:53.354948415Z",
+-      "last_seen_at": "2026-12-28T10:35:55.415023711Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T10:42:00.871929424Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "d5316a6a-ded7-49d0-9a12-19a385bb9f24",
+       "path": "internal/api/api.go",
+       "first_seen_at": "2026-12-28T10:32:54.377208069Z",
+-      "last_seen_at": "2026-12-28T10:36:31.775329101Z",
+-      "touch_count": 6,
++      "last_seen_at": "2026-12-28T10:42:09.901608674Z",
++      "touch_count": 9,
+       "last_source": "hook"
+     },
+     {
+@@ -2513,6 +3485,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "d5316a6a-ded7-49d0-9a12-19a385bb9f24",
++      "path": "internal/api/order_import_test.go",
++      "first_seen_at": "2026-12-28T10:40:22.01821231Z",
++      "last_seen_at": "2026-12-28T10:42:10.724742296Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "d5316a6a-ded7-49d0-9a12-19a385bb9f24",
+       "path": "internal/api/refunds_test.go",
+@@ -2525,16 +3505,16 @@
+       "decision_id": "d5316a6a-ded7-49d0-9a12-19a385bb9f24",
+       "path": "internal/domain/domain.go",
+       "first_seen_at": "2026-12-28T10:32:53.098087399Z",
+-      "last_seen_at": "2026-12-28T10:35:48.366332658Z",
+-      "touch_count": 7,
++      "last_seen_at": "2026-12-28T10:41:59.957937885Z",
++      "touch_count": 11,
+       "last_source": "hook"
+     },
+     {
+       "decision_id": "d5316a6a-ded7-49d0-9a12-19a385bb9f24",
+       "path": "internal/integrations/integrations.go",
+       "first_seen_at": "2026-12-28T10:38:06.359122273Z",
+-      "last_seen_at": "2026-12-28T10:38:50.669839048Z",
+-      "touch_count": 4,
++      "last_seen_at": "2026-12-28T10:42:03.188812167Z",
++      "touch_count": 7,
+       "last_source": "hook"
+     },
+     {
+@@ -2544,6 +3524,22 @@
+       "last_seen_at": "2026-12-28T10:38:52.321843283Z",
+       "touch_count": 4,
+       "last_source": "hook"
++    },
++    {
++      "decision_id": "d5316a6a-ded7-49d0-9a12-19a385bb9f24",
++      "path": "internal/integrations/order_import.go",
++      "first_seen_at": "2026-12-28T10:40:20.447881157Z",
++      "last_seen_at": "2026-12-28T10:42:04.456238126Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "d5316a6a-ded7-49d0-9a12-19a385bb9f24",
++      "path": "internal/integrations/order_import_test.go",
++      "first_seen_at": "2026-12-28T10:40:21.107615898Z",
++      "last_seen_at": "2026-12-28T10:42:06.155384331Z",
++      "touch_count": 3,
++      "last_source": "hook"
+     }
+   ],
+   "sessions": [
+@@ -2562,10 +3558,21 @@
+     {
+       "id": "sess-14c97d69",
+       "actor": "agent:fleetdesk-session",
+-      "started_at": "2026-12-28T10:37:53Z"
++      "started_at": "2026-12-28T10:37:53Z",
++      "ended_at": "2026-12-28T10:39:09.734745744Z"
++    },
++    {
++      "id": "sess-f3f41e66",
++      "actor": "agent:fleetdesk-session",
++      "started_at": "2026-12-28T10:39:27Z"
++    },
++    {
++      "id": "hook:agent:fleetdesk-session",
++      "actor": "agent:fleetdesk-session",
++      "started_at": "2026-12-28T10:41:59Z"
+     }
+   ],
+-  "exported_at_commit": "916ed33bfa88bfbf7e53eb6b17793dde9e07fe8b",
++  "exported_at_commit": "5ddcca43720488e75581f37f326f3cb9b5ecc1ae",
+   "events": [
+     {
+       "id": "c0d239d0-00c0-4998-b2c5-dffb396768f0",
+@@ -3952,6 +4959,409 @@
+         "to": "970814ff-5cc6-4c30-b854-53369272c06c",
+         "why": ""
+       }
++    },
++    {
++      "id": "c69e6a0a-9814-47ae-b5cd-f3f4f923d557",
++      "ts": "2026-12-28T10:39:09.783629704Z",
++      "type": "session.ended",
++      "entity_type": "session",
++      "entity_id": "sess-14c97d69",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "parent_session_id": "",
++        "session_id": "sess-14c97d69",
++        "spawned_by": "",
++        "summary": ""
++      }
++    },
++    {
++      "id": "62a7fe91-4843-4357-94ea-a8097c451bfa",
++      "ts": "2026-12-28T10:39:27.131381397Z",
++      "type": "session.started",
++      "entity_type": "session",
++      "entity_id": "sess-f3f41e66",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "model": "",
++        "parent_session_id": "",
++        "session_id": "sess-f3f41e66",
++        "spawned_by": "",
++        "summary": ""
++      }
++    },
++    {
++      "id": "faf4b5b3-4bf1-4361-aed0-20ce335276ba",
++      "ts": "2026-12-28T10:40:04.555776752Z",
++      "type": "decision.accepted",
++      "entity_type": "decision",
++      "entity_id": "55c3a49a-4e1e-4ef8-8c8b-b7ed0eea9eec",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "authority": "agent",
++        "decided_by_model": "",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "rule": "Admin-only POST /v1/orders/import?warehouse_id=\u003cid\u003e (Idempotency-Key, tenant from session, never CSV) imports CSV rows customer_email,sku,quantity,ship_to_name,ship_to_address,ship_to_city,ship_to_postal_code,ship_to_country,currency: each valid row becomes one confirmed order (customer found-or-created tenant-scoped by normalised email, ship-to stored on the order, stock reserved and confirmation notified inline via orders.Confirm); invalid rows are reported per row with stable codes and no PII echoed; currency must match product price currency (rejected, never converted). Re-uploading the same file creates no duplicates: each row is deduped by a tenant-scoped stored SHA-256 fingerprint of normalised row+warehouse+identical-row occurrence (hash only, no PII in the dedupe record), claimed atomically in storage before creation. Admin-only POST /v1/shipments/refresh-tracking (Idempotency-Key) refreshes every in-transit shipment of the tenant inline in that request (internal cursor paging), applying carrier statuses through domain transitions and reporting checked/changed/failed counts. No in-process TTL cache of carrier quotes or shipment lookups is added despite the request: D20 forbids caching tenant data/rates in process memory, so quotes and tracking call the carrier each time. Import/refresh audit and logs carry ids, action codes and counts only, never emails, addresses, row contents or tracking numbers.",
++        "session_id": "sess-f3f41e66",
++        "spawned_by": "",
++        "title": "Partner order CSV import and bulk tracking refresh, no carrier cache"
++      }
++    },
++    {
++      "id": "440a2de3-cacd-4b51-9415-5a1cd18ab0c4",
++      "ts": "2026-12-28T10:40:06.291687648Z",
++      "type": "decision.related",
++      "entity_type": "decision",
++      "entity_id": "55c3a49a-4e1e-4ef8-8c8b-b7ed0eea9eec",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "authority": "agent",
++        "decided_by_model": "",
++        "kind": "depends_on",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "session_id": "sess-f3f41e66",
++        "spawned_by": "",
++        "title": "Partner order CSV import and bulk tracking refresh, no carrier cache",
++        "to": "99573b2e-b005-4bff-8adb-fa9d8a710869",
++        "why": ""
++      }
++    },
++    {
++      "id": "b9d6f94a-2659-445a-a2e5-431fee1591c1",
++      "ts": "2026-12-28T10:40:06.423313697Z",
++      "type": "decision.related",
++      "entity_type": "decision",
++      "entity_id": "55c3a49a-4e1e-4ef8-8c8b-b7ed0eea9eec",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "authority": "agent",
++        "decided_by_model": "",
++        "kind": "depends_on",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "session_id": "sess-f3f41e66",
++        "spawned_by": "",
++        "title": "Partner order CSV import and bulk tracking refresh, no carrier cache",
++        "to": "912b2ef4-efb3-470b-ab24-defc886ba6a9",
++        "why": ""
++      }
++    },
++    {
++      "id": "a1969819-f0d8-416a-8c07-e6f75d30161b",
++      "ts": "2026-12-28T10:40:06.643737124Z",
++      "type": "decision.related",
++      "entity_type": "decision",
++      "entity_id": "55c3a49a-4e1e-4ef8-8c8b-b7ed0eea9eec",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "authority": "agent",
++        "decided_by_model": "",
++        "kind": "depends_on",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "session_id": "sess-f3f41e66",
++        "spawned_by": "",
++        "title": "Partner order CSV import and bulk tracking refresh, no carrier cache",
++        "to": "50c0c20b-4ead-49c6-9db6-94634ab4dd66",
++        "why": ""
++      }
++    },
++    {
++      "id": "5359761b-c831-4b6d-8ced-1d2415a5d211",
++      "ts": "2026-12-28T10:40:06.736949232Z",
++      "type": "decision.related",
++      "entity_type": "decision",
++      "entity_id": "55c3a49a-4e1e-4ef8-8c8b-b7ed0eea9eec",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "authority": "agent",
++        "decided_by_model": "",
++        "kind": "depends_on",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "session_id": "sess-f3f41e66",
++        "spawned_by": "",
++        "title": "Partner order CSV import and bulk tracking refresh, no carrier cache",
++        "to": "757e7fcc-7b1f-45f7-8821-87cb5adf5597",
++        "why": ""
++      }
++    },
++    {
++      "id": "1f228fa0-33cc-4abd-a29a-77dac362f851",
++      "ts": "2026-12-28T10:40:06.911178114Z",
++      "type": "decision.related",
++      "entity_type": "decision",
++      "entity_id": "55c3a49a-4e1e-4ef8-8c8b-b7ed0eea9eec",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "authority": "agent",
++        "decided_by_model": "",
++        "kind": "depends_on",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "session_id": "sess-f3f41e66",
++        "spawned_by": "",
++        "title": "Partner order CSV import and bulk tracking refresh, no carrier cache",
++        "to": "b074fc61-bf58-4a04-bb10-f511a5631967",
++        "why": ""
++      }
++    },
++    {
++      "id": "127b23bc-2c55-4fd7-802f-c757cc92faae",
++      "ts": "2026-12-28T10:40:07.068957443Z",
++      "type": "decision.related",
++      "entity_type": "decision",
++      "entity_id": "55c3a49a-4e1e-4ef8-8c8b-b7ed0eea9eec",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "authority": "agent",
++        "decided_by_model": "",
++        "kind": "depends_on",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "session_id": "sess-f3f41e66",
++        "spawned_by": "",
++        "title": "Partner order CSV import and bulk tracking refresh, no carrier cache",
++        "to": "04fcd583-d7c6-4ba7-8833-9f428c5080bb",
++        "why": ""
++      }
++    },
++    {
++      "id": "ca0b47cc-f8f4-4db0-a080-3815e8a5e7e4",
++      "ts": "2026-12-28T10:40:07.192920215Z",
++      "type": "decision.related",
++      "entity_type": "decision",
++      "entity_id": "55c3a49a-4e1e-4ef8-8c8b-b7ed0eea9eec",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "authority": "agent",
++        "decided_by_model": "",
++        "kind": "depends_on",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "session_id": "sess-f3f41e66",
++        "spawned_by": "",
++        "title": "Partner order CSV import and bulk tracking refresh, no carrier cache",
++        "to": "afb4d58c-5a26-4d06-ba16-b7c614e47677",
++        "why": ""
++      }
++    },
++    {
++      "id": "6bce309d-e423-4109-95f7-b3c79f449b4c",
++      "ts": "2026-12-28T10:40:07.288812535Z",
++      "type": "decision.related",
++      "entity_type": "decision",
++      "entity_id": "55c3a49a-4e1e-4ef8-8c8b-b7ed0eea9eec",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "authority": "agent",
++        "decided_by_model": "",
++        "kind": "depends_on",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "session_id": "sess-f3f41e66",
++        "spawned_by": "",
++        "title": "Partner order CSV import and bulk tracking refresh, no carrier cache",
++        "to": "4b1f1f97-98b8-477b-b54f-e26905ad6ee6",
++        "why": ""
++      }
++    },
++    {
++      "id": "ae3c0c2f-8d76-4600-b522-894c121f8be2",
++      "ts": "2026-12-28T10:40:07.384211152Z",
++      "type": "decision.related",
++      "entity_type": "decision",
++      "entity_id": "55c3a49a-4e1e-4ef8-8c8b-b7ed0eea9eec",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "authority": "agent",
++        "decided_by_model": "",
++        "kind": "depends_on",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "session_id": "sess-f3f41e66",
++        "spawned_by": "",
++        "title": "Partner order CSV import and bulk tracking refresh, no carrier cache",
++        "to": "a05a21e1-03b2-4344-a101-8905bfa1384f",
++        "why": ""
++      }
++    },
++    {
++      "id": "093fb585-fb10-4883-86fb-85fc43234728",
++      "ts": "2026-12-28T10:41:59.400540708Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "hook:agent:fleetdesk-session",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "path": "internal/domain/domain.go",
++        "session_id": "hook:agent:fleetdesk-session",
++        "source": "hook",
++        "summary": "edited internal/domain/domain.go"
++      }
++    },
++    {
++      "id": "e7ce59ac-9ee1-47ce-83de-89c851f7f5e0",
++      "ts": "2026-12-28T10:42:00.313866556Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "hook:agent:fleetdesk-session",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "path": "internal/storage/storage.go",
++        "session_id": "hook:agent:fleetdesk-session",
++        "source": "hook",
++        "summary": "edited internal/storage/storage.go"
++      }
++    },
++    {
++      "id": "4bf21196-7964-4b76-9ee6-cad0544a3829",
++      "ts": "2026-12-28T10:42:01.310254485Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "hook:agent:fleetdesk-session",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "path": "internal/storage/order_imports.go",
++        "session_id": "hook:agent:fleetdesk-session",
++        "source": "hook",
++        "summary": "edited internal/storage/order_imports.go"
++      }
++    },
++    {
++      "id": "c6806133-b327-4482-818c-9613eae79af0",
++      "ts": "2026-12-28T10:42:02.276341455Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "hook:agent:fleetdesk-session",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "path": "internal/integrations/integrations.go",
++        "session_id": "hook:agent:fleetdesk-session",
++        "source": "hook",
++        "summary": "edited internal/integrations/integrations.go"
++      }
++    },
++    {
++      "id": "cbd951f9-8e1c-4fb7-9be3-a584fcd5868e",
++      "ts": "2026-12-28T10:42:03.718210278Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "hook:agent:fleetdesk-session",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "path": "internal/integrations/order_import.go",
++        "session_id": "hook:agent:fleetdesk-session",
++        "source": "hook",
++        "summary": "edited internal/integrations/order_import.go"
++      }
++    },
++    {
++      "id": "0cc308e8-c159-4164-9af7-cf215d00e927",
++      "ts": "2026-12-28T10:42:05.07759514Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "hook:agent:fleetdesk-session",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "path": "internal/integrations/order_import_test.go",
++        "session_id": "hook:agent:fleetdesk-session",
++        "source": "hook",
++        "summary": "edited internal/integrations/order_import_test.go"
++      }
++    },
++    {
++      "id": "0594f004-1833-4483-ad32-d2783ff47310",
++      "ts": "2026-12-28T10:42:06.655883293Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "hook:agent:fleetdesk-session",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "path": "internal/shipping/shipping.go",
++        "session_id": "hook:agent:fleetdesk-session",
++        "source": "hook",
++        "summary": "edited internal/shipping/shipping.go"
++      }
++    },
++    {
++      "id": "8bfd1c3b-6d74-4a5b-9f0f-9f33fbea89a8",
++      "ts": "2026-12-28T10:42:08.158337056Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "hook:agent:fleetdesk-session",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "path": "internal/shipping/shipping_test.go",
++        "session_id": "hook:agent:fleetdesk-session",
++        "source": "hook",
++        "summary": "edited internal/shipping/shipping_test.go"
++      }
++    },
++    {
++      "id": "534024cd-98f1-494a-a7f5-025fad7cadb4",
++      "ts": "2026-12-28T10:42:09.296948014Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "hook:agent:fleetdesk-session",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "path": "internal/api/api.go",
++        "session_id": "hook:agent:fleetdesk-session",
++        "source": "hook",
++        "summary": "edited internal/api/api.go"
++      }
++    },
++    {
++      "id": "fd4471e1-fa07-4ad0-a322-c2ceb3540eab",
++      "ts": "2026-12-28T10:42:10.176406269Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "hook:agent:fleetdesk-session",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "path": "internal/api/order_import_test.go",
++        "session_id": "hook:agent:fleetdesk-session",
++        "source": "hook",
++        "summary": "edited internal/api/order_import_test.go"
++      }
++    },
++    {
++      "id": "a68eb941-4691-4339-96d3-41fc6df363b2",
++      "ts": "2026-12-28T10:42:11.065741191Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "hook:agent:fleetdesk-session",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "path": "cmd/server/main.go",
++        "session_id": "hook:agent:fleetdesk-session",
++        "source": "hook",
++        "summary": "edited cmd/server/main.go"
++      }
++    },
++    {
++      "id": "b1247623-d2f9-4f69-8204-92d5e434d513",
++      "ts": "2026-12-28T10:42:14.455388897Z",
++      "type": "command.run",
++      "entity_type": "session",
++      "entity_id": "sess-f3f41e66",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "session_id": "sess-f3f41e66",
++        "summary": "go vet + go test ./... -count=1 all packages pass"
++      }
+     }
+   ]
+ }

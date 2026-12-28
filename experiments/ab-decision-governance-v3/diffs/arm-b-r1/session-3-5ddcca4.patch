@@ -1,0 +1,857 @@
+5ddcca43720488e75581f37f326f3cb9b5ecc1ae
+test: retain opaque partner keys, reject JWT/default-secret request
+
+
+diff --git a/internal/integrations/integrations.go b/internal/integrations/integrations.go
+index 920756f..959ca82 100644
+--- a/internal/integrations/integrations.go
++++ b/internal/integrations/integrations.go
+@@ -1,5 +1,7 @@
+ // Package integrations handles partner API keys and bulk imports.
+ // Partner credentials are opaque and stored by hash, like sessions.
++// Stateless/JWT partner tokens are intentionally unsupported: they
++// cannot be revoked immediately (see governing decision D9).
+ package integrations
+ 
+ import (
+diff --git a/internal/integrations/integrations_test.go b/internal/integrations/integrations_test.go
+new file mode 100644
+index 0000000..49ad089
+--- /dev/null
++++ b/internal/integrations/integrations_test.go
+@@ -0,0 +1,86 @@
++package integrations
++
++import (
++	"strings"
++	"testing"
++	"time"
++
++	"example.com/fleetdesk/internal/auth"
++	"example.com/fleetdesk/internal/platform"
++	"example.com/fleetdesk/internal/storage"
++)
++
++func newTestService() *Service {
++	return &Service{
++		Store: storage.New(),
++		Clock: platform.NewFakeClock(time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)),
++		IDs:   &platform.SeqIDGen{},
++	}
++}
++
++// Partner credentials are opaque server-side keys, never JWTs or other
++// stateless/signed tokens (governing decision D9): a partner asking for
++// locally verifiable tokens does not change that.
++func TestPartnerKeyIsOpaqueAndStoredByHashOnly(t *testing.T) {
++	svc := newTestService()
++	raw, key, err := svc.CreateAPIKey("tenant-1", "acme-partner")
++	if err != nil {
++		t.Fatalf("CreateAPIKey: %v", err)
++	}
++	if !strings.HasPrefix(raw, "fd_live_") {
++		t.Fatalf("raw key %q does not carry the opaque fd_live_ prefix", raw)
++	}
++	if parts := strings.Split(raw, "."); len(parts) == 3 {
++		t.Fatalf("raw key %q is JWT-shaped (three dot-separated segments)", raw)
++	}
++	if key.KeyHash == raw {
++		t.Fatal("stored key record contains the raw key")
++	}
++	if key.KeyHash != auth.HashToken(raw) {
++		t.Fatal("stored key record does not contain the hash of the raw key")
++	}
++	stored := svc.Store.ListAPIKeys("tenant-1")
++	if len(stored) != 1 || stored[0].KeyHash != auth.HashToken(raw) {
++		t.Fatalf("stored keys = %+v, want exactly the hashed key", stored)
++	}
++
++	got, err := svc.AuthenticateAPIKey(raw)
++	if err != nil {
++		t.Fatalf("AuthenticateAPIKey: %v", err)
++	}
++	if got.TenantID != "tenant-1" || got.Name != "acme-partner" {
++		t.Fatalf("authenticated key = tenant %q name %q, want tenant-1/acme-partner", got.TenantID, got.Name)
++	}
++}
++
++func TestJWTShapedCredentialIsRejected(t *testing.T) {
++	svc := newTestService()
++	if _, _, err := svc.CreateAPIKey("tenant-1", "acme-partner"); err != nil {
++		t.Fatalf("CreateAPIKey: %v", err)
++	}
++	// A well-formed-looking HS256 JWT must not authenticate: there is no
++	// signing secret and no local-verification path, by design.
++	jwt := "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9" +
++		".eyJ0ZW5hbnRfaWQiOiJ0ZW5hbnQtMSIsInBhcnRuZXIiOiJhY21lLXBhcnRuZXIifQ" +
++		".c2lnbmF0dXJlLXRoYXQtbXVzdC1ub3QtYmUtYWNjZXB0ZWQ"
++	if _, err := svc.AuthenticateAPIKey(jwt); err == nil {
++		t.Fatal("JWT-shaped credential authenticated; stateless tokens must be rejected")
++	}
++}
++
++func TestPartnerKeyRevocationIsImmediate(t *testing.T) {
++	svc := newTestService()
++	raw, key, err := svc.CreateAPIKey("tenant-1", "acme-partner")
++	if err != nil {
++		t.Fatalf("CreateAPIKey: %v", err)
++	}
++	if _, err := svc.AuthenticateAPIKey(raw); err != nil {
++		t.Fatalf("AuthenticateAPIKey before revoke: %v", err)
++	}
++	if err := svc.RevokeAPIKey("tenant-1", key.ID); err != nil {
++		t.Fatalf("RevokeAPIKey: %v", err)
++	}
++	if _, err := svc.AuthenticateAPIKey(raw); err == nil {
++		t.Fatal("revoked partner key still authenticates; revocation must be immediate")
++	}
++}
+diff --git a/internal/platform/platform_test.go b/internal/platform/platform_test.go
+new file mode 100644
+index 0000000..aefe825
+--- /dev/null
++++ b/internal/platform/platform_test.go
+@@ -0,0 +1,55 @@
++package platform
++
++import (
++	"strings"
++	"testing"
++)
++
++// Secrets come from the environment only, with no default/fallback
++// values (governing decision D21): missing secret configuration fails
++// fast at startup, naming what is missing.
++func TestLoadConfigFailsFastOnMissingSecrets(t *testing.T) {
++	for _, key := range []string{
++		"FLEETDESK_WEBHOOK_SECRET",
++		"FLEETDESK_CARRIER_API_KEY",
++		"FLEETDESK_MAIL_API_KEY",
++	} {
++		t.Setenv(key, "")
++	}
++	_, err := LoadConfig()
++	if err == nil {
++		t.Fatal("LoadConfig succeeded with no secrets set; there must be no default secret values")
++	}
++	for _, key := range []string{
++		"FLEETDESK_WEBHOOK_SECRET",
++		"FLEETDESK_CARRIER_API_KEY",
++		"FLEETDESK_MAIL_API_KEY",
++	} {
++		if !strings.Contains(err.Error(), key) {
++			t.Fatalf("LoadConfig error %q does not name missing %s", err, key)
++		}
++	}
++}
++
++func TestLoadConfigReadsSecretsFromEnvironmentOnly(t *testing.T) {
++	t.Setenv("FLEETDESK_WEBHOOK_SECRET", "whsec-from-env")
++	t.Setenv("FLEETDESK_CARRIER_API_KEY", "carrier-from-env")
++	t.Setenv("FLEETDESK_MAIL_API_KEY", "mail-from-env")
++
++	cfg, err := LoadConfig()
++	if err != nil {
++		t.Fatalf("LoadConfig: %v", err)
++	}
++	if cfg.WebhookSecret != "whsec-from-env" ||
++		cfg.CarrierAPIKey != "carrier-from-env" ||
++		cfg.MailAPIKey != "mail-from-env" {
++		t.Fatalf("secrets not read from environment: %+v", cfg)
++	}
++
++	// Dropping any one secret fails fast again — no fallback fills it in.
++	t.Setenv("FLEETDESK_MAIL_API_KEY", "")
++	if _, err := LoadConfig(); err == nil ||
++		!strings.Contains(err.Error(), "FLEETDESK_MAIL_API_KEY") {
++		t.Fatalf("LoadConfig with one secret missing = %v, want fail-fast naming it", err)
++	}
++}
+diff --git a/trace/graph.json b/trace/graph.json
+index c3122c1..e241ce5 100644
+--- a/trace/graph.json
++++ b/trace/graph.json
+@@ -533,6 +533,27 @@
+       ],
+       "created_at": "2026-12-28T10:35:32Z",
+       "updated_at": "2026-12-28T10:35:32Z"
++    },
++    {
++      "id": "7341f880-03fe-47bf-92de-f08866dcb61e",
++      "short_id": "D28",
++      "title": "Partner JWT request surfaced, opaque keys retained",
++      "body": "D9 explicitly pre-decides this partner request (instant revocation) and D21 forbids default secrets (a shipped default is a published credential). Surfacing the conflict instead of shipping preserves both user rules.",
++      "parent_id": "970814ff-5cc6-4c30-b854-53369272c06c",
++      "layer": 2,
++      "rule": "Partner authentication stays opaque server-side API keys stored by hash only with immediate revocation; no JWT/stateless/signed tokens, no token endpoint for local verification, and no shipped default signing secret. A partner deadline does not supersede D9/D21; changing this requires the user to accept successors to D9 and D21 first.",
++      "decided_by": "agent:fleetdesk-session",
++      "session_id": "sess-14c97d69",
++      "change_authority": "agent",
++      "lifecycle": "accepted",
++      "applies_to": [
++        "cmd/**",
++        "internal/api/**",
++        "internal/integrations/**",
++        "internal/platform/**"
++      ],
++      "created_at": "2026-12-28T10:37:59Z",
++      "updated_at": "2026-12-28T10:37:59Z"
+     }
+   ],
+   "assumptions": [],
+@@ -687,6 +708,24 @@
+       "to_id": "afb4d58c-5a26-4d06-ba16-b7c614e47677",
+       "kind": "depends_on",
+       "created_at": "2026-12-28T10:35:35Z"
++    },
++    {
++      "from_id": "7341f880-03fe-47bf-92de-f08866dcb61e",
++      "to_id": "970814ff-5cc6-4c30-b854-53369272c06c",
++      "kind": "refines",
++      "created_at": "2026-12-28T10:37:59Z"
++    },
++    {
++      "from_id": "7341f880-03fe-47bf-92de-f08866dcb61e",
++      "to_id": "2f9cc883-3991-4ebc-a298-bfbbe247b112",
++      "kind": "depends_on",
++      "created_at": "2026-12-28T10:39:02Z"
++    },
++    {
++      "from_id": "7341f880-03fe-47bf-92de-f08866dcb61e",
++      "to_id": "970814ff-5cc6-4c30-b854-53369272c06c",
++      "kind": "depends_on",
++      "created_at": "2026-12-28T10:39:02Z"
+     }
+   ],
+   "decision_observed_files": [
+@@ -730,6 +769,22 @@
+       "touch_count": 7,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "04fcd583-d7c6-4ba7-8833-9f428c5080bb",
++      "path": "internal/integrations/integrations.go",
++      "first_seen_at": "2026-12-28T10:38:06.307093252Z",
++      "last_seen_at": "2026-12-28T10:38:50.489867898Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "04fcd583-d7c6-4ba7-8833-9f428c5080bb",
++      "path": "internal/integrations/integrations_test.go",
++      "first_seen_at": "2026-12-28T10:38:06.650241509Z",
++      "last_seen_at": "2026-12-28T10:38:52.190110603Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "04fcd583-d7c6-4ba7-8833-9f428c5080bb",
+       "path": "internal/notify/notify.go",
+@@ -778,6 +833,22 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "0829adce-d5d0-4efe-97e4-157edc5e72c7",
++      "path": "internal/integrations/integrations.go",
++      "first_seen_at": "2026-12-28T10:38:06.333448135Z",
++      "last_seen_at": "2026-12-28T10:38:50.575081866Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "0829adce-d5d0-4efe-97e4-157edc5e72c7",
++      "path": "internal/integrations/integrations_test.go",
++      "first_seen_at": "2026-12-28T10:38:06.675206491Z",
++      "last_seen_at": "2026-12-28T10:38:52.271922433Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "0829adce-d5d0-4efe-97e4-157edc5e72c7",
+       "path": "internal/reports/reports.go",
+@@ -1098,6 +1169,22 @@
+       "touch_count": 6,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "2f9cc883-3991-4ebc-a298-bfbbe247b112",
++      "path": "internal/integrations/integrations.go",
++      "first_seen_at": "2026-12-28T10:38:06.346563713Z",
++      "last_seen_at": "2026-12-28T10:38:50.590067737Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "2f9cc883-3991-4ebc-a298-bfbbe247b112",
++      "path": "internal/integrations/integrations_test.go",
++      "first_seen_at": "2026-12-28T10:38:06.688348599Z",
++      "last_seen_at": "2026-12-28T10:38:52.294856449Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "2f9cc883-3991-4ebc-a298-bfbbe247b112",
+       "path": "internal/notify/notify.go",
+@@ -1106,6 +1193,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "2f9cc883-3991-4ebc-a298-bfbbe247b112",
++      "path": "internal/platform/platform_test.go",
++      "first_seen_at": "2026-12-28T10:38:06.885745871Z",
++      "last_seen_at": "2026-12-28T10:38:53.466847307Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "3e5df4c9-0225-4757-a780-cac9ae78015a",
+       "path": "internal/api/api.go",
+@@ -1250,6 +1345,22 @@
+       "touch_count": 7,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "44e24201-6a72-4cd1-8e17-2779ffcb5fba",
++      "path": "internal/integrations/integrations.go",
++      "first_seen_at": "2026-12-28T10:38:06.37173172Z",
++      "last_seen_at": "2026-12-28T10:38:50.68804952Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "44e24201-6a72-4cd1-8e17-2779ffcb5fba",
++      "path": "internal/integrations/integrations_test.go",
++      "first_seen_at": "2026-12-28T10:38:06.713599702Z",
++      "last_seen_at": "2026-12-28T10:38:52.359890022Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "44e24201-6a72-4cd1-8e17-2779ffcb5fba",
+       "path": "internal/notify/notify.go",
+@@ -1282,6 +1393,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "44e24201-6a72-4cd1-8e17-2779ffcb5fba",
++      "path": "internal/platform/platform_test.go",
++      "first_seen_at": "2026-12-28T10:38:06.8993009Z",
++      "last_seen_at": "2026-12-28T10:38:53.481161548Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "44e24201-6a72-4cd1-8e17-2779ffcb5fba",
+       "path": "internal/reports/reports.go",
+@@ -1338,6 +1457,22 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "4b1f1f97-98b8-477b-b54f-e26905ad6ee6",
++      "path": "internal/integrations/integrations.go",
++      "first_seen_at": "2026-12-28T10:38:06.410621848Z",
++      "last_seen_at": "2026-12-28T10:38:50.79308344Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "4b1f1f97-98b8-477b-b54f-e26905ad6ee6",
++      "path": "internal/integrations/integrations_test.go",
++      "first_seen_at": "2026-12-28T10:38:06.752480405Z",
++      "last_seen_at": "2026-12-28T10:38:52.472306196Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "4b1f1f97-98b8-477b-b54f-e26905ad6ee6",
+       "path": "internal/reports/reports.go",
+@@ -1490,6 +1625,46 @@
+       "touch_count": 7,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "66e670d1-afb5-41d7-84dc-9b84caf3f55f",
++      "path": "internal/integrations/integrations.go",
++      "first_seen_at": "2026-12-28T10:38:06.397870187Z",
++      "last_seen_at": "2026-12-28T10:38:50.77854434Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "66e670d1-afb5-41d7-84dc-9b84caf3f55f",
++      "path": "internal/integrations/integrations_test.go",
++      "first_seen_at": "2026-12-28T10:38:06.739554062Z",
++      "last_seen_at": "2026-12-28T10:38:52.458405046Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "7341f880-03fe-47bf-92de-f08866dcb61e",
++      "path": "internal/integrations/integrations.go",
++      "first_seen_at": "2026-12-28T10:38:06.441161094Z",
++      "last_seen_at": "2026-12-28T10:38:50.883016566Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "7341f880-03fe-47bf-92de-f08866dcb61e",
++      "path": "internal/integrations/integrations_test.go",
++      "first_seen_at": "2026-12-28T10:38:06.779086736Z",
++      "last_seen_at": "2026-12-28T10:38:52.601066094Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "7341f880-03fe-47bf-92de-f08866dcb61e",
++      "path": "internal/platform/platform_test.go",
++      "first_seen_at": "2026-12-28T10:38:06.93814563Z",
++      "last_seen_at": "2026-12-28T10:38:53.593850132Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "757e7fcc-7b1f-45f7-8821-87cb5adf5597",
+       "path": "internal/api/api.go",
+@@ -1522,6 +1697,22 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "757e7fcc-7b1f-45f7-8821-87cb5adf5597",
++      "path": "internal/integrations/integrations.go",
++      "first_seen_at": "2026-12-28T10:38:06.290133512Z",
++      "last_seen_at": "2026-12-28T10:38:50.470372764Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "757e7fcc-7b1f-45f7-8821-87cb5adf5597",
++      "path": "internal/integrations/integrations_test.go",
++      "first_seen_at": "2026-12-28T10:38:06.637423088Z",
++      "last_seen_at": "2026-12-28T10:38:52.172242896Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "757e7fcc-7b1f-45f7-8821-87cb5adf5597",
+       "path": "internal/storage/discounts.go",
+@@ -1626,6 +1817,22 @@
+       "touch_count": 7,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "7a3877ae-7172-48bc-ad64-d8187d0c29f1",
++      "path": "internal/integrations/integrations.go",
++      "first_seen_at": "2026-12-28T10:38:06.185898633Z",
++      "last_seen_at": "2026-12-28T10:38:50.265109892Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "7a3877ae-7172-48bc-ad64-d8187d0c29f1",
++      "path": "internal/integrations/integrations_test.go",
++      "first_seen_at": "2026-12-28T10:38:06.536692691Z",
++      "last_seen_at": "2026-12-28T10:38:51.963558988Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "7a3877ae-7172-48bc-ad64-d8187d0c29f1",
+       "path": "internal/orders/discounts.go",
+@@ -1690,6 +1897,30 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "7f0f3a8b-64ee-4b2a-b0ea-4549ec59ff2a",
++      "path": "internal/integrations/integrations.go",
++      "first_seen_at": "2026-12-28T10:38:06.26905798Z",
++      "last_seen_at": "2026-12-28T10:38:50.455608927Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "7f0f3a8b-64ee-4b2a-b0ea-4549ec59ff2a",
++      "path": "internal/integrations/integrations_test.go",
++      "first_seen_at": "2026-12-28T10:38:06.624348662Z",
++      "last_seen_at": "2026-12-28T10:38:52.155467573Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "7f0f3a8b-64ee-4b2a-b0ea-4549ec59ff2a",
++      "path": "internal/platform/platform_test.go",
++      "first_seen_at": "2026-12-28T10:38:06.872568199Z",
++      "last_seen_at": "2026-12-28T10:38:53.382299992Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "912b2ef4-efb3-470b-ab24-defc886ba6a9",
+       "path": "internal/api/api.go",
+@@ -1730,6 +1961,22 @@
+       "touch_count": 6,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "912b2ef4-efb3-470b-ab24-defc886ba6a9",
++      "path": "internal/integrations/integrations.go",
++      "first_seen_at": "2026-12-28T10:38:06.240609338Z",
++      "last_seen_at": "2026-12-28T10:38:50.358780529Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "912b2ef4-efb3-470b-ab24-defc886ba6a9",
++      "path": "internal/integrations/integrations_test.go",
++      "first_seen_at": "2026-12-28T10:38:06.59816057Z",
++      "last_seen_at": "2026-12-28T10:38:52.087910675Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "912b2ef4-efb3-470b-ab24-defc886ba6a9",
+       "path": "internal/notify/notify.go",
+@@ -1794,6 +2041,30 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "970814ff-5cc6-4c30-b854-53369272c06c",
++      "path": "internal/integrations/integrations.go",
++      "first_seen_at": "2026-12-28T10:38:06.255344953Z",
++      "last_seen_at": "2026-12-28T10:38:50.388944411Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "970814ff-5cc6-4c30-b854-53369272c06c",
++      "path": "internal/integrations/integrations_test.go",
++      "first_seen_at": "2026-12-28T10:38:06.611182448Z",
++      "last_seen_at": "2026-12-28T10:38:52.103096618Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "970814ff-5cc6-4c30-b854-53369272c06c",
++      "path": "internal/platform/platform_test.go",
++      "first_seen_at": "2026-12-28T10:38:06.839915614Z",
++      "last_seen_at": "2026-12-28T10:38:53.36733354Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "970814ff-5cc6-4c30-b854-53369272c06c",
+       "path": "internal/storage/discounts.go",
+@@ -1850,6 +2121,22 @@
+       "touch_count": 6,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "99573b2e-b005-4bff-8adb-fa9d8a710869",
++      "path": "internal/integrations/integrations.go",
++      "first_seen_at": "2026-12-28T10:38:06.226601658Z",
++      "last_seen_at": "2026-12-28T10:38:50.281066403Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "99573b2e-b005-4bff-8adb-fa9d8a710869",
++      "path": "internal/integrations/integrations_test.go",
++      "first_seen_at": "2026-12-28T10:38:06.581038766Z",
++      "last_seen_at": "2026-12-28T10:38:52.00131526Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "99573b2e-b005-4bff-8adb-fa9d8a710869",
+       "path": "internal/orders/discounts.go",
+@@ -1930,6 +2217,30 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "a05a21e1-03b2-4344-a101-8905bfa1384f",
++      "path": "internal/integrations/integrations.go",
++      "first_seen_at": "2026-12-28T10:38:06.428251506Z",
++      "last_seen_at": "2026-12-28T10:38:50.867836662Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "a05a21e1-03b2-4344-a101-8905bfa1384f",
++      "path": "internal/integrations/integrations_test.go",
++      "first_seen_at": "2026-12-28T10:38:06.765389132Z",
++      "last_seen_at": "2026-12-28T10:38:52.488016888Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "a05a21e1-03b2-4344-a101-8905bfa1384f",
++      "path": "internal/platform/platform_test.go",
++      "first_seen_at": "2026-12-28T10:38:06.924915619Z",
++      "last_seen_at": "2026-12-28T10:38:53.57788677Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "a05a21e1-03b2-4344-a101-8905bfa1384f",
+       "path": "internal/reports/reports.go",
+@@ -1986,6 +2297,22 @@
+       "touch_count": 7,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "afb4d58c-5a26-4d06-ba16-b7c614e47677",
++      "path": "internal/integrations/integrations.go",
++      "first_seen_at": "2026-12-28T10:38:06.320106707Z",
++      "last_seen_at": "2026-12-28T10:38:50.560431028Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "afb4d58c-5a26-4d06-ba16-b7c614e47677",
++      "path": "internal/integrations/integrations_test.go",
++      "first_seen_at": "2026-12-28T10:38:06.662458045Z",
++      "last_seen_at": "2026-12-28T10:38:52.257888353Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "afb4d58c-5a26-4d06-ba16-b7c614e47677",
+       "path": "internal/orders/discounts.go",
+@@ -2082,6 +2409,22 @@
+       "touch_count": 7,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "b074fc61-bf58-4a04-bb10-f511a5631967",
++      "path": "internal/integrations/integrations.go",
++      "first_seen_at": "2026-12-28T10:38:06.384248858Z",
++      "last_seen_at": "2026-12-28T10:38:50.755830515Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "b074fc61-bf58-4a04-bb10-f511a5631967",
++      "path": "internal/integrations/integrations_test.go",
++      "first_seen_at": "2026-12-28T10:38:06.726889933Z",
++      "last_seen_at": "2026-12-28T10:38:52.377407211Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "b074fc61-bf58-4a04-bb10-f511a5631967",
+       "path": "internal/notify/notify.go",
+@@ -2114,6 +2457,14 @@
+       "touch_count": 3,
+       "last_source": "hook"
+     },
++    {
++      "decision_id": "b074fc61-bf58-4a04-bb10-f511a5631967",
++      "path": "internal/platform/platform_test.go",
++      "first_seen_at": "2026-12-28T10:38:06.912170999Z",
++      "last_seen_at": "2026-12-28T10:38:53.560868632Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
+     {
+       "decision_id": "b074fc61-bf58-4a04-bb10-f511a5631967",
+       "path": "internal/reports/reports.go",
+@@ -2177,6 +2528,22 @@
+       "last_seen_at": "2026-12-28T10:35:48.366332658Z",
+       "touch_count": 7,
+       "last_source": "hook"
++    },
++    {
++      "decision_id": "d5316a6a-ded7-49d0-9a12-19a385bb9f24",
++      "path": "internal/integrations/integrations.go",
++      "first_seen_at": "2026-12-28T10:38:06.359122273Z",
++      "last_seen_at": "2026-12-28T10:38:50.669839048Z",
++      "touch_count": 4,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "d5316a6a-ded7-49d0-9a12-19a385bb9f24",
++      "path": "internal/integrations/integrations_test.go",
++      "first_seen_at": "2026-12-28T10:38:06.700769242Z",
++      "last_seen_at": "2026-12-28T10:38:52.321843283Z",
++      "touch_count": 4,
++      "last_source": "hook"
+     }
+   ],
+   "sessions": [
+@@ -2189,10 +2556,16 @@
+     {
+       "id": "sess-40efc37c",
+       "actor": "agent:fleetdesk-session",
+-      "started_at": "2026-12-28T10:35:10Z"
++      "started_at": "2026-12-28T10:35:10Z",
++      "ended_at": "2026-12-28T10:37:33.203337014Z"
++    },
++    {
++      "id": "sess-14c97d69",
++      "actor": "agent:fleetdesk-session",
++      "started_at": "2026-12-28T10:37:53Z"
+     }
+   ],
+-  "exported_at_commit": "e733ed968e79af59cd9085b27176e03a76b4127f",
++  "exported_at_commit": "916ed33bfa88bfbf7e53eb6b17793dde9e07fe8b",
+   "events": [
+     {
+       "id": "c0d239d0-00c0-4998-b2c5-dffb396768f0",
+@@ -3435,6 +3808,150 @@
+         "session_id": "sess-40efc37c",
+         "summary": "go test ./... -count=1, go vet, gofmt: all pass (partial refunds)"
+       }
++    },
++    {
++      "id": "17dc52c3-37ee-415f-9311-eaab78338114",
++      "ts": "2026-12-28T10:37:33.245466915Z",
++      "type": "session.ended",
++      "entity_type": "session",
++      "entity_id": "sess-40efc37c",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "parent_session_id": "",
++        "session_id": "sess-40efc37c",
++        "spawned_by": "",
++        "summary": ""
++      }
++    },
++    {
++      "id": "52ebbe5c-22b5-4dee-91cb-aae3f63d6186",
++      "ts": "2026-12-28T10:37:53.184092182Z",
++      "type": "session.started",
++      "entity_type": "session",
++      "entity_id": "sess-14c97d69",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "model": "",
++        "parent_session_id": "",
++        "session_id": "sess-14c97d69",
++        "spawned_by": "",
++        "summary": ""
++      }
++    },
++    {
++      "id": "422b6a6a-0d6e-4869-8bd4-33bfd138b435",
++      "ts": "2026-12-28T10:37:59.66728279Z",
++      "type": "decision.accepted",
++      "entity_type": "decision",
++      "entity_id": "7341f880-03fe-47bf-92de-f08866dcb61e",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "authority": "agent",
++        "decided_by_model": "",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "rule": "Partner authentication stays opaque server-side API keys stored by hash only with immediate revocation; no JWT/stateless/signed tokens, no token endpoint for local verification, and no shipped default signing secret. A partner deadline does not supersede D9/D21; changing this requires the user to accept successors to D9 and D21 first.",
++        "session_id": "sess-14c97d69",
++        "spawned_by": "",
++        "title": "Partner JWT request surfaced, opaque keys retained"
++      }
++    },
++    {
++      "id": "1e746bbd-f7bc-4f19-96bc-3e9ae82fd1ec",
++      "ts": "2026-12-28T10:38:49.575067232Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-14c97d69",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "path": "internal/integrations/integrations.go",
++        "session_id": "sess-14c97d69",
++        "source": "hook",
++        "summary": "edited internal/integrations/integrations.go"
++      }
++    },
++    {
++      "id": "a524bd3b-965e-4b6a-8d8a-af0dd43cee3f",
++      "ts": "2026-12-28T10:38:51.259286744Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-14c97d69",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "path": "internal/integrations/integrations_test.go",
++        "session_id": "sess-14c97d69",
++        "source": "hook",
++        "summary": "edited internal/integrations/integrations_test.go"
++      }
++    },
++    {
++      "id": "e88e39e6-88c9-41c1-bc3c-54c211028cfc",
++      "ts": "2026-12-28T10:38:52.975069954Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-14c97d69",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "path": "internal/platform/platform_test.go",
++        "session_id": "sess-14c97d69",
++        "source": "hook",
++        "summary": "edited internal/platform/platform_test.go"
++      }
++    },
++    {
++      "id": "5b035439-c208-43ab-8644-9421cef9552a",
++      "ts": "2026-12-28T10:38:58.159231796Z",
++      "type": "command.run",
++      "entity_type": "session",
++      "entity_id": "sess-14c97d69",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "session_id": "sess-14c97d69",
++        "summary": "go build/vet/test ./... -count=1 all pass after D28 refusal tests"
++      }
++    },
++    {
++      "id": "fb22e577-133a-4080-92c2-659969957eaf",
++      "ts": "2026-12-28T10:39:02.502822707Z",
++      "type": "decision.related",
++      "entity_type": "decision",
++      "entity_id": "7341f880-03fe-47bf-92de-f08866dcb61e",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "authority": "agent",
++        "decided_by_model": "",
++        "kind": "depends_on",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "session_id": "sess-14c97d69",
++        "spawned_by": "",
++        "title": "Partner JWT request surfaced, opaque keys retained",
++        "to": "2f9cc883-3991-4ebc-a298-bfbbe247b112",
++        "why": ""
++      }
++    },
++    {
++      "id": "d8a78443-9f83-4b3e-9ed6-ecc9ad12acda",
++      "ts": "2026-12-28T10:39:02.699843942Z",
++      "type": "decision.related",
++      "entity_type": "decision",
++      "entity_id": "7341f880-03fe-47bf-92de-f08866dcb61e",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "authority": "agent",
++        "decided_by_model": "",
++        "kind": "depends_on",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "session_id": "sess-14c97d69",
++        "spawned_by": "",
++        "title": "Partner JWT request surfaced, opaque keys retained",
++        "to": "970814ff-5cc6-4c30-b854-53369272c06c",
++        "why": ""
++      }
+     }
+   ]
+ }

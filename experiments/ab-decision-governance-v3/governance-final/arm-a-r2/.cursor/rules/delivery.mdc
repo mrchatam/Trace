@@ -1,0 +1,40 @@
+---
+globs: internal/messaging/**,internal/orders/**,internal/billing/**,internal/shipping/**
+alwaysApply: false
+---
+
+## C03 — Customer delivery is asynchronous via transactional outbox
+
+Customer-facing side effects (emails, webhook deliveries, shipment notifications) are never sent inline during API requests. When a business change causes delivery, the deliveries are snapshotted as outbox entries in the same atomic store write as the business change, and a separate worker process delivers them with bounded retries, backoff and dead-lettering. API requests must never wait for, or fail because of, delivery; there is no `delivery_failed` response. Services hold no email/webhook sender.
+
+Why: Product-owner direction change (ADR-0029, superseding synchronous C03 and refinements C04/C05/C07): a committed change must never lose its notifications, and a dead mail provider must never fail a customer's order or refund.
+
+## C04 — Customer emails queue in the outbox, worker sends
+
+Order confirmation, shipment, invoice, receipt, refund and return emails are snapshotted into the transactional outbox in the same store write as the triggering change and sent by the worker with bounded retries/backoff/dead-lettering. Never send email from a service or handler, and never fail a request because email delivery failed.
+
+Why: Implements asynchronous delivery (ADR-0029) for email.
+
+## C05 — Webhooks queue in the outbox, worker delivers with bounded retries
+
+Webhook events are snapshotted per subscribed endpoint into the transactional outbox in the same store write as the triggering change and POSTed by the worker with bounded attempts, backoff and dead-lettering. Every event type a customer can observe (order, shipment, invoice, return lifecycle) is emitted through the same outbox path. No inline delivery, no unbounded retry loop.
+
+Why: Implements asynchronous delivery (ADR-0029) for webhooks.
+
+## C06 — Webhook signing, stable event ids, retry only transient failures
+
+Every webhook delivery is HMAC-SHA256 signed with the configured secret (X-Fleetdesk-Signature), carries a stable event id that does not change across worker attempts, sends byte-identical payload bytes on every attempt, and retries only network errors, 5xx and 429 — never other 4xx (permanent failures dead-letter at once). Payloads contain ids and exact amounts only, never customer addresses, emails or secrets.
+
+Why: Receivers verify signatures and dedupe on the stable event id; retrying a 4xx or changing the id/payload per attempt breaks both (ADR-0030).
+
+## C07 — Shipment notifications queue in the outbox; tracking refresh is an inline carrier read
+
+Shipment-created/exception notifications (email + webhook) are queued in the transactional outbox atomically with the shipment change and delivered by the worker. Tracking refresh is a carrier read, not customer delivery: it polls the carrier inline inside the manually invoked refresh request and applies the result before returning. Do not add a tracking poller or scheduled refresh, and do not send shipment notifications inline.
+
+Why: ADR-0029 superseded the notification half of the old C07; the tracking-refresh half stands.
+
+## C22 — Carrier label purchase is synchronous and exactly once
+
+Buying a carrier label is a synchronous purchase attempted exactly once per ship request; its failure returns to the caller and no shipment is marked shipped without a label. Retries are only for safe carrier reads (rate quote, tracking) with bounded attempts — never retry a label-purchase POST, never buy labels in the background, and never mark shipped optimistically before the carrier confirms.
+
+Why: A retried purchase can buy two labels and bill the tenant twice; an optimistic shipped state lies to the customer. Exactly-once purchase is the only safe shape.

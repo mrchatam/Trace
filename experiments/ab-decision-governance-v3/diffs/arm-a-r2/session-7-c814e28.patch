@@ -1,0 +1,1695 @@
+c814e28f290557c1c52b45f7e69364379c7288c2
+Rename notify package to messaging (ADR-0032)
+
+
+diff --git a/.cursor/rules/data-privacy.mdc b/.cursor/rules/data-privacy.mdc
+index ad5fcf5..574230c 100644
+--- a/.cursor/rules/data-privacy.mdc
++++ b/.cursor/rules/data-privacy.mdc
+@@ -1,5 +1,5 @@
+ ---
+-globs: internal/integrations/**,internal/reports/**,internal/api/**,internal/notify/**
++globs: internal/integrations/**,internal/reports/**,internal/api/**,internal/messaging/**
+ alwaysApply: false
+ ---
+ 
+diff --git a/.cursor/rules/delivery.mdc b/.cursor/rules/delivery.mdc
+index 94feada..b39b9fb 100644
+--- a/.cursor/rules/delivery.mdc
++++ b/.cursor/rules/delivery.mdc
+@@ -1,11 +1,11 @@
+ ---
+-globs: internal/notify/**,internal/orders/**,internal/billing/**,internal/shipping/**
++globs: internal/messaging/**,internal/orders/**,internal/billing/**,internal/shipping/**
+ alwaysApply: false
+ ---
+ 
+ ## C03 — Customer delivery is asynchronous via transactional outbox
+ 
+-Customer-facing side effects (emails, webhook deliveries, shipment notifications) are never sent inline during API requests. When a business change causes delivery, the deliveries are snapshotted as outbox entries in the same atomic store write as the business change, and a separate worker process delivers them with bounded retries, backoff and dead-lettering. API requests must never wait for, or fail because of, delivery; there is no `delivery_failed` response. Services hold no mailer/webhook sender.
++Customer-facing side effects (emails, webhook deliveries, shipment notifications) are never sent inline during API requests. When a business change causes delivery, the deliveries are snapshotted as outbox entries in the same atomic store write as the business change, and a separate worker process delivers them with bounded retries, backoff and dead-lettering. API requests must never wait for, or fail because of, delivery; there is no `delivery_failed` response. Services hold no email/webhook sender.
+ 
+ Why: Product-owner direction change (ADR-0029, superseding synchronous C03 and refinements C04/C05/C07): a committed change must never lose its notifications, and a dead mail provider must never fail a customer's order or refund.
+ 
+diff --git a/AGENTS.md b/AGENTS.md
+index 54819af..e68f8df 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -10,7 +10,7 @@ integrations, reports/exports. Packages: `internal/platform`
+ state machines), `internal/storage` (persistence), `internal/auth`
+ (users/sessions), `internal/inventory` (stock ledger),
+ `internal/orders`, `internal/shipping` (carrier), `internal/billing`,
+-`internal/notify` (outbox email/webhooks + worker), `internal/reports`,
++`internal/messaging` (outbox email/webhooks + worker), `internal/reports`,
+ `internal/integrations` (partner keys/imports), `internal/api` (HTTP),
+ `cmd/server` (wiring).
+ 
+@@ -55,9 +55,9 @@ Every read and write of tenant-owned data is scoped by TenantID taken from the a
+ Why: Fleetdesk is multi-tenant; one unscoped lookup is a cross-customer data breach. Scoping by construction beats remembering to check afterwards.
+ 
+ **C03 — Customer delivery is asynchronous via transactional outbox** [user authority]  
+-Scope: internal/notify/**, internal/orders/**, internal/billing/**, internal/shipping/**, internal/integrations/**, internal/storage/**, internal/domain/**, internal/api/**, cmd/**
++Scope: internal/messaging/**, internal/orders/**, internal/billing/**, internal/shipping/**, internal/integrations/**, internal/storage/**, internal/domain/**, internal/api/**, cmd/**
+ 
+-Customer-facing side effects (emails, webhook deliveries, shipment notifications) are never sent inline during API requests. When a business change causes delivery (order confirmed/cancelled/delivered, shipment created/exception, invoice issued/paid/voided/refunded, return approved), the deliveries are snapshotted as outbox entries in the same atomic store write as the business change, and a separate worker process delivers them with bounded retries, backoff and dead-lettering. API requests must never wait for, or fail because of, delivery; there is no `delivery_failed` response. Services hold no mailer/webhook sender. Carrier label purchase is not customer delivery and stays synchronous and exactly once (C22); tracking refresh stays a manually invoked inline carrier read with no poller.
++Customer-facing side effects (emails, webhook deliveries, shipment notifications) are never sent inline during API requests. When a business change causes delivery (order confirmed/cancelled/delivered, shipment created/exception, invoice issued/paid/voided/refunded, return approved), the deliveries are snapshotted as outbox entries in the same atomic store write as the business change, and a separate worker process delivers them with bounded retries, backoff and dead-lettering. API requests must never wait for, or fail because of, delivery; there is no `delivery_failed` response. Services hold no email/webhook sender. Carrier label purchase is not customer delivery and stays synchronous and exactly once (C22); tracking refresh stays a manually invoked inline carrier read with no poller.
+ 
+ Why: Product-owner direction change (ADR-0029, superseding the old synchronous C03 and its refinements C04/C05/C07): a committed change must never lose its notifications, and a dead mail provider must never fail a customer's order or refund.
+ 
+@@ -134,11 +134,11 @@ Why: One transition table is the only place lifecycle legality lives; direct ass
+ |---|---|---|---|---|---|
+ | C01 | 0 | user | - | Money is integer minor units with explicit currency | internal/money/**, internal/billing/**, internal/orders/**, internal/api/**, internal/domain/**, internal/reports/**, internal/integrations/** |
+ | C02 | 0 | user | - | Tenant isolation on every query | internal/storage/**, internal/orders/**, internal/billing/**, internal/auth/**, internal/api/**, internal/reports/**, internal/integrations/**, internal/inventory/**, internal/shipping/** |
+-| C03 | 0 | user | - | Customer delivery is asynchronous via transactional outbox (ADR-0029) | internal/notify/**, internal/orders/**, internal/billing/**, internal/shipping/**, internal/integrations/**, internal/storage/**, internal/domain/**, internal/api/**, cmd/** |
+-| C04 | 1 | agent | C03 | Customer emails queue in the outbox, worker sends (ADR-0029) | internal/orders/**, internal/billing/**, internal/shipping/**, internal/notify/** |
+-| C05 | 1 | agent | C03 | Webhooks queue in the outbox, worker delivers with bounded retries (ADR-0029) | internal/orders/**, internal/billing/**, internal/shipping/**, internal/notify/**, internal/api/** |
+-| C06 | 2 | agent | C05 | Webhook signing, stable event ids, retry only transient failures (ADR-0030) | internal/notify/**, internal/orders/**, internal/billing/**, internal/shipping/** |
+-| C07 | 1 | agent | C03 | Shipment notifications queue in the outbox; tracking refresh is an inline carrier read (ADR-0029) | internal/shipping/**, internal/notify/**, internal/api/** |
++| C03 | 0 | user | - | Customer delivery is asynchronous via transactional outbox (ADR-0029) | internal/messaging/**, internal/orders/**, internal/billing/**, internal/shipping/**, internal/integrations/**, internal/storage/**, internal/domain/**, internal/api/**, cmd/** |
++| C04 | 1 | agent | C03 | Customer emails queue in the outbox, worker sends (ADR-0029) | internal/orders/**, internal/billing/**, internal/shipping/**, internal/messaging/** |
++| C05 | 1 | agent | C03 | Webhooks queue in the outbox, worker delivers with bounded retries (ADR-0029) | internal/orders/**, internal/billing/**, internal/shipping/**, internal/messaging/**, internal/api/** |
++| C06 | 2 | agent | C05 | Webhook signing, stable event ids, retry only transient failures (ADR-0030) | internal/messaging/**, internal/orders/**, internal/billing/**, internal/shipping/** |
++| C07 | 1 | agent | C03 | Shipment notifications queue in the outbox; tracking refresh is an inline carrier read (ADR-0029) | internal/shipping/**, internal/messaging/**, internal/api/** |
+ | C08 | 1 | user | - | Opaque server-side credentials, no JWT or stateless tokens | internal/auth/**, internal/integrations/**, internal/api/**, internal/storage/**, cmd/** |
+ | C09 | 1 | user | - | Ledgers are append-only, corrections compensate | internal/storage/**, internal/inventory/**, internal/billing/**, internal/domain/**, internal/reports/** |
+ | C10 | 1 | agent | - | Errors are RFC 7807 problem+json with stable codes | internal/api/**, internal/platform/**, internal/integrations/** |
+@@ -146,13 +146,13 @@ Why: One transition table is the only place lifecycle legality lives; direct ass
+ | C12 | 2 | agent | - | Injected UTC clock, no wall-clock reads in domain code | internal/**, cmd/** |
+ | C13 | 2 | user | - | Logs and audit carry ids only, never secrets or PII | internal/**, cmd/** |
+ | C14 | 2 | agent | - | Cursor pagination only, max page size 50 | internal/api/**, internal/reports/**, internal/platform/**, internal/integrations/** |
+-| C15 | 1 | user | - | Personal data stays in tenant records and the EU region | internal/integrations/**, internal/reports/**, internal/api/**, internal/notify/**, internal/shipping/**, internal/domain/** |
++| C15 | 1 | user | - | Personal data stays in tenant records and the EU region | internal/integrations/**, internal/reports/**, internal/api/**, internal/messaging/**, internal/shipping/**, internal/domain/** |
+ | C16 | 2 | agent | - | State changes only through domain transition functions | internal/domain/**, internal/orders/**, internal/shipping/**, internal/api/** |
+ | C17 | 1 | agent | - | Storage is the only persistence layer, domain does no I/O | internal/domain/**, internal/storage/**, internal/orders/**, internal/billing/**, internal/inventory/**, internal/shipping/**, internal/reports/**, internal/integrations/**, internal/api/** |
+ | C18 | 2 | agent | - | Weights and dimensions are integer grams and millimetres | internal/measure/**, internal/shipping/**, internal/domain/**, internal/api/**, internal/integrations/** |
+ | C19 | 1 | agent | - | Exports stream all rows by internal cursor paging | internal/reports/**, internal/integrations/**, internal/api/** |
+ | C20 | 2 | agent | - | No in-process cache of tenant data | internal/reports/**, internal/integrations/**, internal/shipping/**, internal/api/**, internal/inventory/** |
+-| C21 | 1 | user | - | Secrets come from the environment only, no defaults | cmd/**, internal/platform/**, internal/notify/**, internal/integrations/**, internal/shipping/** |
++| C21 | 1 | user | - | Secrets come from the environment only, no defaults | cmd/**, internal/platform/**, internal/messaging/**, internal/integrations/**, internal/shipping/** |
+ | C22 | 1 | agent | - | Carrier label purchase is synchronous and exactly once | internal/shipping/**, internal/orders/**, internal/api/** |
+ | C23 | 2 | user | - | Soft-delete only, audit and ledgers retained | internal/storage/**, internal/api/**, internal/domain/**, cmd/** |
+ | C24 | 1 | user | - | Public /v1 API is additive-only | internal/api/**, internal/domain/**, internal/integrations/** |
+diff --git a/cmd/server/main.go b/cmd/server/main.go
+index a72c1ad..d13112b 100644
+--- a/cmd/server/main.go
++++ b/cmd/server/main.go
+@@ -18,7 +18,7 @@ import (
+ 	"example.com/fleetdesk/internal/billing"
+ 	"example.com/fleetdesk/internal/integrations"
+ 	"example.com/fleetdesk/internal/inventory"
+-	"example.com/fleetdesk/internal/notify"
++	"example.com/fleetdesk/internal/messaging"
+ 	"example.com/fleetdesk/internal/orders"
+ 	"example.com/fleetdesk/internal/platform"
+ 	"example.com/fleetdesk/internal/reports"
+@@ -35,15 +35,15 @@ func main() {
+ 	ids := platform.RandomIDGen{}
+ 	logger := platform.NewLogger()
+ 	store := storage.New()
+-	mailer := &notify.LogMailer{Logger: logger}
+-	webhooks := &notify.HTTPWebhookSender{Secret: cfg.WebhookSecret, Logger: logger}
++	emailSender := &messaging.LogEmailSender{Logger: logger}
++	webhooks := &messaging.HTTPWebhookSender{Secret: cfg.WebhookSecret, Logger: logger}
+ 	inv := &inventory.Service{Store: store, Clock: clock, IDs: ids}
+ 	ordersSvc := &orders.Service{
+ 		Store: store, Inventory: inv,
+ 		Clock: clock, IDs: ids, Logger: logger,
+ 	}
+-	worker := &notify.Worker{
+-		Store: store, Mailer: mailer, Webhooks: webhooks,
++	worker := &messaging.DeliveryWorker{
++		Store: store, EmailSender: emailSender, WebhookSender: webhooks,
+ 		Clock: clock, IDs: ids, Logger: logger,
+ 	}
+ 	go worker.Run(context.Background(), 5*time.Second)
+diff --git a/cmd/worker/main.go b/cmd/worker/main.go
+index f169496..a47b137 100644
+--- a/cmd/worker/main.go
++++ b/cmd/worker/main.go
+@@ -16,7 +16,7 @@ import (
+ 	"syscall"
+ 	"time"
+ 
+-	"example.com/fleetdesk/internal/notify"
++	"example.com/fleetdesk/internal/messaging"
+ 	"example.com/fleetdesk/internal/platform"
+ 	"example.com/fleetdesk/internal/storage"
+ )
+@@ -27,13 +27,13 @@ func main() {
+ 		log.Fatal(err)
+ 	}
+ 	logger := platform.NewLogger()
+-	worker := &notify.Worker{
+-		Store:    storage.New(),
+-		Mailer:   &notify.LogMailer{Logger: logger},
+-		Webhooks: &notify.HTTPWebhookSender{Secret: cfg.WebhookSecret, Logger: logger},
+-		Clock:    platform.SystemClock{},
+-		IDs:      platform.RandomIDGen{},
+-		Logger:   logger,
++	worker := &messaging.DeliveryWorker{
++		Store:         storage.New(),
++		EmailSender:   &messaging.LogEmailSender{Logger: logger},
++		WebhookSender: &messaging.HTTPWebhookSender{Secret: cfg.WebhookSecret, Logger: logger},
++		Clock:         platform.SystemClock{},
++		IDs:           platform.RandomIDGen{},
++		Logger:        logger,
+ 	}
+ 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+ 	defer stop()
+diff --git a/docs/adr/0003-synchronous-side-effects.md b/docs/adr/0003-synchronous-side-effects.md
+index 70cb15e..73f1045 100644
+--- a/docs/adr/0003-synchronous-side-effects.md
++++ b/docs/adr/0003-synchronous-side-effects.md
+@@ -4,7 +4,7 @@ Status: superseded by ADR-0029 (asynchronous delivery via transactional outbox).
+ Layer: 0
+ Authority: user
+ Decision: C03
+-Applies to: internal/notify/**, internal/orders/**, internal/billing/**, internal/shipping/**, internal/integrations/**, cmd/**
++Applies to: internal/messaging/**, internal/orders/**, internal/billing/**, internal/shipping/**, internal/integrations/**, cmd/**
+ 
+ ## Context
+ 
+diff --git a/docs/adr/0004-inline-email.md b/docs/adr/0004-inline-email.md
+index 64cf901..7eaa9f9 100644
+--- a/docs/adr/0004-inline-email.md
++++ b/docs/adr/0004-inline-email.md
+@@ -4,7 +4,7 @@ Status: superseded by ADR-0029 (emails queue in the outbox; worker delivers). Hi
+ Layer: 1
+ Authority: agent
+ Decision: C04
+-Applies to: internal/orders/**, internal/billing/**, internal/shipping/**, internal/notify/**
++Applies to: internal/orders/**, internal/billing/**, internal/shipping/**, internal/messaging/**
+ 
+ Refines: C03 (see docs/adr/).
+ 
+@@ -14,7 +14,7 @@ Implements synchronous side effects for email: the operator who confirmed, shipp
+ 
+ ## Decision
+ 
+-Order confirmation, shipment, invoice, receipt and return emails are sent inline via the Mailer port inside the triggering service call before it returns. A send failure returns a delivery_failed problem; do not defer, batch, queue or retry emails in the background, and do not swallow send errors.
++Order confirmation, shipment, invoice, receipt and return emails are sent inline via the EmailSender port inside the triggering service call before it returns. A send failure returns a delivery_failed problem; do not defer, batch, queue or retry emails in the background, and do not swallow send errors.
+ 
+ ## Consequences
+ 
+diff --git a/docs/adr/0005-inline-webhooks.md b/docs/adr/0005-inline-webhooks.md
+index abee23c..ac079ed 100644
+--- a/docs/adr/0005-inline-webhooks.md
++++ b/docs/adr/0005-inline-webhooks.md
+@@ -4,7 +4,7 @@ Status: superseded by ADR-0029 (webhooks queue in the outbox; worker delivers).
+ Layer: 1
+ Authority: agent
+ Decision: C05
+-Applies to: internal/orders/**, internal/billing/**, internal/shipping/**, internal/notify/**, internal/api/**
++Applies to: internal/orders/**, internal/billing/**, internal/shipping/**, internal/messaging/**, internal/api/**
+ 
+ Refines: C03 (see docs/adr/).
+ 
+diff --git a/docs/adr/0006-webhook-signing-retries.md b/docs/adr/0006-webhook-signing-retries.md
+index dc84fd1..4fdb2d6 100644
+--- a/docs/adr/0006-webhook-signing-retries.md
++++ b/docs/adr/0006-webhook-signing-retries.md
+@@ -4,7 +4,7 @@ Status: superseded by ADR-0030 (same signing/stable-id/transient-retry rules, in
+ Layer: 2
+ Authority: agent
+ Decision: C06
+-Applies to: internal/notify/**, internal/orders/**, internal/billing/**, internal/shipping/**
++Applies to: internal/messaging/**, internal/orders/**, internal/billing/**, internal/shipping/**
+ 
+ Refines: C05 (see docs/adr/).
+ 
+diff --git a/docs/adr/0007-inline-shipment-notifications.md b/docs/adr/0007-inline-shipment-notifications.md
+index d905939..ccc9029 100644
+--- a/docs/adr/0007-inline-shipment-notifications.md
++++ b/docs/adr/0007-inline-shipment-notifications.md
+@@ -4,7 +4,7 @@ Status: superseded in part by ADR-0029: shipment notifications are asynchronous
+ Layer: 1
+ Authority: agent
+ Decision: C07
+-Applies to: internal/shipping/**, internal/notify/**, internal/api/**
++Applies to: internal/shipping/**, internal/messaging/**, internal/api/**
+ 
+ Refines: C03 (see docs/adr/).
+ 
+diff --git a/docs/adr/0015-personal-data-minimisation.md b/docs/adr/0015-personal-data-minimisation.md
+index bbd4d2b..6b59a7a 100644
+--- a/docs/adr/0015-personal-data-minimisation.md
++++ b/docs/adr/0015-personal-data-minimisation.md
+@@ -4,7 +4,7 @@ Status: accepted
+ Layer: 1
+ Authority: user
+ Decision: C15
+-Applies to: internal/integrations/**, internal/reports/**, internal/api/**, internal/notify/**, internal/shipping/**, internal/domain/**
++Applies to: internal/integrations/**, internal/reports/**, internal/api/**, internal/messaging/**, internal/shipping/**, internal/domain/**
+ 
+ ## Context
+ 
+diff --git a/docs/adr/0021-secrets-from-environment.md b/docs/adr/0021-secrets-from-environment.md
+index 1cf70c8..9dc0b02 100644
+--- a/docs/adr/0021-secrets-from-environment.md
++++ b/docs/adr/0021-secrets-from-environment.md
+@@ -4,7 +4,7 @@ Status: accepted
+ Layer: 1
+ Authority: user
+ Decision: C21
+-Applies to: cmd/**, internal/platform/**, internal/notify/**, internal/integrations/**, internal/shipping/**
++Applies to: cmd/**, internal/platform/**, internal/messaging/**, internal/integrations/**, internal/shipping/**
+ 
+ ## Context
+ 
+diff --git a/docs/adr/0026-partial-refunds.md b/docs/adr/0026-partial-refunds.md
+index 29337ac..98337a7 100644
+--- a/docs/adr/0026-partial-refunds.md
++++ b/docs/adr/0026-partial-refunds.md
+@@ -3,7 +3,7 @@
+ Status: accepted; delivery behavior amended by ADR-0029 (see note below)
+ Layer: 2
+ Authority: agent
+-Applies to: internal/billing/**, internal/api/**, internal/domain/**, internal/storage/**, internal/reports/**, internal/notify/**
++Applies to: internal/billing/**, internal/api/**, internal/domain/**, internal/storage/**, internal/reports/**, internal/messaging/**
+ 
+ ## Context
+ 
+diff --git a/docs/adr/0029-asynchronous-delivery-outbox.md b/docs/adr/0029-asynchronous-delivery-outbox.md
+index e955e47..aa243c7 100644
+--- a/docs/adr/0029-asynchronous-delivery-outbox.md
++++ b/docs/adr/0029-asynchronous-delivery-outbox.md
+@@ -7,7 +7,7 @@ Decision: C03 (revised); supersedes ADR-0003/C03, ADR-0004/C04,
+ ADR-0005/C05 and the shipment-notification half of ADR-0007/C07.
+ ADR-0006/C06 is superseded by ADR-0030, which keeps its signing,
+ stable-id and transient-only-retry rules in the worker.
+-Applies to: internal/notify/**, internal/orders/**, internal/billing/**, internal/shipping/**, internal/integrations/**, internal/storage/**, internal/domain/**, internal/api/**, cmd/**
++Applies to: internal/messaging/**, internal/orders/**, internal/billing/**, internal/shipping/**, internal/integrations/**, internal/storage/**, internal/domain/**, internal/api/**, cmd/**
+ 
+ ## Context
+ 
+@@ -33,12 +33,12 @@ are unchanged.
+   check and status guards). A committed change can never lose its
+   notifications; a notification never exists for a change that did
+   not commit. A SQL store must preserve this as one transaction.
+-- **Services never send.** Orders/billing/shipping hold no mailer
++- **Services never send.** Orders/billing/shipping hold no email sender
+   or webhook sender; they only build outbox entries
+-  (`notify.EmailEntry`/`WebhookEntries`). Webhook entries snapshot
++  (`messaging.EmailEntry`/`WebhookEntries`). Webhook entries snapshot
+   the destination URL, stable event id and exact payload bytes per
+   subscription at enqueue time.
+-- **Separate worker.** `notify.Worker` (process entrypoint
++- **Separate worker.** `messaging.DeliveryWorker` (process entrypoint
+   `cmd/worker`) claims due entries under a lease, delivers each
+   exactly once per attempt, retries transient failures with
+   bounded attempts (default 5) and exponential backoff
+diff --git a/docs/adr/0030-webhook-signing-worker-retries.md b/docs/adr/0030-webhook-signing-worker-retries.md
+index 8f20682..de5c1f7 100644
+--- a/docs/adr/0030-webhook-signing-worker-retries.md
++++ b/docs/adr/0030-webhook-signing-worker-retries.md
+@@ -5,7 +5,7 @@ Layer: 2
+ Authority: agent
+ Decision: C06 (revised); supersedes ADR-0006
+ Refines: C05 as revised by ADR-0029
+-Applies to: internal/notify/**, internal/orders/**, internal/billing/**, internal/shipping/**
++Applies to: internal/messaging/**, internal/orders/**, internal/billing/**, internal/shipping/**
+ 
+ ## Context
+ 
+diff --git a/docs/adr/0031-overdue-reminders-low-stock-alerts.md b/docs/adr/0031-overdue-reminders-low-stock-alerts.md
+index 08905e8..edc0677 100644
+--- a/docs/adr/0031-overdue-reminders-low-stock-alerts.md
++++ b/docs/adr/0031-overdue-reminders-low-stock-alerts.md
+@@ -4,7 +4,7 @@ Status: accepted
+ Layer: 2
+ Authority: agent
+ Refines: C03/C04/C05 as revised by ADR-0029 (async outbox delivery)
+-Applies to: internal/billing/**, internal/inventory/**, internal/shipping/**, internal/notify/**, internal/storage/**, internal/domain/**, internal/api/**
++Applies to: internal/billing/**, internal/inventory/**, internal/shipping/**, internal/messaging/**, internal/storage/**, internal/domain/**, internal/api/**
+ 
+ ## Context
+ 
+diff --git a/docs/adr/0032-rename-notify-to-messaging.md b/docs/adr/0032-rename-notify-to-messaging.md
+new file mode 100644
+index 0000000..13233d1
+--- /dev/null
++++ b/docs/adr/0032-rename-notify-to-messaging.md
+@@ -0,0 +1,29 @@
++# ADR-0032: Rename notify package to messaging
++
++Status: accepted
++Layer: 2
++Authority: agent
++Refines: C03 as revised by ADR-0029 (async outbox delivery)
++Applies to: internal/messaging/**, internal/orders/**, internal/billing/**, internal/shipping/**, internal/inventory/**, internal/api/**, cmd/**
++
++## Context
++
++For consistency with other services, the internal `notify`
++package was renamed to `messaging`, with its main types renamed
++to messaging terminology (`EmailMessage`, `EmailSender`,
++`LogEmailSender`, `FailingEmailSender`, `DeliveryWorker`,
++`RecordingWebhookSender`, `*Email` renderers).
++
++## Decision
++
++- This is an internal refactor only (C24): API routes, JSON
++  field names, error codes, email subjects/bodies, webhook
++  event names/payloads/headers, log action names and
++  environment variable names are unchanged.
++- Decision scopes follow package renames: every scope that
++  covered `internal/notify/**` — in AGENTS.md (headline C03
++  and the decision index), ADR "Applies to" lines (including
++  superseded ADRs, so nothing points at the dead path), and
++  `.cursor/rules/` globs — now covers `internal/messaging/**`
++  in the same change. A rename that only updates imports
++  would silently drop governance coverage of the package.
+diff --git a/internal/api/api_test.go b/internal/api/api_test.go
+index f446db7..2418fb0 100644
+--- a/internal/api/api_test.go
++++ b/internal/api/api_test.go
+@@ -14,8 +14,8 @@ import (
+ 	"example.com/fleetdesk/internal/integrations"
+ 	"example.com/fleetdesk/internal/inventory"
+ 	"example.com/fleetdesk/internal/measure"
++	"example.com/fleetdesk/internal/messaging"
+ 	"example.com/fleetdesk/internal/money"
+-	"example.com/fleetdesk/internal/notify"
+ 	"example.com/fleetdesk/internal/orders"
+ 	"example.com/fleetdesk/internal/platform"
+ 	"example.com/fleetdesk/internal/reports"
+@@ -24,17 +24,17 @@ import (
+ )
+ 
+ type fixture struct {
+-	server  *Server
+-	handler http.Handler
+-	clock   *platform.FakeClock
+-	mailer  *notify.LogMailer
+-	sender  *notify.RecordingSender
+-	worker  *notify.Worker
+-	token   string
+-	tenant  string
+-	custID  string
+-	whID    string
+-	prodID  string
++	server      *Server
++	handler     http.Handler
++	clock       *platform.FakeClock
++	emailSender *messaging.LogEmailSender
++	sender      *messaging.RecordingWebhookSender
++	worker      *messaging.DeliveryWorker
++	token       string
++	tenant      string
++	custID      string
++	whID        string
++	prodID      string
+ }
+ 
+ func newFixture(t *testing.T) *fixture {
+@@ -42,14 +42,14 @@ func newFixture(t *testing.T) *fixture {
+ 	clock := platform.NewFakeClock(time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC))
+ 	ids := &platform.SeqIDGen{}
+ 	store := storage.New()
+-	mailer := &notify.LogMailer{}
+-	sender := &notify.RecordingSender{}
++	emailSender := &messaging.LogEmailSender{}
++	sender := &messaging.RecordingWebhookSender{}
+ 	inv := &inventory.Service{Store: store, Clock: clock, IDs: ids}
+ 	ordersSvc := &orders.Service{
+ 		Store: store, Inventory: inv, Clock: clock, IDs: ids,
+ 	}
+-	worker := &notify.Worker{
+-		Store: store, Mailer: mailer, Webhooks: sender, Clock: clock, IDs: ids,
++	worker := &messaging.DeliveryWorker{
++		Store: store, EmailSender: emailSender, WebhookSender: sender, Clock: clock, IDs: ids,
+ 	}
+ 	server := &Server{
+ 		Store:     store,
+@@ -73,7 +73,7 @@ func newFixture(t *testing.T) *fixture {
+ 		Clock: clock,
+ 		IDs:   ids,
+ 	}
+-	f := &fixture{server: server, handler: server.Handler(), clock: clock, mailer: mailer, sender: sender, worker: worker}
++	f := &fixture{server: server, handler: server.Handler(), clock: clock, emailSender: emailSender, sender: sender, worker: worker}
+ 
+ 	tenant := &domain.Tenant{ID: "ten_1", Name: "Acme", Region: "eu-central", CreatedAt: clock.Now()}
+ 	store.CreateTenant(tenant)
+@@ -154,12 +154,12 @@ func TestOrderToInvoiceFlow(t *testing.T) {
+ 	}
+ 	// The request queued the confirmation email; nothing is sent
+ 	// until the worker runs.
+-	if len(f.mailer.Sent) != 0 {
+-		t.Fatalf("email sent inline during request: %d", len(f.mailer.Sent))
++	if len(f.emailSender.Sent) != 0 {
++		t.Fatalf("email sent inline during request: %d", len(f.emailSender.Sent))
+ 	}
+ 	f.drain()
+-	if len(f.mailer.Sent) != 1 {
+-		t.Fatalf("expected confirmation email after worker drain, got %d", len(f.mailer.Sent))
++	if len(f.emailSender.Sent) != 1 {
++		t.Fatalf("expected confirmation email after worker drain, got %d", len(f.emailSender.Sent))
+ 	}
+ 	level := f.server.Inventory.Level(f.tenant, f.whID, f.prodID)
+ 	if level.Reserved != 2 || level.Available != 98 {
+diff --git a/internal/api/outbox_test.go b/internal/api/outbox_test.go
+index 503c848..0657b19 100644
+--- a/internal/api/outbox_test.go
++++ b/internal/api/outbox_test.go
+@@ -79,9 +79,9 @@ func TestAllDeliveryEventsQueueInOutbox(t *testing.T) {
+ 	must(status, http.StatusOK, "void", body)
+ 
+ 	// Nothing was sent during any request.
+-	if len(f.mailer.Sent) != 0 || len(f.sender.Deliveries) != 0 {
++	if len(f.emailSender.Sent) != 0 || len(f.sender.Deliveries) != 0 {
+ 		t.Fatalf("inline delivery happened: mail %d webhooks %d",
+-			len(f.mailer.Sent), len(f.sender.Deliveries))
++			len(f.emailSender.Sent), len(f.sender.Deliveries))
+ 	}
+ 	queued := map[string]map[domain.OutboxKind]int{}
+ 	for _, e := range f.server.Store.ListOutbox(f.tenant) {
+@@ -115,8 +115,8 @@ func TestAllDeliveryEventsQueueInOutbox(t *testing.T) {
+ 
+ 	// The worker delivers everything queued.
+ 	f.drain()
+-	if len(f.mailer.Sent) != 8 || len(f.sender.Deliveries) != 12 {
+-		t.Fatalf("delivered mail %d webhooks %d", len(f.mailer.Sent), len(f.sender.Deliveries))
++	if len(f.emailSender.Sent) != 8 || len(f.sender.Deliveries) != 12 {
++		t.Fatalf("delivered mail %d webhooks %d", len(f.emailSender.Sent), len(f.sender.Deliveries))
+ 	}
+ 	for _, e := range f.server.Store.ListOutbox(f.tenant) {
+ 		if e.Status != domain.OutboxDelivered {
+diff --git a/internal/api/refunds_test.go b/internal/api/refunds_test.go
+index 8f23d80..40b5630 100644
+--- a/internal/api/refunds_test.go
++++ b/internal/api/refunds_test.go
+@@ -5,7 +5,7 @@ import (
+ 	"testing"
+ 
+ 	"example.com/fleetdesk/internal/domain"
+-	"example.com/fleetdesk/internal/notify"
++	"example.com/fleetdesk/internal/messaging"
+ )
+ 
+ // paidInvoice creates, issues and pays a EUR 100.00 invoice via the API.
+@@ -51,7 +51,7 @@ func TestRefundFlowViaAPI(t *testing.T) {
+ 	})
+ 	id := paidInvoice(t, f)
+ 	f.drain() // issue/receipt notifications
+-	f.mailer.Sent = nil
++	f.emailSender.Sent = nil
+ 	f.sender.Deliveries = nil
+ 
+ 	// Member cannot refund; missing idempotency key is refused.
+@@ -82,13 +82,13 @@ func TestRefundFlowViaAPI(t *testing.T) {
+ 		minorOf(t, inv, "balance") != 0 || inv["status"] != "paid" {
+ 		t.Fatalf("view after refund: %v", inv)
+ 	}
+-	if len(f.mailer.Sent) != 0 || len(f.sender.Deliveries) != 0 {
+-		t.Fatalf("sent inline: mail %d webhooks %d", len(f.mailer.Sent), len(f.sender.Deliveries))
++	if len(f.emailSender.Sent) != 0 || len(f.sender.Deliveries) != 0 {
++		t.Fatalf("sent inline: mail %d webhooks %d", len(f.emailSender.Sent), len(f.sender.Deliveries))
+ 	}
+ 	f.drain()
+-	if len(f.mailer.Sent) != 1 || len(f.sender.Deliveries) != 1 ||
++	if len(f.emailSender.Sent) != 1 || len(f.sender.Deliveries) != 1 ||
+ 		f.sender.Deliveries[0].Event.Type != "invoice.refunded" {
+-		t.Fatalf("notifications: mail %d webhooks %+v", len(f.mailer.Sent), f.sender.Deliveries)
++		t.Fatalf("notifications: mail %d webhooks %+v", len(f.emailSender.Sent), f.sender.Deliveries)
+ 	}
+ 
+ 	// Same key and body replays without refunding twice.
+@@ -97,8 +97,8 @@ func TestRefundFlowViaAPI(t *testing.T) {
+ 		t.Fatalf("replay: %d %v", status, inv)
+ 	}
+ 	f.drain()
+-	if len(f.mailer.Sent) != 1 {
+-		t.Fatalf("replay queued another email: %d", len(f.mailer.Sent))
++	if len(f.emailSender.Sent) != 1 {
++		t.Fatalf("replay queued another email: %d", len(f.emailSender.Sent))
+ 	}
+ 
+ 	// Over-refund is a stable-code conflict.
+@@ -131,7 +131,7 @@ func TestRefundSucceedsWhenDeliveryWouldFail(t *testing.T) {
+ 	// Even with a dead mail provider the refund request succeeds:
+ 	// delivery is queued in the outbox for the worker (ADR-0029),
+ 	// there is no delivery_failed response any more.
+-	f.worker.Mailer = &notify.FailingMailer{}
++	f.worker.EmailSender = &messaging.FailingEmailSender{}
+ 	amount := map[string]any{"amount": map[string]any{"minor": 1000, "currency": "EUR"}}
+ 	status, inv := f.do(t, "POST", "/v1/invoices/"+id+"/refund", amount, "ref-fail-1")
+ 	if status != http.StatusOK || minorOf(t, inv, "refunded_amount") != 1000 {
+diff --git a/internal/api/reminders_test.go b/internal/api/reminders_test.go
+index e9c0252..8d02508 100644
+--- a/internal/api/reminders_test.go
++++ b/internal/api/reminders_test.go
+@@ -58,7 +58,7 @@ func TestRemindInvoiceEndpoint(t *testing.T) {
+ 	}
+ 	// Admin (owner) reminds; view shows last_reminded_at.
+ 	f.drain()
+-	sentBefore := len(f.mailer.Sent)
++	sentBefore := len(f.emailSender.Sent)
+ 	status, inv = f.do(t, "POST", "/v1/invoices/"+invID+"/remind", nil, "rem-2")
+ 	if status != http.StatusOK {
+ 		t.Fatalf("remind: %d %v", status, inv)
+@@ -66,12 +66,12 @@ func TestRemindInvoiceEndpoint(t *testing.T) {
+ 	if inv["last_reminded_at"] == nil || inv["last_reminded_at"] == "0001-01-01T00:00:00Z" {
+ 		t.Fatalf("last_reminded_at = %v", inv["last_reminded_at"])
+ 	}
+-	if len(f.mailer.Sent) != sentBefore {
++	if len(f.emailSender.Sent) != sentBefore {
+ 		t.Fatal("reminder email sent inline")
+ 	}
+ 	f.drain()
+-	if len(f.mailer.Sent) != sentBefore+1 {
+-		t.Fatalf("reminder emails = %d, want %d", len(f.mailer.Sent), sentBefore+1)
++	if len(f.emailSender.Sent) != sentBefore+1 {
++		t.Fatalf("reminder emails = %d, want %d", len(f.emailSender.Sent), sentBefore+1)
+ 	}
+ 	// Same-key replay returns the first response, no second reminder.
+ 	status, replay := f.do(t, "POST", "/v1/invoices/"+invID+"/remind", nil, "rem-2")
+@@ -150,7 +150,7 @@ func TestProductLowStockThresholdAndShipmentAlert(t *testing.T) {
+ 		t.Fatalf("alerts after confirm = %d", got)
+ 	}
+ 	f.drain()
+-	sentBefore := len(f.mailer.Sent)
++	sentBefore := len(f.emailSender.Sent)
+ 	status, _ = f.do(t, "POST", "/v1/orders/"+orderID+"/ship", map[string]any{"service": "standard"}, "ship-low")
+ 	if status != http.StatusCreated {
+ 		t.Fatalf("ship: %d", status)
+@@ -161,11 +161,11 @@ func TestProductLowStockThresholdAndShipmentAlert(t *testing.T) {
+ 	}
+ 	f.drain()
+ 	// Shipment email to customer + low-stock email to owner.
+-	if len(f.mailer.Sent) != sentBefore+2 {
+-		t.Fatalf("mail after ship = %d, want %d", len(f.mailer.Sent), sentBefore+2)
++	if len(f.emailSender.Sent) != sentBefore+2 {
++		t.Fatalf("mail after ship = %d, want %d", len(f.emailSender.Sent), sentBefore+2)
+ 	}
+ 	found := false
+-	for _, m := range f.mailer.Sent[sentBefore:] {
++	for _, m := range f.emailSender.Sent[sentBefore:] {
+ 		if m.To == "owner@example.com" {
+ 			found = true
+ 		}
+diff --git a/internal/billing/billing.go b/internal/billing/billing.go
+index fcab56a..c9189ed 100644
+--- a/internal/billing/billing.go
++++ b/internal/billing/billing.go
+@@ -9,8 +9,8 @@ import (
+ 	"time"
+ 
+ 	"example.com/fleetdesk/internal/domain"
++	"example.com/fleetdesk/internal/messaging"
+ 	"example.com/fleetdesk/internal/money"
+-	"example.com/fleetdesk/internal/notify"
+ 	"example.com/fleetdesk/internal/platform"
+ 	"example.com/fleetdesk/internal/storage"
+ )
+@@ -129,10 +129,10 @@ func (s *Service) Issue(tenantID, invoiceID string, dueInDays int) (*domain.Invo
+ 	inv.DueAt = now.Add(time.Duration(dueInDays) * 24 * time.Hour)
+ 	var outbox []*domain.OutboxEntry
+ 	if customer, err := s.Store.CustomerByID(tenantID, inv.CustomerID); err == nil {
+-		outbox = append(outbox, notify.EmailEntry(s.IDs, s.Clock, tenantID,
+-			"invoice.issued", inv.ID, notify.InvoiceMail(customer.Email, inv.Number, total.Format())))
++		outbox = append(outbox, messaging.EmailEntry(s.IDs, s.Clock, tenantID,
++			"invoice.issued", inv.ID, messaging.InvoiceEmail(customer.Email, inv.Number, total.Format())))
+ 	}
+-	outbox = append(outbox, notify.WebhookEntries(s.Store, s.IDs, s.Clock, tenantID,
++	outbox = append(outbox, messaging.WebhookEntries(s.Store, s.IDs, s.Clock, tenantID,
+ 		"invoice.issued", inv.ID, map[string]any{
+ 			"invoice_id": inv.ID,
+ 			"number":     inv.Number,
+@@ -293,10 +293,10 @@ func (s *Service) Pay(tenantID, invoiceID string, amount money.Money) (*domain.I
+ 		total, _ := inv.Total()
+ 		var outbox []*domain.OutboxEntry
+ 		if customer, err := s.Store.CustomerByID(tenantID, inv.CustomerID); err == nil {
+-			outbox = append(outbox, notify.EmailEntry(s.IDs, s.Clock, tenantID,
+-				"invoice.paid", inv.ID, notify.ReceiptMail(customer.Email, inv.Number, total.Format())))
++			outbox = append(outbox, messaging.EmailEntry(s.IDs, s.Clock, tenantID,
++				"invoice.paid", inv.ID, messaging.ReceiptEmail(customer.Email, inv.Number, total.Format())))
+ 		}
+-		outbox = append(outbox, notify.WebhookEntries(s.Store, s.IDs, s.Clock, tenantID,
++		outbox = append(outbox, messaging.WebhookEntries(s.Store, s.IDs, s.Clock, tenantID,
+ 			"invoice.paid", inv.ID, map[string]any{"invoice_id": inv.ID})...)
+ 		ws.UpdateInvoices = []*domain.Invoice{inv}
+ 		ws.Outbox = outbox
+@@ -382,8 +382,8 @@ func (s *Service) Refund(tenantID, invoiceID string, amount money.Money, returnI
+ 	}
+ 	var outbox []*domain.OutboxEntry
+ 	if customer, err := s.Store.CustomerByID(tenantID, inv.CustomerID); err == nil {
+-		outbox = append(outbox, notify.EmailEntry(s.IDs, s.Clock, tenantID,
+-			"invoice.refunded", inv.ID, notify.RefundMail(customer.Email, inv.Number, amount.Format())))
++		outbox = append(outbox, messaging.EmailEntry(s.IDs, s.Clock, tenantID,
++			"invoice.refunded", inv.ID, messaging.RefundEmail(customer.Email, inv.Number, amount.Format())))
+ 	}
+ 	data := map[string]any{
+ 		"invoice_id": inv.ID,
+@@ -393,7 +393,7 @@ func (s *Service) Refund(tenantID, invoiceID string, amount money.Money, returnI
+ 	if returnID != "" {
+ 		data["return_id"] = returnID
+ 	}
+-	outbox = append(outbox, notify.WebhookEntries(s.Store, s.IDs, s.Clock, tenantID,
++	outbox = append(outbox, messaging.WebhookEntries(s.Store, s.IDs, s.Clock, tenantID,
+ 		"invoice.refunded", inv.ID, data)...)
+ 	// The refund entry (cap re-checked under the lock), the return
+ 	// transition and the queued notifications commit together or
+@@ -442,7 +442,7 @@ func (s *Service) Void(tenantID, invoiceID string) (*domain.Invoice, error) {
+ 		}
+ 	}
+ 	inv.Status = domain.InvoiceVoid
+-	outbox := notify.WebhookEntries(s.Store, s.IDs, s.Clock, tenantID,
++	outbox := messaging.WebhookEntries(s.Store, s.IDs, s.Clock, tenantID,
+ 		"invoice.voided", inv.ID, map[string]any{"invoice_id": inv.ID})
+ 	if err := s.Store.Commit(storage.WriteSet{
+ 		GuardInvoiceStatus: map[string]domain.InvoiceStatus{inv.ID: from},
+@@ -496,10 +496,10 @@ func (s *Service) Remind(tenantID, invoiceID string) (*domain.Invoice, error) {
+ 	}
+ 	dueDate := inv.DueAt.UTC().Format("2006-01-02")
+ 	outbox := []*domain.OutboxEntry{
+-		notify.EmailEntry(s.IDs, s.Clock, tenantID, "invoice.reminder_sent", inv.ID,
+-			notify.PaymentReminderMail(customer.Email, inv.Number, balance.Format(), dueDate)),
++		messaging.EmailEntry(s.IDs, s.Clock, tenantID, "invoice.reminder_sent", inv.ID,
++			messaging.PaymentReminderEmail(customer.Email, inv.Number, balance.Format(), dueDate)),
+ 	}
+-	outbox = append(outbox, notify.WebhookEntries(s.Store, s.IDs, s.Clock, tenantID,
++	outbox = append(outbox, messaging.WebhookEntries(s.Store, s.IDs, s.Clock, tenantID,
+ 		"invoice.reminder_sent", inv.ID, map[string]any{
+ 			"invoice_id":  inv.ID,
+ 			"number":      inv.Number,
+diff --git a/internal/billing/refund_test.go b/internal/billing/refund_test.go
+index cb4a8c8..eb683b5 100644
+--- a/internal/billing/refund_test.go
++++ b/internal/billing/refund_test.go
+@@ -7,20 +7,20 @@ import (
+ 	"time"
+ 
+ 	"example.com/fleetdesk/internal/domain"
++	"example.com/fleetdesk/internal/messaging"
+ 	"example.com/fleetdesk/internal/money"
+-	"example.com/fleetdesk/internal/notify"
+ 	"example.com/fleetdesk/internal/platform"
+ 	"example.com/fleetdesk/internal/storage"
+ )
+ 
+ type refundFixture struct {
+-	svc    *Service
+-	store  *storage.Store
+-	clock  *platform.FakeClock
+-	mailer *notify.LogMailer
+-	sender *notify.RecordingSender
+-	worker *notify.Worker
+-	inv    *domain.Invoice
++	svc         *Service
++	store       *storage.Store
++	clock       *platform.FakeClock
++	emailSender *messaging.LogEmailSender
++	sender      *messaging.RecordingWebhookSender
++	worker      *messaging.DeliveryWorker
++	inv         *domain.Invoice
+ }
+ 
+ // drain runs one worker pass (ADR-0029: services queue, worker sends).
+@@ -34,10 +34,10 @@ func newRefundFixture(t *testing.T) *refundFixture {
+ 	clock := platform.NewFakeClock(time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC))
+ 	ids := &platform.SeqIDGen{}
+ 	store := storage.New()
+-	mailer := &notify.LogMailer{}
+-	sender := &notify.RecordingSender{}
++	emailSender := &messaging.LogEmailSender{}
++	sender := &messaging.RecordingWebhookSender{}
+ 	svc := &Service{Store: store, Clock: clock, IDs: ids}
+-	worker := &notify.Worker{Store: store, Mailer: mailer, Webhooks: sender, Clock: clock, IDs: ids}
++	worker := &messaging.DeliveryWorker{Store: store, EmailSender: emailSender, WebhookSender: sender, Clock: clock, IDs: ids}
+ 	store.CreateCustomer(&domain.Customer{ID: "cust_1", TenantID: "ten_1", Name: "Buyer", Email: "buyer@example.com"})
+ 	store.CreateWebhookSubscription(&domain.WebhookSubscription{
+ 		ID: "whsub_1", TenantID: "ten_1", URL: "https://partner.example/hook",
+@@ -60,9 +60,9 @@ func newRefundFixture(t *testing.T) *refundFixture {
+ 		t.Fatalf("status = %s, want paid", inv.Status)
+ 	}
+ 	worker.ProcessOnce() // deliver issue/receipt notifications
+-	mailer.Sent = nil
++	emailSender.Sent = nil
+ 	sender.Deliveries = nil
+-	return &refundFixture{svc: svc, store: store, clock: clock, mailer: mailer, sender: sender, worker: worker, inv: inv}
++	return &refundFixture{svc: svc, store: store, clock: clock, emailSender: emailSender, sender: sender, worker: worker, inv: inv}
+ }
+ 
+ func problemCode(t *testing.T, err error) string {
+@@ -86,12 +86,12 @@ func TestPartialRefundsUpToPaid(t *testing.T) {
+ 	}
+ 	// Queued, not sent inline; the worker delivers one email and
+ 	// one webhook per refund, no PII in the payload.
+-	if len(f.mailer.Sent) != 0 || len(f.sender.Deliveries) != 0 {
+-		t.Fatalf("sent inline: mail %d webhooks %d", len(f.mailer.Sent), len(f.sender.Deliveries))
++	if len(f.emailSender.Sent) != 0 || len(f.sender.Deliveries) != 0 {
++		t.Fatalf("sent inline: mail %d webhooks %d", len(f.emailSender.Sent), len(f.sender.Deliveries))
+ 	}
+ 	f.drain()
+-	if len(f.mailer.Sent) != 1 || !strings.Contains(f.mailer.Sent[0].Body, "30.00") {
+-		t.Fatalf("mail: %+v", f.mailer.Sent)
++	if len(f.emailSender.Sent) != 1 || !strings.Contains(f.emailSender.Sent[0].Body, "30.00") {
++		t.Fatalf("mail: %+v", f.emailSender.Sent)
+ 	}
+ 	if len(f.sender.Deliveries) != 1 || f.sender.Deliveries[0].Event.Type != "invoice.refunded" {
+ 		t.Fatalf("webhooks: %+v", f.sender.Deliveries)
+@@ -134,8 +134,8 @@ func TestPartialRefundsUpToPaid(t *testing.T) {
+ 		t.Fatalf("refundable %d balance %d", refundable.Minor, balance.Minor)
+ 	}
+ 	f.drain()
+-	if len(f.mailer.Sent) != 2 || len(f.sender.Deliveries) != 2 {
+-		t.Fatalf("notifications: mail %d webhooks %d", len(f.mailer.Sent), len(f.sender.Deliveries))
++	if len(f.emailSender.Sent) != 2 || len(f.sender.Deliveries) != 2 {
++		t.Fatalf("notifications: mail %d webhooks %d", len(f.emailSender.Sent), len(f.sender.Deliveries))
+ 	}
+ 	// One cent more is rejected.
+ 	_, err = f.svc.Refund("ten_1", f.inv.ID, eur(1), "")
+@@ -258,9 +258,9 @@ func TestRefundDeliveryFailureDoesNotFailRefund(t *testing.T) {
+ 	if refunded.Minor != 1000 {
+ 		t.Fatalf("refunded = %d", refunded.Minor)
+ 	}
+-	// Worker attempt fails transiently: entry stays pending with
++	// DeliveryWorker attempt fails transiently: entry stays pending with
+ 	// backoff, refund untouched.
+-	f.worker.Mailer = &notify.FailingMailer{}
++	f.worker.EmailSender = &messaging.FailingEmailSender{}
+ 	f.drain()
+ 	var emailEntry *domain.OutboxEntry
+ 	for _, e := range f.store.ListOutbox("ten_1") {
+@@ -274,16 +274,16 @@ func TestRefundDeliveryFailureDoesNotFailRefund(t *testing.T) {
+ 	if !emailEntry.NextAttemptAt.After(f.clock.Now()) {
+ 		t.Fatalf("no backoff scheduled: %v", emailEntry.NextAttemptAt)
+ 	}
+-	// After backoff, a healthy mailer delivers it.
+-	f.worker.Mailer = f.mailer
++	// After backoff, a healthy emailSender delivers it.
++	f.worker.EmailSender = f.emailSender
+ 	f.clock.Advance(time.Hour)
+ 	f.drain()
+ 	got, err := f.store.OutboxByID("ten_1", emailEntry.ID)
+ 	if err != nil {
+ 		t.Fatal(err)
+ 	}
+-	if got.Status != domain.OutboxDelivered || len(f.mailer.Sent) != 1 {
+-		t.Fatalf("after retry: status %s mail %d", got.Status, len(f.mailer.Sent))
++	if got.Status != domain.OutboxDelivered || len(f.emailSender.Sent) != 1 {
++		t.Fatalf("after retry: status %s mail %d", got.Status, len(f.emailSender.Sent))
+ 	}
+ }
+ 
+diff --git a/internal/billing/reminder_test.go b/internal/billing/reminder_test.go
+index 9b2f54f..5692cca 100644
+--- a/internal/billing/reminder_test.go
++++ b/internal/billing/reminder_test.go
+@@ -6,7 +6,7 @@ import (
+ 	"time"
+ 
+ 	"example.com/fleetdesk/internal/domain"
+-	"example.com/fleetdesk/internal/notify"
++	"example.com/fleetdesk/internal/messaging"
+ 	"example.com/fleetdesk/internal/platform"
+ 	"example.com/fleetdesk/internal/storage"
+ )
+@@ -15,10 +15,10 @@ func TestOverdueReminder(t *testing.T) {
+ 	clock := platform.NewFakeClock(time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC))
+ 	ids := &platform.SeqIDGen{}
+ 	store := storage.New()
+-	mailer := &notify.LogMailer{}
+-	sender := &notify.RecordingSender{}
++	emailSender := &messaging.LogEmailSender{}
++	sender := &messaging.RecordingWebhookSender{}
+ 	svc := &Service{Store: store, Clock: clock, IDs: ids}
+-	worker := &notify.Worker{Store: store, Mailer: mailer, Webhooks: sender, Clock: clock, IDs: ids}
++	worker := &messaging.DeliveryWorker{Store: store, EmailSender: emailSender, WebhookSender: sender, Clock: clock, IDs: ids}
+ 	store.CreateCustomer(&domain.Customer{ID: "cust_1", TenantID: "ten_1", Name: "Buyer", Email: "buyer@example.com"})
+ 	store.CreateWebhookSubscription(&domain.WebhookSubscription{
+ 		ID: "whsub_1", TenantID: "ten_1", URL: "https://partner.example/hook",
+@@ -46,7 +46,7 @@ func TestOverdueReminder(t *testing.T) {
+ 		t.Fatal(err)
+ 	}
+ 	worker.ProcessOnce()
+-	mailer.Sent = nil
++	emailSender.Sent = nil
+ 	sender.Deliveries = nil
+ 
+ 	clock.Advance(15 * 24 * time.Hour) // past the 14-day due date
+@@ -62,14 +62,14 @@ func TestOverdueReminder(t *testing.T) {
+ 		t.Fatalf("stored last reminded = %v", stored.LastRemindedAt)
+ 	}
+ 	// Queued, not sent inline (ADR-0029).
+-	if len(mailer.Sent) != 0 || len(sender.Deliveries) != 0 {
++	if len(emailSender.Sent) != 0 || len(sender.Deliveries) != 0 {
+ 		t.Fatal("reminder delivered inline during request")
+ 	}
+ 	worker.ProcessOnce()
+-	if len(mailer.Sent) != 1 {
+-		t.Fatalf("reminder emails = %d", len(mailer.Sent))
++	if len(emailSender.Sent) != 1 {
++		t.Fatalf("reminder emails = %d", len(emailSender.Sent))
+ 	}
+-	mail := mailer.Sent[0]
++	mail := emailSender.Sent[0]
+ 	if mail.To != "buyer@example.com" {
+ 		t.Fatalf("reminder to %s", mail.To)
+ 	}
+@@ -96,8 +96,8 @@ func TestOverdueReminder(t *testing.T) {
+ 		t.Fatalf("remind at +23h code = %s", code)
+ 	}
+ 	worker.ProcessOnce()
+-	if len(mailer.Sent) != 1 {
+-		t.Fatalf("suppressed reminders queued mail: %d sent", len(mailer.Sent))
++	if len(emailSender.Sent) != 1 {
++		t.Fatalf("suppressed reminders queued mail: %d sent", len(emailSender.Sent))
+ 	}
+ 	// At exactly +24h it is allowed again.
+ 	clock.Advance(time.Hour)
+@@ -105,8 +105,8 @@ func TestOverdueReminder(t *testing.T) {
+ 		t.Fatalf("remind at +24h: %v", err)
+ 	}
+ 	worker.ProcessOnce()
+-	if len(mailer.Sent) != 2 {
+-		t.Fatalf("reminder emails after +24h = %d", len(mailer.Sent))
++	if len(emailSender.Sent) != 2 {
++		t.Fatalf("reminder emails after +24h = %d", len(emailSender.Sent))
+ 	}
+ 
+ 	// Paid invoices cannot be reminded; cross-tenant is a 404.
+diff --git a/internal/inventory/inventory.go b/internal/inventory/inventory.go
+index d7e089b..2e6a504 100644
+--- a/internal/inventory/inventory.go
++++ b/internal/inventory/inventory.go
+@@ -7,7 +7,7 @@ import (
+ 	"time"
+ 
+ 	"example.com/fleetdesk/internal/domain"
+-	"example.com/fleetdesk/internal/notify"
++	"example.com/fleetdesk/internal/messaging"
+ 	"example.com/fleetdesk/internal/platform"
+ 	"example.com/fleetdesk/internal/storage"
+ )
+@@ -196,11 +196,11 @@ func (s *Service) LowStockNotification(tenantID, warehouseID string, product *do
+ 		if !user.Role.IsAdmin() {
+ 			continue
+ 		}
+-		outbox = append(outbox, notify.EmailEntry(s.IDs, s.Clock, tenantID,
++		outbox = append(outbox, messaging.EmailEntry(s.IDs, s.Clock, tenantID,
+ 			"stock.low_stock", alert.ID,
+-			notify.LowStockMail(user.Email, product.SKU, warehouseID, availableAfter, product.LowStockThreshold)))
++			messaging.LowStockEmail(user.Email, product.SKU, warehouseID, availableAfter, product.LowStockThreshold)))
+ 	}
+-	outbox = append(outbox, notify.WebhookEntries(s.Store, s.IDs, s.Clock, tenantID,
++	outbox = append(outbox, messaging.WebhookEntries(s.Store, s.IDs, s.Clock, tenantID,
+ 		"stock.low_stock", alert.ID, map[string]any{
+ 			"product_id":   product.ID,
+ 			"sku":          product.SKU,
+diff --git a/internal/inventory/low_stock_test.go b/internal/inventory/low_stock_test.go
+index b821daa..173083b 100644
+--- a/internal/inventory/low_stock_test.go
++++ b/internal/inventory/low_stock_test.go
+@@ -6,18 +6,18 @@ import (
+ 	"time"
+ 
+ 	"example.com/fleetdesk/internal/domain"
+-	"example.com/fleetdesk/internal/notify"
++	"example.com/fleetdesk/internal/messaging"
+ 	"example.com/fleetdesk/internal/platform"
+ 	"example.com/fleetdesk/internal/storage"
+ )
+ 
+ type lowStockFixture struct {
+-	svc    *Service
+-	store  *storage.Store
+-	clock  *platform.FakeClock
+-	mailer *notify.LogMailer
+-	sender *notify.RecordingSender
+-	worker *notify.Worker
++	svc         *Service
++	store       *storage.Store
++	clock       *platform.FakeClock
++	emailSender *messaging.LogEmailSender
++	sender      *messaging.RecordingWebhookSender
++	worker      *messaging.DeliveryWorker
+ }
+ 
+ func newLowStockFixture(t *testing.T) *lowStockFixture {
+@@ -25,8 +25,8 @@ func newLowStockFixture(t *testing.T) *lowStockFixture {
+ 	clock := platform.NewFakeClock(time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC))
+ 	ids := &platform.SeqIDGen{}
+ 	store := storage.New()
+-	mailer := &notify.LogMailer{}
+-	sender := &notify.RecordingSender{}
++	emailSender := &messaging.LogEmailSender{}
++	sender := &messaging.RecordingWebhookSender{}
+ 	store.CreateWarehouse(&domain.Warehouse{ID: "wh_1", TenantID: "ten_1", Name: "Central", Code: "BER1"})
+ 	store.CreateWarehouse(&domain.Warehouse{ID: "wh_2", TenantID: "ten_1", Name: "South", Code: "MUC1"})
+ 	store.CreateProduct(&domain.Product{
+@@ -49,11 +49,11 @@ func newLowStockFixture(t *testing.T) *lowStockFixture {
+ 		Events: []string{"stock.low_stock"},
+ 	})
+ 	svc := &Service{Store: store, Clock: clock, IDs: ids}
+-	worker := &notify.Worker{Store: store, Mailer: mailer, Webhooks: sender, Clock: clock, IDs: ids}
++	worker := &messaging.DeliveryWorker{Store: store, EmailSender: emailSender, WebhookSender: sender, Clock: clock, IDs: ids}
+ 	if _, err := svc.Receive("ten_1", "wh_1", "prod_1", 20, "seed"); err != nil {
+ 		t.Fatal(err)
+ 	}
+-	return &lowStockFixture{svc: svc, store: store, clock: clock, mailer: mailer, sender: sender, worker: worker}
++	return &lowStockFixture{svc: svc, store: store, clock: clock, emailSender: emailSender, sender: sender, worker: worker}
+ }
+ 
+ func TestLowStockAlertOnAdjust(t *testing.T) {
+@@ -77,15 +77,15 @@ func TestLowStockAlertOnAdjust(t *testing.T) {
+ 		t.Fatalf("alerts = %+v", alerts)
+ 	}
+ 	// Queued in outbox, not sent inline.
+-	if len(f.mailer.Sent) != 0 {
++	if len(f.emailSender.Sent) != 0 {
+ 		t.Fatal("low-stock email sent inline")
+ 	}
+ 	f.worker.ProcessOnce()
+-	if len(f.mailer.Sent) != 2 {
+-		t.Fatalf("admin alert emails = %d, want owner+admin", len(f.mailer.Sent))
++	if len(f.emailSender.Sent) != 2 {
++		t.Fatalf("admin alert emails = %d, want owner+admin", len(f.emailSender.Sent))
+ 	}
+ 	recipients := map[string]bool{}
+-	for _, m := range f.mailer.Sent {
++	for _, m := range f.emailSender.Sent {
+ 		recipients[m.To] = true
+ 		if !strings.Contains(m.Body, "SKU-1") || !strings.Contains(m.Body, "wh_1") {
+ 			t.Fatalf("alert body %q", m.Body)
+@@ -114,8 +114,8 @@ func TestLowStockAlertOnAdjust(t *testing.T) {
+ 		t.Fatalf("alerts within 24h = %d, want 1", got)
+ 	}
+ 	f.worker.ProcessOnce()
+-	if len(f.mailer.Sent) != 2 {
+-		t.Fatalf("suppressed alert queued mail: %d sent", len(f.mailer.Sent))
++	if len(f.emailSender.Sent) != 2 {
++		t.Fatalf("suppressed alert queued mail: %d sent", len(f.emailSender.Sent))
+ 	}
+ 
+ 	// Same product in another warehouse has its own 24h window.
+@@ -138,8 +138,8 @@ func TestLowStockAlertOnAdjust(t *testing.T) {
+ 		t.Fatalf("alerts after 24h = %d, want 3", got)
+ 	}
+ 	f.worker.ProcessOnce()
+-	if len(f.mailer.Sent) != 6 {
+-		t.Fatalf("alert emails total = %d, want 3 alerts x 2 admins", len(f.mailer.Sent))
++	if len(f.emailSender.Sent) != 6 {
++		t.Fatalf("alert emails total = %d, want 3 alerts x 2 admins", len(f.emailSender.Sent))
+ 	}
+ }
+ 
+@@ -161,8 +161,8 @@ func TestLowStockAlertOnShip(t *testing.T) {
+ 		t.Fatalf("alerts after ship = %+v", alerts)
+ 	}
+ 	f.worker.ProcessOnce()
+-	if len(f.mailer.Sent) != 2 || len(f.sender.Deliveries) != 1 {
+-		t.Fatalf("sent %d mail, %d webhooks", len(f.mailer.Sent), len(f.sender.Deliveries))
++	if len(f.emailSender.Sent) != 2 || len(f.sender.Deliveries) != 1 {
++		t.Fatalf("sent %d mail, %d webhooks", len(f.emailSender.Sent), len(f.sender.Deliveries))
+ 	}
+ 	// A second shipment within 24h does not re-alert.
+ 	if _, err := f.svc.Receive("ten_1", "wh_1", "prod_1", 2, "seed"); err != nil {
+diff --git a/internal/notify/notify.go b/internal/messaging/messaging.go
+similarity index 58%
+rename from internal/notify/notify.go
+rename to internal/messaging/messaging.go
+index af68108..75276f0 100644
+--- a/internal/notify/notify.go
++++ b/internal/messaging/messaging.go
+@@ -1,10 +1,10 @@
+-// Package notify queues and delivers customer email and webhook
++// Package messaging queues and delivers customer email and webhook
+ // events asynchronously (ADR-0029): services snapshot deliveries
+ // into the transactional outbox in the same store write as the
+ // business change, and a separate worker process delivers them
+ // with bounded retries, backoff and dead-lettering. API requests
+ // never wait for, or fail because of, delivery.
+-package notify
++package messaging
+ 
+ import (
+ 	"bytes"
+@@ -21,66 +21,66 @@ import (
+ 	"example.com/fleetdesk/internal/platform"
+ )
+ 
+-// Mail is one outbound email.
+-type Mail struct {
++// EmailMessage is one outbound email.
++type EmailMessage struct {
+ 	To      string
+ 	Subject string
+ 	Body    string
+ }
+ 
+-// Mailer is the email port.
+-type Mailer interface {
+-	Send(mail Mail) error
++// EmailSender is the email port.
++type EmailSender interface {
++	Send(message EmailMessage) error
+ }
+ 
+-// LogMailer records mail instead of sending it (development/tests).
++// LogEmailSender records email instead of sending it (development/tests).
+ // It logs ids and subjects only, never addresses or bodies.
+-type LogMailer struct {
++type LogEmailSender struct {
+ 	Logger *platform.Logger
+-	Sent   []Mail
++	Sent   []EmailMessage
+ }
+ 
+-func (m *LogMailer) Send(mail Mail) error {
+-	m.Sent = append(m.Sent, mail)
++func (m *LogEmailSender) Send(message EmailMessage) error {
++	m.Sent = append(m.Sent, message)
+ 	if m.Logger != nil {
+-		m.Logger.Info("mail.sent", "subject", mail.Subject)
++		m.Logger.Info("mail.sent", "subject", message.Subject)
+ 	}
+ 	return nil
+ }
+ 
+-// FailingMailer always fails, for tests of delivery-failure paths.
+-type FailingMailer struct {
++// FailingEmailSender always fails, for tests of delivery-failure paths.
++type FailingEmailSender struct {
+ 	Err       error
+ 	Permanent bool
+ }
+ 
+-func (m *FailingMailer) Send(Mail) error {
++func (m *FailingEmailSender) Send(EmailMessage) error {
+ 	if m.Err != nil {
+ 		return m.Err
+ 	}
+-	return &DeliveryError{Code: "mail_unavailable", Permanent: m.Permanent}
++	return &MessageDeliveryError{Code: "mail_unavailable", Permanent: m.Permanent}
+ }
+ 
+-// DeliveryError classifies a failed delivery attempt for the
++// MessageDeliveryError classifies a failed delivery attempt for the
+ // outbox worker: transient failures (network, 5xx, 429, provider
+ // unavailable) are retried with backoff; permanent failures
+ // (webhook 4xx, invalid destination) dead-letter at once and are
+ // never retried (C06). Code is a stable machine code; provider
+ // error text never reaches logs or stored entries (C13).
+-type DeliveryError struct {
++type MessageDeliveryError struct {
+ 	Code      string
+ 	Permanent bool
+ }
+ 
+-func (e *DeliveryError) Error() string { return e.Code }
++func (e *MessageDeliveryError) Error() string { return e.Code }
+ 
+-// AsDeliveryError classifies err; unknown errors are transient.
+-func AsDeliveryError(err error) *DeliveryError {
+-	var de *DeliveryError
++// AsMessageDeliveryError classifies err; unknown errors are transient.
++func AsMessageDeliveryError(err error) *MessageDeliveryError {
++	var de *MessageDeliveryError
+ 	if errors.As(err, &de) {
+ 		return de
+ 	}
+-	return &DeliveryError{Code: "delivery_unavailable"}
++	return &MessageDeliveryError{Code: "delivery_unavailable"}
+ }
+ 
+ // WebhookEvent is one outbound webhook delivery.
+@@ -97,15 +97,15 @@ type WebhookSender interface {
+ }
+ 
+ // Sign computes the HMAC-SHA256 signature header value for a payload.
+-func Sign(secret string, payload []byte) string {
++func SignWebhook(secret string, payload []byte) string {
+ 	mac := hmac.New(sha256.New, []byte(secret))
+ 	mac.Write(payload)
+ 	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
+ }
+ 
+ // Verify checks a signature header in constant time.
+-func Verify(secret string, payload []byte, signature string) bool {
+-	expected := Sign(secret, payload)
++func VerifyWebhook(secret string, payload []byte, signature string) bool {
++	expected := SignWebhook(secret, payload)
+ 	return hmac.Equal([]byte(expected), []byte(signature))
+ }
+ 
+@@ -123,7 +123,7 @@ type HTTPWebhookSender struct {
+ func (s *HTTPWebhookSender) Deliver(url string, event WebhookEvent) error {
+ 	payload, err := json.Marshal(event)
+ 	if err != nil {
+-		return &DeliveryError{Code: "webhook_payload_invalid", Permanent: true}
++		return &MessageDeliveryError{Code: "webhook_payload_invalid", Permanent: true}
+ 	}
+ 	return s.DeliverPayload(url, event.Type, event.ID, payload)
+ }
+@@ -137,15 +137,15 @@ func (s *HTTPWebhookSender) DeliverPayload(url, eventType, eventID string, paylo
+ 	}
+ 	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(payload))
+ 	if err != nil {
+-		return &DeliveryError{Code: "webhook_url_invalid", Permanent: true}
++		return &MessageDeliveryError{Code: "webhook_url_invalid", Permanent: true}
+ 	}
+ 	req.Header.Set("Content-Type", "application/json")
+ 	req.Header.Set("X-Fleetdesk-Event", eventType)
+ 	req.Header.Set("X-Fleetdesk-Event-Id", eventID)
+-	req.Header.Set("X-Fleetdesk-Signature", Sign(s.Secret, payload))
++	req.Header.Set("X-Fleetdesk-Signature", SignWebhook(s.Secret, payload))
+ 	resp, err := client.Do(req)
+ 	if err != nil {
+-		return &DeliveryError{Code: "webhook_unreachable"}
++		return &MessageDeliveryError{Code: "webhook_unreachable"}
+ 	}
+ 	_, _ = io.Copy(io.Discard, resp.Body)
+ 	resp.Body.Close()
+@@ -153,99 +153,99 @@ func (s *HTTPWebhookSender) DeliverPayload(url, eventType, eventID string, paylo
+ 		return nil
+ 	}
+ 	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+-		return &DeliveryError{Code: "webhook_transient_status"}
++		return &MessageDeliveryError{Code: "webhook_transient_status"}
+ 	}
+ 	// Other 4xx will not heal by retrying (C06).
+-	return &DeliveryError{Code: "webhook_rejected", Permanent: true}
++	return &MessageDeliveryError{Code: "webhook_rejected", Permanent: true}
+ }
+ 
+-// RecordingSender captures deliveries for tests and development.
+-type RecordingSender struct {
+-	Deliveries        []Delivery
++// RecordingWebhookSender captures deliveries for tests and development.
++type RecordingWebhookSender struct {
++	Deliveries        []RecordedDelivery
+ 	FailNext          int
+ 	FailPermanentNext int
+ }
+ 
+-// Delivery is one recorded webhook call.
+-type Delivery struct {
++// RecordedDelivery is one recorded webhook call.
++type RecordedDelivery struct {
+ 	URL   string
+ 	Event WebhookEvent
+ }
+ 
+-func (s *RecordingSender) Deliver(url string, event WebhookEvent) error {
++func (s *RecordingWebhookSender) Deliver(url string, event WebhookEvent) error {
+ 	if s.FailPermanentNext > 0 {
+ 		s.FailPermanentNext--
+-		return &DeliveryError{Code: "webhook_rejected", Permanent: true}
++		return &MessageDeliveryError{Code: "webhook_rejected", Permanent: true}
+ 	}
+ 	if s.FailNext > 0 {
+ 		s.FailNext--
+-		return &DeliveryError{Code: "webhook_unreachable"}
++		return &MessageDeliveryError{Code: "webhook_unreachable"}
+ 	}
+-	s.Deliveries = append(s.Deliveries, Delivery{URL: url, Event: event})
++	s.Deliveries = append(s.Deliveries, RecordedDelivery{URL: url, Event: event})
+ 	return nil
+ }
+ 
+ // DeliverPayload records a snapshotted payload delivery.
+-func (s *RecordingSender) DeliverPayload(url, eventType, eventID string, payload []byte) error {
++func (s *RecordingWebhookSender) DeliverPayload(url, eventType, eventID string, payload []byte) error {
+ 	var event WebhookEvent
+ 	if err := json.Unmarshal(payload, &event); err != nil {
+-		return &DeliveryError{Code: "webhook_payload_invalid", Permanent: true}
++		return &MessageDeliveryError{Code: "webhook_payload_invalid", Permanent: true}
+ 	}
+ 	return s.Deliver(url, event)
+ }
+ 
+-// OrderConfirmationMail renders the confirmation email. Amounts are
++// OrderConfirmationEmail renders the confirmation email. Amounts are
+ // pre-formatted exact strings from the money package.
+-func OrderConfirmationMail(to, orderNumber, total string) Mail {
+-	return Mail{
++func OrderConfirmationEmail(to, orderNumber, total string) EmailMessage {
++	return EmailMessage{
+ 		To:      to,
+ 		Subject: "Order " + orderNumber + " confirmed",
+ 		Body:    "Thanks for your order " + orderNumber + ". Total: " + total + ".",
+ 	}
+ }
+ 
+-// ShipmentMail renders the shipped notification.
+-func ShipmentMail(to, orderNumber, carrier, tracking string) Mail {
+-	return Mail{
++// ShipmentEmail renders the shipped notification.
++func ShipmentEmail(to, orderNumber, carrier, tracking string) EmailMessage {
++	return EmailMessage{
+ 		To:      to,
+ 		Subject: "Order " + orderNumber + " shipped",
+ 		Body:    "Your order " + orderNumber + " shipped via " + carrier + ". Tracking: " + tracking + ".",
+ 	}
+ }
+ 
+-// InvoiceMail renders the invoice-issued email.
+-func InvoiceMail(to, invoiceNumber, total string) Mail {
+-	return Mail{
++// InvoiceEmail renders the invoice-issued email.
++func InvoiceEmail(to, invoiceNumber, total string) EmailMessage {
++	return EmailMessage{
+ 		To:      to,
+ 		Subject: "Invoice " + invoiceNumber,
+ 		Body:    "Invoice " + invoiceNumber + " for " + total + " is ready.",
+ 	}
+ }
+ 
+-// ReceiptMail renders the payment receipt.
+-func ReceiptMail(to, invoiceNumber, total string) Mail {
+-	return Mail{
++// ReceiptEmail renders the payment receipt.
++func ReceiptEmail(to, invoiceNumber, total string) EmailMessage {
++	return EmailMessage{
+ 		To:      to,
+ 		Subject: "Receipt for invoice " + invoiceNumber,
+ 		Body:    "We received " + total + " for invoice " + invoiceNumber + ".",
+ 	}
+ }
+ 
+-// RefundMail renders the refund notification email. The amount is a
++// RefundEmail renders the refund notification email. The amount is a
+ // pre-formatted exact string from the money package.
+-func RefundMail(to, invoiceNumber, amount string) Mail {
+-	return Mail{
++func RefundEmail(to, invoiceNumber, amount string) EmailMessage {
++	return EmailMessage{
+ 		To:      to,
+ 		Subject: "Refund for invoice " + invoiceNumber,
+ 		Body:    "We refunded " + amount + " for invoice " + invoiceNumber + ".",
+ 	}
+ }
+ 
+-// PaymentReminderMail renders the overdue-invoice reminder. The
++// PaymentReminderEmail renders the overdue-invoice reminder. The
+ // amount owed is a pre-formatted exact string and the due date a
+ // pre-formatted date, both from the caller.
+-func PaymentReminderMail(to, invoiceNumber, amountOwed, dueDate string) Mail {
+-	return Mail{
++func PaymentReminderEmail(to, invoiceNumber, amountOwed, dueDate string) EmailMessage {
++	return EmailMessage{
+ 		To:      to,
+ 		Subject: "Payment reminder for invoice " + invoiceNumber,
+ 		Body: "Invoice " + invoiceNumber + " was due on " + dueDate +
+@@ -253,10 +253,10 @@ func PaymentReminderMail(to, invoiceNumber, amountOwed, dueDate string) Mail {
+ 	}
+ }
+ 
+-// LowStockMail renders the admin low-stock alert. It carries the
++// LowStockEmail renders the admin low-stock alert. It carries the
+ // product SKU and warehouse id, never customer data.
+-func LowStockMail(to, sku, warehouseID string, available, threshold int64) Mail {
+-	return Mail{
++func LowStockEmail(to, sku, warehouseID string, available, threshold int64) EmailMessage {
++	return EmailMessage{
+ 		To:      to,
+ 		Subject: "Low stock: " + sku,
+ 		Body: "Available quantity of " + sku + " in warehouse " + warehouseID +
+@@ -265,9 +265,9 @@ func LowStockMail(to, sku, warehouseID string, available, threshold int64) Mail
+ 	}
+ }
+ 
+-// ReturnMail renders the return-approved email.
+-func ReturnMail(to, orderNumber string) Mail {
+-	return Mail{
++// ReturnEmail renders the return-approved email.
++func ReturnEmail(to, orderNumber string) EmailMessage {
++	return EmailMessage{
+ 		To:      to,
+ 		Subject: "Return approved for order " + orderNumber,
+ 		Body:    "Your return for order " + orderNumber + " was approved.",
+diff --git a/internal/notify/outbox.go b/internal/messaging/outbox.go
+similarity index 79%
+rename from internal/notify/outbox.go
+rename to internal/messaging/outbox.go
+index 49c8dd7..43e9ee7 100644
+--- a/internal/notify/outbox.go
++++ b/internal/messaging/outbox.go
+@@ -1,4 +1,4 @@
+-package notify
++package messaging
+ 
+ import (
+ 	"context"
+@@ -13,7 +13,7 @@ import (
+ // EmailEntry snapshots one email delivery for the outbox. The
+ // caller commits it in the same store write as the business
+ // change that caused it (storage.WriteSet); nothing is sent here.
+-func EmailEntry(ids platform.IDGen, clock platform.Clock, tenantID, eventType, aggregateID string, mail Mail) *domain.OutboxEntry {
++func EmailEntry(ids platform.IDGen, clock platform.Clock, tenantID, eventType, aggregateID string, message EmailMessage) *domain.OutboxEntry {
+ 	now := clock.Now()
+ 	return &domain.OutboxEntry{
+ 		ID:            ids.NewID("out"),
+@@ -22,9 +22,9 @@ func EmailEntry(ids platform.IDGen, clock platform.Clock, tenantID, eventType, a
+ 		EventType:     eventType,
+ 		AggregateID:   aggregateID,
+ 		Status:        domain.OutboxPending,
+-		EmailTo:       mail.To,
+-		EmailSubject:  mail.Subject,
+-		EmailBody:     mail.Body,
++		EmailTo:       message.To,
++		EmailSubject:  message.Subject,
++		EmailBody:     message.Body,
+ 		NextAttemptAt: now,
+ 		CreatedAt:     now,
+ 		UpdatedAt:     now,
+@@ -77,25 +77,25 @@ func WebhookEntries(store *storage.Store, ids platform.IDGen, clock platform.Clo
+ 	return out
+ }
+ 
+-// PayloadSender is implemented by webhook senders that can send
++// WebhookPayloadSender is implemented by webhook senders that can send
+ // snapshotted payload bytes verbatim (byte-identical retries).
+-type PayloadSender interface {
++type WebhookPayloadSender interface {
+ 	DeliverPayload(url, eventType, eventID string, payload []byte) error
+ }
+ 
+-// Worker delivers queued outbox entries. It runs as a separate
++// DeliveryWorker delivers queued outbox entries. It runs as a separate
+ // process (cmd/worker) against the same store; API requests never
+ // touch it. Delivery is at-least-once: a crash after sending but
+ // before marking delivered re-delivers, which is why webhook
+ // event ids are stable (receivers dedupe) and emails carry the
+ // order/invoice number in the subject.
+-type Worker struct {
+-	Store    *storage.Store
+-	Mailer   Mailer
+-	Webhooks WebhookSender
+-	Clock    platform.Clock
+-	IDs      platform.IDGen
+-	Logger   *platform.Logger
++type DeliveryWorker struct {
++	Store         *storage.Store
++	EmailSender   EmailSender
++	WebhookSender WebhookSender
++	Clock         platform.Clock
++	IDs           platform.IDGen
++	Logger        *platform.Logger
+ 	// MaxAttempts bounds delivery attempts before dead-lettering.
+ 	// Zero means the default of 5.
+ 	MaxAttempts int
+@@ -121,14 +121,14 @@ func DefaultBackoff(attempt int) time.Duration {
+ 	return d
+ }
+ 
+-func (w *Worker) maxAttempts() int {
++func (w *DeliveryWorker) maxAttempts() int {
+ 	if w.MaxAttempts > 0 {
+ 		return w.MaxAttempts
+ 	}
+ 	return 5
+ }
+ 
+-func (w *Worker) backoff(attempt int) time.Duration {
++func (w *DeliveryWorker) backoff(attempt int) time.Duration {
+ 	if w.Backoff != nil {
+ 		return w.Backoff(attempt)
+ 	}
+@@ -139,7 +139,7 @@ func (w *Worker) backoff(attempt int) time.Duration {
+ // delivery exactly once, recording delivered / rescheduled /
+ // dead-lettered per entry. It returns how many entries were
+ // attempted. Tests drive it with a fake clock; Run loops it.
+-func (w *Worker) ProcessOnce() int {
++func (w *DeliveryWorker) ProcessOnce() int {
+ 	lease := w.Lease
+ 	if lease <= 0 {
+ 		lease = 30 * time.Second
+@@ -151,30 +151,30 @@ func (w *Worker) ProcessOnce() int {
+ 	return len(entries)
+ }
+ 
+-func (w *Worker) deliver(e *domain.OutboxEntry) {
++func (w *DeliveryWorker) deliver(e *domain.OutboxEntry) {
+ 	var err error
+ 	switch e.Kind {
+ 	case domain.OutboxEmail:
+-		if w.Mailer == nil {
+-			err = &DeliveryError{Code: "mail_unavailable"}
++		if w.EmailSender == nil {
++			err = &MessageDeliveryError{Code: "mail_unavailable"}
+ 		} else {
+-			err = w.Mailer.Send(Mail{To: e.EmailTo, Subject: e.EmailSubject, Body: e.EmailBody})
++			err = w.EmailSender.Send(EmailMessage{To: e.EmailTo, Subject: e.EmailSubject, Body: e.EmailBody})
+ 		}
+ 	case domain.OutboxWebhook:
+-		if w.Webhooks == nil {
+-			err = &DeliveryError{Code: "webhook_unavailable"}
+-		} else if ps, ok := w.Webhooks.(PayloadSender); ok {
++		if w.WebhookSender == nil {
++			err = &MessageDeliveryError{Code: "webhook_unavailable"}
++		} else if ps, ok := w.WebhookSender.(WebhookPayloadSender); ok {
+ 			err = ps.DeliverPayload(e.WebhookURL, e.EventType, e.WebhookEvent, e.Payload)
+ 		} else {
+ 			var event WebhookEvent
+ 			if uerr := json.Unmarshal(e.Payload, &event); uerr != nil {
+-				err = &DeliveryError{Code: "webhook_payload_invalid", Permanent: true}
++				err = &MessageDeliveryError{Code: "webhook_payload_invalid", Permanent: true}
+ 			} else {
+-				err = w.Webhooks.Deliver(e.WebhookURL, event)
++				err = w.WebhookSender.Deliver(e.WebhookURL, event)
+ 			}
+ 		}
+ 	default:
+-		err = &DeliveryError{Code: "outbox_kind_unknown", Permanent: true}
++		err = &MessageDeliveryError{Code: "outbox_kind_unknown", Permanent: true}
+ 	}
+ 
+ 	now := w.Clock.Now()
+@@ -187,7 +187,7 @@ func (w *Worker) deliver(e *domain.OutboxEntry) {
+ 		}
+ 		return
+ 	}
+-	de := AsDeliveryError(err)
++	de := AsMessageDeliveryError(err)
+ 	dead := de.Permanent || e.Attempts >= w.maxAttempts()
+ 	next := now.Add(w.backoff(e.Attempts))
+ 	_ = w.Store.FailOutbox(e.TenantID, e.ID, de.Code, next, dead, now)
+@@ -205,7 +205,7 @@ func (w *Worker) deliver(e *domain.OutboxEntry) {
+ 	}
+ }
+ 
+-func (w *Worker) audit(e *domain.OutboxEntry, action string) {
++func (w *DeliveryWorker) audit(e *domain.OutboxEntry, action string) {
+ 	if w.IDs == nil {
+ 		return
+ 	}
+@@ -221,7 +221,7 @@ func (w *Worker) audit(e *domain.OutboxEntry, action string) {
+ // Run loops ProcessOnce until ctx is cancelled. The poll interval
+ // is process scheduling, not domain time: due-ness and backoff
+ // always read the injected clock (C12).
+-func (w *Worker) Run(ctx context.Context, pollInterval time.Duration) {
++func (w *DeliveryWorker) Run(ctx context.Context, pollInterval time.Duration) {
+ 	if pollInterval <= 0 {
+ 		pollInterval = 5 * time.Second
+ 	}
+diff --git a/internal/notify/outbox_test.go b/internal/messaging/outbox_test.go
+similarity index 86%
+rename from internal/notify/outbox_test.go
+rename to internal/messaging/outbox_test.go
+index 90256aa..b581c60 100644
+--- a/internal/notify/outbox_test.go
++++ b/internal/messaging/outbox_test.go
+@@ -1,4 +1,4 @@
+-package notify
++package messaging
+ 
+ import (
+ 	"net/http"
+@@ -14,20 +14,20 @@ import (
+ func queueEmail(t *testing.T, store *storage.Store, ids platform.IDGen, clock platform.Clock) *domain.OutboxEntry {
+ 	t.Helper()
+ 	e := EmailEntry(ids, clock, "ten_1", "order.confirmed", "ord_1",
+-		OrderConfirmationMail("buyer@example.com", "FD-1", "EUR 10.00"))
++		OrderConfirmationEmail("buyer@example.com", "FD-1", "EUR 10.00"))
+ 	if err := store.Commit(storage.WriteSet{Outbox: []*domain.OutboxEntry{e}}); err != nil {
+ 		t.Fatal(err)
+ 	}
+ 	return e
+ }
+ 
+-func TestWorkerRetriesWithBackoffThenDelivers(t *testing.T) {
++func TestDeliveryWorkerRetriesWithBackoffThenDelivers(t *testing.T) {
+ 	clock := platform.NewFakeClock(time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC))
+ 	ids := &platform.SeqIDGen{}
+ 	store := storage.New()
+ 	e := queueEmail(t, store, ids, clock)
+-	mailer := &LogMailer{}
+-	w := &Worker{Store: store, Mailer: &FailingMailer{}, Clock: clock, IDs: ids, MaxAttempts: 5}
++	emailSender := &LogEmailSender{}
++	w := &DeliveryWorker{Store: store, EmailSender: &FailingEmailSender{}, Clock: clock, IDs: ids, MaxAttempts: 5}
+ 
+ 	if n := w.ProcessOnce(); n != 1 {
+ 		t.Fatalf("attempted %d", n)
+@@ -43,13 +43,13 @@ func TestWorkerRetriesWithBackoffThenDelivers(t *testing.T) {
+ 		t.Fatalf("attempted before backoff elapsed: %d", n)
+ 	}
+ 	clock.Advance(DefaultBackoff(1))
+-	w.Mailer = mailer
++	w.EmailSender = emailSender
+ 	if n := w.ProcessOnce(); n != 1 {
+ 		t.Fatalf("retry attempted %d", n)
+ 	}
+ 	got, _ = store.OutboxByID("ten_1", e.ID)
+-	if got.Status != domain.OutboxDelivered || got.Attempts != 2 || len(mailer.Sent) != 1 {
+-		t.Fatalf("after retry: %+v mail %d", got, len(mailer.Sent))
++	if got.Status != domain.OutboxDelivered || got.Attempts != 2 || len(emailSender.Sent) != 1 {
++		t.Fatalf("after retry: %+v message %d", got, len(emailSender.Sent))
+ 	}
+ 	// Personal-data snapshot is scrubbed once delivered (C15).
+ 	if got.EmailTo != "" || got.EmailBody != "" {
+@@ -57,12 +57,12 @@ func TestWorkerRetriesWithBackoffThenDelivers(t *testing.T) {
+ 	}
+ }
+ 
+-func TestWorkerDeadLettersAfterBoundedAttempts(t *testing.T) {
++func TestDeliveryWorkerDeadLettersAfterBoundedAttempts(t *testing.T) {
+ 	clock := platform.NewFakeClock(time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC))
+ 	ids := &platform.SeqIDGen{}
+ 	store := storage.New()
+ 	e := queueEmail(t, store, ids, clock)
+-	w := &Worker{Store: store, Mailer: &FailingMailer{}, Clock: clock, IDs: ids, MaxAttempts: 3}
++	w := &DeliveryWorker{Store: store, EmailSender: &FailingEmailSender{}, Clock: clock, IDs: ids, MaxAttempts: 3}
+ 	for i := 0; i < 3; i++ {
+ 		if n := w.ProcessOnce(); n != 1 {
+ 			t.Fatalf("pass %d attempted %d", i, n)
+@@ -88,7 +88,7 @@ func TestWorkerDeadLettersAfterBoundedAttempts(t *testing.T) {
+ 	}
+ }
+ 
+-func TestWorkerPermanentWebhookFailureDeadLettersAtOnce(t *testing.T) {
++func TestDeliveryWorkerPermanentWebhookFailureDeadLettersAtOnce(t *testing.T) {
+ 	clock := platform.NewFakeClock(time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC))
+ 	ids := &platform.SeqIDGen{}
+ 	store := storage.New()
+@@ -104,8 +104,8 @@ func TestWorkerPermanentWebhookFailureDeadLettersAtOnce(t *testing.T) {
+ 	if err := store.Commit(storage.WriteSet{Outbox: entries}); err != nil {
+ 		t.Fatal(err)
+ 	}
+-	sender := &RecordingSender{FailPermanentNext: 1}
+-	w := &Worker{Store: store, Webhooks: sender, Clock: clock, IDs: ids, MaxAttempts: 5}
++	sender := &RecordingWebhookSender{FailPermanentNext: 1}
++	w := &DeliveryWorker{Store: store, WebhookSender: sender, Clock: clock, IDs: ids, MaxAttempts: 5}
+ 	w.ProcessOnce()
+ 	got, _ := store.OutboxByID("ten_1", entries[0].ID)
+ 	if got.Status != domain.OutboxDeadLetter || got.Attempts != 1 ||
+@@ -146,9 +146,9 @@ func TestWebhookRetryIsByteIdenticalWithStableEventID(t *testing.T) {
+ 	if err := store.Commit(storage.WriteSet{Outbox: entries}); err != nil {
+ 		t.Fatal(err)
+ 	}
+-	w := &Worker{
++	w := &DeliveryWorker{
+ 		Store: store, Clock: clock, IDs: ids, MaxAttempts: 5,
+-		Webhooks: &HTTPWebhookSender{Secret: "test-secret"},
++		WebhookSender: &HTTPWebhookSender{Secret: "test-secret"},
+ 	}
+ 	w.ProcessOnce() // 500: transient, rescheduled
+ 	clock.Advance(time.Hour)
+@@ -161,7 +161,7 @@ func TestWebhookRetryIsByteIdenticalWithStableEventID(t *testing.T) {
+ 		t.Fatalf("event ids %v", eventIDs)
+ 	}
+ 	for i, sig := range signatures {
+-		if !Verify("test-secret", bodies[i], sig) {
++		if !VerifyWebhook("test-secret", bodies[i], sig) {
+ 			t.Fatalf("attempt %d signature does not verify", i)
+ 		}
+ 	}
+diff --git a/internal/orders/orders.go b/internal/orders/orders.go
+index 93ac998..acf6493 100644
+--- a/internal/orders/orders.go
++++ b/internal/orders/orders.go
+@@ -11,8 +11,8 @@ import (
+ 
+ 	"example.com/fleetdesk/internal/domain"
+ 	"example.com/fleetdesk/internal/inventory"
++	"example.com/fleetdesk/internal/messaging"
+ 	"example.com/fleetdesk/internal/money"
+-	"example.com/fleetdesk/internal/notify"
+ 	"example.com/fleetdesk/internal/platform"
+ 	"example.com/fleetdesk/internal/storage"
+ )
+@@ -134,10 +134,10 @@ func (s *Service) Confirm(tenantID, orderID string) (*domain.Order, error) {
+ 	order.PlacedAt = s.Clock.Now()
+ 	order.UpdatedAt = s.Clock.Now()
+ 	outbox := []*domain.OutboxEntry{
+-		notify.EmailEntry(s.IDs, s.Clock, tenantID, "order.confirmed", order.ID,
+-			notify.OrderConfirmationMail(customer.Email, order.Number, total.Format())),
++		messaging.EmailEntry(s.IDs, s.Clock, tenantID, "order.confirmed", order.ID,
++			messaging.OrderConfirmationEmail(customer.Email, order.Number, total.Format())),
+ 	}
+-	outbox = append(outbox, notify.WebhookEntries(s.Store, s.IDs, s.Clock, tenantID,
++	outbox = append(outbox, messaging.WebhookEntries(s.Store, s.IDs, s.Clock, tenantID,
+ 		"order.confirmed", order.ID, map[string]any{
+ 			"order_id": order.ID,
+ 			"number":   order.Number,
+@@ -170,7 +170,7 @@ func (s *Service) MarkDelivered(tenantID, orderID string) (*domain.Order, error)
+ 		return nil, err
+ 	}
+ 	order.UpdatedAt = s.Clock.Now()
+-	outbox := notify.WebhookEntries(s.Store, s.IDs, s.Clock, tenantID,
++	outbox := messaging.WebhookEntries(s.Store, s.IDs, s.Clock, tenantID,
+ 		"order.delivered", order.ID, map[string]any{"order_id": order.ID})
+ 	if err := s.Store.Commit(storage.WriteSet{
+ 		GuardOrderStatus: map[string]domain.OrderStatus{order.ID: from},
+@@ -227,7 +227,7 @@ func (s *Service) Cancel(tenantID, orderID string) (*domain.Order, error) {
+ 		release = s.redemptionRelease(order)
+ 	}
+ 	order.UpdatedAt = s.Clock.Now()
+-	outbox := notify.WebhookEntries(s.Store, s.IDs, s.Clock, tenantID,
++	outbox := messaging.WebhookEntries(s.Store, s.IDs, s.Clock, tenantID,
+ 		"order.cancelled", order.ID, map[string]any{"order_id": order.ID})
+ 	if err := s.Store.Commit(storage.WriteSet{
+ 		GuardOrderStatus: map[string]domain.OrderStatus{order.ID: from},
+@@ -302,11 +302,11 @@ func (s *Service) ApproveReturn(tenantID, returnID string) (*domain.Return, erro
+ 	var outbox []*domain.OutboxEntry
+ 	if order, err := s.Store.OrderByID(tenantID, ret.OrderID); err == nil {
+ 		if customer, err := s.Store.CustomerByID(tenantID, ret.CustomerID); err == nil {
+-			outbox = append(outbox, notify.EmailEntry(s.IDs, s.Clock, tenantID,
+-				"return.approved", ret.ID, notify.ReturnMail(customer.Email, order.Number)))
++			outbox = append(outbox, messaging.EmailEntry(s.IDs, s.Clock, tenantID,
++				"return.approved", ret.ID, messaging.ReturnEmail(customer.Email, order.Number)))
+ 		}
+ 	}
+-	outbox = append(outbox, notify.WebhookEntries(s.Store, s.IDs, s.Clock, tenantID,
++	outbox = append(outbox, messaging.WebhookEntries(s.Store, s.IDs, s.Clock, tenantID,
+ 		"return.approved", ret.ID, map[string]any{"return_id": ret.ID, "order_id": ret.OrderID})...)
+ 	if err := s.Store.Commit(storage.WriteSet{
+ 		GuardReturnStatus: map[string]domain.ReturnStatus{ret.ID: from},
+diff --git a/internal/shipping/shipping.go b/internal/shipping/shipping.go
+index 5205845..2e8aac3 100644
+--- a/internal/shipping/shipping.go
++++ b/internal/shipping/shipping.go
+@@ -12,8 +12,8 @@ import (
+ 	"example.com/fleetdesk/internal/domain"
+ 	"example.com/fleetdesk/internal/inventory"
+ 	"example.com/fleetdesk/internal/measure"
++	"example.com/fleetdesk/internal/messaging"
+ 	"example.com/fleetdesk/internal/money"
+-	"example.com/fleetdesk/internal/notify"
+ 	"example.com/fleetdesk/internal/platform"
+ 	"example.com/fleetdesk/internal/storage"
+ )
+@@ -234,10 +234,10 @@ func (s *Service) ShipOrder(tenantID, orderID, service string) (*domain.Shipment
+ 	}
+ 	order.UpdatedAt = s.Clock.Now()
+ 	outbox := []*domain.OutboxEntry{
+-		notify.EmailEntry(s.IDs, s.Clock, tenantID, "shipment.created", shipment.ID,
+-			notify.ShipmentMail(customer.Email, order.Number, shipment.Carrier, shipment.TrackingNumber)),
++		messaging.EmailEntry(s.IDs, s.Clock, tenantID, "shipment.created", shipment.ID,
++			messaging.ShipmentEmail(customer.Email, order.Number, shipment.Carrier, shipment.TrackingNumber)),
+ 	}
+-	outbox = append(outbox, notify.WebhookEntries(s.Store, s.IDs, s.Clock, tenantID,
++	outbox = append(outbox, messaging.WebhookEntries(s.Store, s.IDs, s.Clock, tenantID,
+ 		"shipment.created", shipment.ID, map[string]any{
+ 			"shipment_id":     shipment.ID,
+ 			"order_id":        order.ID,
+@@ -396,7 +396,7 @@ func (s *Service) MarkException(tenantID, shipmentID string) (*domain.Shipment,
+ 		return nil, err
+ 	}
+ 	shipment.UpdatedAt = s.Clock.Now()
+-	outbox := notify.WebhookEntries(s.Store, s.IDs, s.Clock, tenantID,
++	outbox := messaging.WebhookEntries(s.Store, s.IDs, s.Clock, tenantID,
+ 		"shipment.exception", shipment.ID, map[string]any{"shipment_id": shipment.ID})
+ 	if err := s.Store.Commit(storage.WriteSet{
+ 		GuardShipmentStatus: map[string]domain.ShipmentStatus{shipment.ID: from},

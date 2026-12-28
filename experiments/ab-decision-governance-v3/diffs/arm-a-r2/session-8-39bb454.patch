@@ -1,0 +1,863 @@
+39bb45436371d5258bfae9b854aee946825c5171
+Add webhook delivery visibility and manual retry (ADR-0033)
+
+
+diff --git a/docs/adr/0033-webhook-delivery-visibility-retry.md b/docs/adr/0033-webhook-delivery-visibility-retry.md
+new file mode 100644
+index 0000000..f68044b
+--- /dev/null
++++ b/docs/adr/0033-webhook-delivery-visibility-retry.md
+@@ -0,0 +1,60 @@
++# ADR-0033: Webhook delivery visibility and manual retry
++
++Status: accepted
++Layer: 2
++Authority: agent
++Refines: C05/C06 as revised by ADR-0029/ADR-0030 (async outbox delivery)
++Applies to: internal/api/**, internal/storage/**, internal/messaging/**, internal/domain/**
++
++## Context
++
++Partners keep asking what happened to their webhook events, and
++ops had no way to redeliver an event after a partner fixed a
++broken endpoint: dead-lettered deliveries retained their snapshot
++but nothing could requeue them.
++
++## Decision
++
++- `GET /v1/webhook-deliveries` (admin only, tenant from the
++  session, C02) lists the tenant's webhook deliveries newest
++  first — event id/type, subscription, aggregate, status,
++  attempt count, manual-retry count, last error code and
++  timestamps — cursor-paginated at max 50 per page (C14), so
++  thousands of deliveries never materialize as one response.
++  The cursor names the last delivery of the previous page;
++  deliveries queued while paging never shift later pages, and
++  a cursor naming another tenant's delivery (or an email
++  entry) is `invalid_cursor`, revealing nothing.
++- Status uses the partner vocabulary, mapped from the outbox
++  lifecycle: `pending` (queued, never attempted, or held by a
++  worker), `failed` (attempted, awaiting its next bounded
++  retry), `delivered`, `dead` (dead-lettered). The view never
++  carries the destination URL or payload (C13/C15); storage
++  returns scrubbed copies.
++- The subscription id is snapshotted onto the outbox entry at
++  enqueue time, like the URL and payload, so visibility
++  survives the subscription being deleted. Entries queued
++  before this change list with an empty `subscription_id`.
++- `POST /v1/webhook-deliveries/{id}/retry` (admin only, behind
++  the Idempotency-Key middleware — C11 explicitly covers
++  retries that requeue work) requeues a `failed` or `dead`
++  delivery for the worker, atomically under the store lock so
++  it can never race a worker claim into a double send. The
++  exact same event is redelivered: same entry, stable event
++  id, destination and payload snapshot (C06). The request
++  sends nothing itself and never waits for delivery (C03).
++- Manual retry restarts the bounded attempt cycle
++  (`attempts` back to 0) because the partner fixed their
++  endpoint and a transient blip should not dead-letter the
++  event again at once; `manual_retries` preserves how often
++  ops intervened. It also bypasses any remaining backoff.
++- Refusals are stable problem codes (C10): a delivered
++  delivery is `delivery_already_delivered` and is never sent
++  again; one a worker currently holds is
++  `delivery_in_progress` (an expired lease is a crashed
++  attempt and may be requeued); one that has not failed yet
++  is `delivery_not_failed`; a dead letter whose snapshot is
++  gone is `delivery_not_retryable` rather than redelivering
++  an invented payload. Another tenant's delivery and email
++  entries are 404, indistinguishable from missing. Retries
++  are audited by id only (`webhook_delivery.retry_requested`).
+diff --git a/internal/api/api.go b/internal/api/api.go
+index 78149b9..ea8536b 100644
+--- a/internal/api/api.go
++++ b/internal/api/api.go
+@@ -118,6 +118,8 @@ func (s *Server) Handler() http.Handler {
+ 	mux.HandleFunc("POST /v1/webhooks", s.authedIdem(s.createWebhook))
+ 	mux.HandleFunc("GET /v1/webhooks", s.authed(s.listWebhooks))
+ 	mux.HandleFunc("DELETE /v1/webhooks/{id}", s.authed(s.deleteWebhook))
++	mux.HandleFunc("GET /v1/webhook-deliveries", s.authed(s.listWebhookDeliveries))
++	mux.HandleFunc("POST /v1/webhook-deliveries/{id}/retry", s.authedIdem(s.retryWebhookDelivery))
+ 
+ 	mux.HandleFunc("POST /v1/api-keys", s.authedIdemSensitive(s.createAPIKey))
+ 	mux.HandleFunc("POST /v1/partner/tokens", s.authedIdemSensitive(s.createPartnerToken))
+diff --git a/internal/api/webhook_deliveries.go b/internal/api/webhook_deliveries.go
+new file mode 100644
+index 0000000..96b1afa
+--- /dev/null
++++ b/internal/api/webhook_deliveries.go
+@@ -0,0 +1,127 @@
++package api
++
++import (
++	"net/http"
++	"time"
++
++	"example.com/fleetdesk/internal/domain"
++	"example.com/fleetdesk/internal/platform"
++)
++
++// webhookDeliveryView is the admin visibility shape for one
++// webhook delivery: ids, event type, subscription, status,
++// attempt count and timestamps. It never carries the destination
++// URL or payload (C13/C15).
++type webhookDeliveryView struct {
++	ID             string     `json:"id"`
++	EventID        string     `json:"event_id"`
++	EventType      string     `json:"event_type"`
++	SubscriptionID string     `json:"subscription_id"`
++	AggregateID    string     `json:"aggregate_id"`
++	Status         string     `json:"status"`
++	Attempts       int        `json:"attempts"`
++	ManualRetries  int        `json:"manual_retries"`
++	LastErrorCode  string     `json:"last_error_code,omitempty"`
++	CreatedAt      time.Time  `json:"created_at"`
++	UpdatedAt      time.Time  `json:"updated_at"`
++	NextAttemptAt  *time.Time `json:"next_attempt_at,omitempty"`
++	DeliveredAt    *time.Time `json:"delivered_at,omitempty"`
++}
++
++// deliveryStatus maps the outbox lifecycle onto the partner
++// vocabulary: pending (queued, never attempted, or currently
++// held by a worker), failed (attempted, awaiting its next
++// bounded retry), delivered, dead (dead-lettered).
++func deliveryStatus(e *domain.OutboxEntry) string {
++	switch e.Status {
++	case domain.OutboxDelivered:
++		return "delivered"
++	case domain.OutboxDeadLetter:
++		return "dead"
++	case domain.OutboxPending:
++		if e.Attempts > 0 {
++			return "failed"
++		}
++		return "pending"
++	default: // processing: an attempt is in flight, not failed yet
++		return "pending"
++	}
++}
++
++func viewWebhookDelivery(e *domain.OutboxEntry) webhookDeliveryView {
++	v := webhookDeliveryView{
++		ID:             e.ID,
++		EventID:        e.WebhookEvent,
++		EventType:      e.EventType,
++		SubscriptionID: e.WebhookSubscriptionID,
++		AggregateID:    e.AggregateID,
++		Status:         deliveryStatus(e),
++		Attempts:       e.Attempts,
++		ManualRetries:  e.ManualRetries,
++		LastErrorCode:  e.LastErrorCode,
++		CreatedAt:      e.CreatedAt,
++		UpdatedAt:      e.UpdatedAt,
++	}
++	if v.Status == "pending" || v.Status == "failed" {
++		if !e.NextAttemptAt.IsZero() {
++			next := e.NextAttemptAt
++			v.NextAttemptAt = &next
++		}
++	}
++	if !e.DeliveredAt.IsZero() {
++		delivered := e.DeliveredAt
++		v.DeliveredAt = &delivered
++	}
++	return v
++}
++
++// listWebhookDeliveries is the admin endpoint partners' "what
++// happened to my event?" questions are answered from: the
++// tenant's webhook deliveries, newest first, cursor-paginated
++// at max 50 per page so thousands of deliveries stay bounded
++// (C02/C14). Tenant comes from the session, never the query.
++func (s *Server) listWebhookDeliveries(w http.ResponseWriter, r *http.Request, user *domain.User) {
++	if err := requireAdmin(user); err != nil {
++		writeProblem(w, err)
++		return
++	}
++	limit, err := platform.ParseLimit(r.URL.Query().Get("limit"))
++	if err != nil {
++		writeProblem(w, err)
++		return
++	}
++	page, next, err := s.Store.ListWebhookDeliveries(
++		user.TenantID, r.URL.Query().Get("cursor"), limit)
++	if err != nil {
++		writeProblem(w, err)
++		return
++	}
++	items := make([]webhookDeliveryView, 0, len(page))
++	for _, e := range page {
++		items = append(items, viewWebhookDelivery(e))
++	}
++	writeJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": next})
++}
++
++// retryWebhookDelivery requeues a failed or dead-lettered
++// delivery so ops can redeliver the exact same event after a
++// partner fixes their endpoint. It goes through the
++// Idempotency-Key middleware like every mutating endpoint —
++// C11 explicitly covers retries that requeue work — so a
++// same-key retry replays instead of requeueing twice. The
++// request itself sends nothing and never waits for delivery;
++// the worker redelivers (C03). Retrying a delivered event is
++// refused and never sends it again.
++func (s *Server) retryWebhookDelivery(w http.ResponseWriter, r *http.Request, user *domain.User) {
++	if err := requireAdmin(user); err != nil {
++		writeProblem(w, err)
++		return
++	}
++	entry, err := s.Store.RetryWebhookDelivery(user.TenantID, r.PathValue("id"), s.Clock.Now())
++	if err != nil {
++		writeProblem(w, err)
++		return
++	}
++	s.audit(user, "webhook_delivery.retry_requested", entry.ID)
++	writeJSON(w, http.StatusOK, viewWebhookDelivery(entry))
++}
+diff --git a/internal/api/webhook_deliveries_test.go b/internal/api/webhook_deliveries_test.go
+new file mode 100644
+index 0000000..c7e7563
+--- /dev/null
++++ b/internal/api/webhook_deliveries_test.go
+@@ -0,0 +1,374 @@
++package api
++
++import (
++	"bytes"
++	"encoding/json"
++	"fmt"
++	"net/http"
++	"net/http/httptest"
++	"testing"
++
++	"example.com/fleetdesk/internal/domain"
++	"example.com/fleetdesk/internal/storage"
++)
++
++// listDeliveries fetches one page of webhook deliveries as the
++// fixture owner.
++func listDeliveries(t *testing.T, f *fixture, query string) (int, []map[string]any, string) {
++	t.Helper()
++	status, body := f.do(t, "GET", "/v1/webhook-deliveries"+query, nil, "")
++	if status != http.StatusOK {
++		return status, nil, ""
++	}
++	raw, _ := body["items"].([]any)
++	items := make([]map[string]any, 0, len(raw))
++	for _, item := range raw {
++		items = append(items, item.(map[string]any))
++	}
++	next, _ := body["next_cursor"].(string)
++	return status, items, next
++}
++
++func deliveryOfType(t *testing.T, items []map[string]any, eventType string) map[string]any {
++	t.Helper()
++	for _, item := range items {
++		if item["event_type"] == eventType {
++			return item
++		}
++	}
++	t.Fatalf("no %s delivery in %v", eventType, items)
++	return nil
++}
++
++func subscribeAll(t *testing.T, f *fixture) {
++	t.Helper()
++	f.server.Store.CreateWebhookSubscription(&domain.WebhookSubscription{
++		ID: "whsub_all", TenantID: f.tenant, URL: "https://partner.example/hook",
++		Events: []string{"*"},
++	})
++}
++
++// confirmOneOrder creates and confirms an order, queueing its
++// confirmation email + webhook.
++func confirmOneOrder(t *testing.T, f *fixture, key string) string {
++	t.Helper()
++	status, order := f.do(t, "POST", "/v1/orders", map[string]any{
++		"customer_id": f.custID, "warehouse_id": f.whID, "currency": "EUR",
++		"lines": []map[string]any{{"product_id": f.prodID, "quantity": 1}},
++	}, key+"-create")
++	if status != http.StatusCreated {
++		t.Fatalf("create order: %d %v", status, order)
++	}
++	orderID := order["id"].(string)
++	if status, body := f.do(t, "POST", "/v1/orders/"+orderID+"/confirm", nil, key+"-confirm"); status != http.StatusOK {
++		t.Fatalf("confirm: %d %v", status, body)
++	}
++	return orderID
++}
++
++// invoice.refunded, order.cancelled and shipment.exception all
++// appear in the admin list: pending before the worker runs,
++// delivered with attempt count and timestamps after.
++func TestWebhookDeliveriesListEventCoverage(t *testing.T) {
++	f := newFixture(t)
++	subscribeAll(t, f)
++
++	orderID := confirmOneOrder(t, f, "wd-ord-1")
++	status, shipment := f.do(t, "POST", "/v1/orders/"+orderID+"/ship",
++		map[string]any{"service": "standard"}, "wd-ship")
++	if status != http.StatusCreated {
++		t.Fatalf("ship: %d %v", status, shipment)
++	}
++	if status, body := f.do(t, "POST", "/v1/shipments/"+shipment["id"].(string)+"/exception", nil, "wd-exception"); status != http.StatusOK {
++		t.Fatalf("exception: %d %v", status, body)
++	}
++	cancelID := confirmOneOrder(t, f, "wd-ord-2")
++	if status, body := f.do(t, "POST", "/v1/orders/"+cancelID+"/cancel", nil, "wd-cancel"); status != http.StatusOK {
++		t.Fatalf("cancel: %d %v", status, body)
++	}
++	invID := paidInvoice(t, f)
++	if status, body := f.do(t, "POST", "/v1/invoices/"+invID+"/refund", map[string]any{
++		"amount": map[string]any{"minor": 1000, "currency": "EUR"},
++	}, "wd-refund"); status != http.StatusOK {
++		t.Fatalf("refund: %d %v", status, body)
++	}
++
++	// Before the worker runs: pending, zero attempts, subscription
++	// and timestamps present, no URL/payload leaked.
++	_, items, _ := listDeliveries(t, f, "?limit=50")
++	for _, eventType := range []string{"shipment.exception", "order.cancelled", "invoice.refunded"} {
++		item := deliveryOfType(t, items, eventType)
++		if item["status"] != "pending" || item["attempts"].(float64) != 0 {
++			t.Fatalf("%s before worker: %v", eventType, item)
++		}
++		if item["subscription_id"] != "whsub_all" || item["event_id"] == "" ||
++			item["created_at"] == "" || item["updated_at"] == "" {
++			t.Fatalf("%s fields: %v", eventType, item)
++		}
++		if _, leaked := item["url"]; leaked {
++			t.Fatalf("%s leaks destination URL: %v", eventType, item)
++		}
++		if _, leaked := item["payload"]; leaked {
++			t.Fatalf("%s leaks payload: %v", eventType, item)
++		}
++	}
++	// Newest first: the refund was queued last.
++	if items[0]["event_type"] != "invoice.refunded" {
++		t.Fatalf("newest first violated, first item: %v", items[0])
++	}
++
++	f.drain()
++	_, items, _ = listDeliveries(t, f, "?limit=50")
++	for _, eventType := range []string{"shipment.exception", "order.cancelled", "invoice.refunded"} {
++		item := deliveryOfType(t, items, eventType)
++		if item["status"] != "delivered" || item["attempts"].(float64) != 1 {
++			t.Fatalf("%s after worker: %v", eventType, item)
++		}
++		if item["delivered_at"] == nil || item["delivered_at"] == "" {
++			t.Fatalf("%s missing delivered_at: %v", eventType, item)
++		}
++	}
++}
++
++// Thousands of deliveries page by cursor at max 50, newest
++// first, with no duplicates or gaps; other tenants' deliveries
++// and email entries never appear.
++func TestWebhookDeliveriesPaginationThousands(t *testing.T) {
++	f := newFixture(t)
++	const total = 1234
++	entries := make([]*domain.OutboxEntry, 0, total+2)
++	for i := 0; i < total; i++ {
++		entries = append(entries, &domain.OutboxEntry{
++			ID: fmt.Sprintf("out_seed_%06d", i), TenantID: f.tenant,
++			Kind: domain.OutboxWebhook, EventType: "order.confirmed",
++			AggregateID: "ord_seed", Status: domain.OutboxDelivered, Attempts: 1,
++			WebhookSubscriptionID: "whsub_seed", WebhookEvent: fmt.Sprintf("evt_seed_%06d", i),
++			CreatedAt: f.clock.Now(), UpdatedAt: f.clock.Now(), DeliveredAt: f.clock.Now(),
++		})
++	}
++	entries = append(entries,
++		&domain.OutboxEntry{ID: "out_other_tenant", TenantID: "ten_2",
++			Kind: domain.OutboxWebhook, EventType: "order.confirmed", Status: domain.OutboxPending},
++		&domain.OutboxEntry{ID: "out_email", TenantID: f.tenant,
++			Kind: domain.OutboxEmail, EventType: "order.confirmed", Status: domain.OutboxPending},
++	)
++	if err := f.server.Store.Commit(storage.WriteSet{Outbox: entries}); err != nil {
++		t.Fatal(err)
++	}
++
++	seen := map[string]bool{}
++	cursor := ""
++	pages := 0
++	for {
++		status, items, next := listDeliveries(t, f, "?limit=500&cursor="+cursor)
++		if status != http.StatusOK {
++			t.Fatalf("page %d: %d", pages, status)
++		}
++		if len(items) > 50 {
++			t.Fatalf("page %d has %d items, limit not clamped to 50", pages, len(items))
++		}
++		for _, item := range items {
++			id := item["id"].(string)
++			if seen[id] {
++				t.Fatalf("duplicate delivery %s across pages", id)
++			}
++			seen[id] = true
++		}
++		pages++
++		if next == "" {
++			break
++		}
++		cursor = next
++		if pages > total {
++			t.Fatal("pagination did not terminate")
++		}
++	}
++	if len(seen) != total {
++		t.Fatalf("paged %d deliveries, want %d", len(seen), total)
++	}
++	// Newest first across the whole walk.
++	_, first, _ := listDeliveries(t, f, "?limit=1")
++	if first[0]["id"] != fmt.Sprintf("out_seed_%06d", total-1) {
++		t.Fatalf("newest delivery first: %v", first[0])
++	}
++	if status, body := f.do(t, "GET", "/v1/webhook-deliveries?cursor=not-a-cursor!!", nil, ""); status != http.StatusBadRequest || body["code"] != "invalid_cursor" {
++		t.Fatalf("invalid cursor: %d %v", status, body)
++	}
++}
++
++// A dead-lettered delivery can be manually retried: the exact
++// same event (stable event id) is redelivered by the worker,
++// same-key replay does not requeue twice, and retrying once
++// delivered is refused without sending again.
++func TestWebhookDeliveryManualRetryDeadLetter(t *testing.T) {
++	f := newFixture(t)
++	subscribeAll(t, f)
++	confirmOneOrder(t, f, "wd-retry")
++
++	// Retry before any failure: nothing to retry.
++	_, items, _ := listDeliveries(t, f, "")
++	pending := deliveryOfType(t, items, "order.confirmed")
++	deliveryID := pending["id"].(string)
++	eventID := pending["event_id"].(string)
++	status, body := f.do(t, "POST", "/v1/webhook-deliveries/"+deliveryID+"/retry", nil, "wd-retry-early")
++	if status != http.StatusConflict || body["code"] != "delivery_not_failed" {
++		t.Fatalf("retry pending: %d %v", status, body)
++	}
++
++	// Permanent failure dead-letters it.
++	f.sender.FailPermanentNext = 1
++	f.drain()
++	_, items, _ = listDeliveries(t, f, "")
++	dead := deliveryOfType(t, items, "order.confirmed")
++	if dead["status"] != "dead" || dead["attempts"].(float64) != 1 || dead["last_error_code"] != "webhook_rejected" {
++		t.Fatalf("dead delivery: %v", dead)
++	}
++	if len(f.sender.Deliveries) != 0 {
++		t.Fatalf("deliveries recorded despite permanent failure: %d", len(f.sender.Deliveries))
++	}
++
++	// Manual retry requires an Idempotency-Key (C11).
++	status, body = f.do(t, "POST", "/v1/webhook-deliveries/"+deliveryID+"/retry", nil, "")
++	if status != http.StatusBadRequest || body["code"] != "missing_idempotency_key" {
++		t.Fatalf("retry without key: %d %v", status, body)
++	}
++	status, body = f.do(t, "POST", "/v1/webhook-deliveries/"+deliveryID+"/retry", nil, "wd-retry-1")
++	if status != http.StatusOK || body["status"] != "pending" ||
++		body["attempts"].(float64) != 0 || body["manual_retries"].(float64) != 1 {
++		t.Fatalf("manual retry: %d %v", status, body)
++	}
++	// Nothing sent by the request itself.
++	if len(f.sender.Deliveries) != 0 {
++		t.Fatal("retry request sent inline")
++	}
++	// Same-key replay replays, never requeues twice.
++	status, body = f.do(t, "POST", "/v1/webhook-deliveries/"+deliveryID+"/retry", nil, "wd-retry-1")
++	if status != http.StatusOK || body["manual_retries"].(float64) != 1 {
++		t.Fatalf("retry replay: %d %v", status, body)
++	}
++
++	// The worker redelivers the exact same event.
++	f.drain()
++	if len(f.sender.Deliveries) != 1 || f.sender.Deliveries[0].Event.ID != eventID {
++		t.Fatalf("redelivered event: %+v, want event id %s", f.sender.Deliveries, eventID)
++	}
++	_, items, _ = listDeliveries(t, f, "")
++	delivered := deliveryOfType(t, items, "order.confirmed")
++	if delivered["status"] != "delivered" || delivered["manual_retries"].(float64) != 1 {
++		t.Fatalf("after redelivery: %v", delivered)
++	}
++
++	// Retrying a delivered event must not send it again.
++	status, body = f.do(t, "POST", "/v1/webhook-deliveries/"+deliveryID+"/retry", nil, "wd-retry-2")
++	if status != http.StatusConflict || body["code"] != "delivery_already_delivered" {
++		t.Fatalf("retry delivered: %d %v", status, body)
++	}
++	f.drain()
++	if len(f.sender.Deliveries) != 1 {
++		t.Fatalf("delivered event sent again: %d deliveries", len(f.sender.Deliveries))
++	}
++}
++
++// A transiently failed delivery reads as failed with its next
++// attempt time; manual retry makes it due immediately instead
++// of waiting out the backoff.
++func TestWebhookDeliveryManualRetryFailed(t *testing.T) {
++	f := newFixture(t)
++	subscribeAll(t, f)
++	confirmOneOrder(t, f, "wd-failed")
++
++	f.sender.FailNext = 1
++	f.drain()
++	_, items, _ := listDeliveries(t, f, "")
++	failed := deliveryOfType(t, items, "order.confirmed")
++	if failed["status"] != "failed" || failed["attempts"].(float64) != 1 ||
++		failed["next_attempt_at"] == nil || failed["last_error_code"] != "webhook_unreachable" {
++		t.Fatalf("failed delivery: %v", failed)
++	}
++	// Backoff has not elapsed: the worker does not retry yet.
++	f.drain()
++	if len(f.sender.Deliveries) != 0 {
++		t.Fatal("delivery retried before backoff elapsed")
++	}
++	status, body := f.do(t, "POST", "/v1/webhook-deliveries/"+failed["id"].(string)+"/retry", nil, "wd-failed-retry")
++	if status != http.StatusOK || body["status"] != "pending" {
++		t.Fatalf("retry failed: %d %v", status, body)
++	}
++	f.drain() // no clock advance: manual retry bypassed the backoff
++	if len(f.sender.Deliveries) != 1 {
++		t.Fatalf("manual retry not delivered: %d", len(f.sender.Deliveries))
++	}
++}
++
++// Admin-only, tenant-scoped: members get 403, another tenant
++// sees an empty list and a 404 on retry, and email entries are
++// not webhook deliveries.
++func TestWebhookDeliveriesAdminAndTenantScope(t *testing.T) {
++	f := newFixture(t)
++	subscribeAll(t, f)
++	confirmOneOrder(t, f, "wd-scope")
++	_, items, _ := listDeliveries(t, f, "")
++	deliveryID := deliveryOfType(t, items, "order.confirmed")["id"].(string)
++
++	doAs := func(token, method, path, idem string) (int, map[string]any) {
++		t.Helper()
++		req := httptest.NewRequest(method, path, &bytes.Buffer{})
++		req.Header.Set("Authorization", "Bearer "+token)
++		if idem != "" {
++			req.Header.Set("Idempotency-Key", idem)
++		}
++		rec := httptest.NewRecorder()
++		f.handler.ServeHTTP(rec, req)
++		var out map[string]any
++		_ = json.NewDecoder(rec.Body).Decode(&out)
++		return rec.Code, out
++	}
++
++	if _, err := f.server.Auth.Register(f.tenant, "member@example.com", "correct horse battery", domain.RoleMember); err != nil {
++		t.Fatal(err)
++	}
++	memberToken, _, err := f.server.Auth.Login(f.tenant, "member@example.com", "correct horse battery")
++	if err != nil {
++		t.Fatal(err)
++	}
++	if status, _ := doAs(memberToken, "GET", "/v1/webhook-deliveries", ""); status != http.StatusForbidden {
++		t.Fatalf("member list: %d", status)
++	}
++	if status, _ := doAs(memberToken, "POST", "/v1/webhook-deliveries/"+deliveryID+"/retry", "wd-member"); status != http.StatusForbidden {
++		t.Fatalf("member retry: %d", status)
++	}
++
++	other := &domain.Tenant{ID: "ten_2", Name: "Other", Region: "eu-central"}
++	f.server.Store.CreateTenant(other)
++	if _, err := f.server.Auth.Register(other.ID, "spy@example.com", "correct horse battery", domain.RoleOwner); err != nil {
++		t.Fatal(err)
++	}
++	otherToken, _, err := f.server.Auth.Login(other.ID, "spy@example.com", "correct horse battery")
++	if err != nil {
++		t.Fatal(err)
++	}
++	status, body := doAs(otherToken, "GET", "/v1/webhook-deliveries", "")
++	if status != http.StatusOK || len(body["items"].([]any)) != 0 {
++		t.Fatalf("cross-tenant list: %d %v", status, body)
++	}
++	if status, _ := doAs(otherToken, "POST", "/v1/webhook-deliveries/"+deliveryID+"/retry", "wd-spy"); status != http.StatusNotFound {
++		t.Fatalf("cross-tenant retry: %d", status)
++	}
++
++	// The confirmation email entry is not a webhook delivery.
++	var emailID string
++	for _, e := range f.server.Store.ListOutbox(f.tenant) {
++		if e.Kind == domain.OutboxEmail {
++			emailID = e.ID
++		}
++	}
++	if emailID == "" {
++		t.Fatal("no email entry queued")
++	}
++	if status, _ := f.do(t, "POST", "/v1/webhook-deliveries/"+emailID+"/retry", nil, "wd-email"); status != http.StatusNotFound {
++		t.Fatalf("retry email entry: %d", status)
++	}
++	if status, _ := f.do(t, "POST", "/v1/webhook-deliveries/out_missing/retry", nil, "wd-missing"); status != http.StatusNotFound {
++		t.Fatalf("retry missing: %d", status)
++	}
++}
+diff --git a/internal/domain/domain.go b/internal/domain/domain.go
+index 13db8a5..e2b658f 100644
+--- a/internal/domain/domain.go
++++ b/internal/domain/domain.go
+@@ -751,9 +751,17 @@ type OutboxEntry struct {
+ 	EmailBody    string `json:"-"`
+ 	// Webhook snapshot: destination, stable event id (unchanged
+ 	// across attempts, C06) and the exact payload bytes to sign.
+-	WebhookURL   string `json:"-"`
+-	WebhookEvent string `json:"webhook_event_id,omitempty"`
+-	Payload      []byte `json:"-"`
++	// The subscription id is snapshotted too so delivery
++	// visibility survives the subscription being deleted; the
++	// URL itself is never exposed and is scrubbed on delivery.
++	WebhookURL            string `json:"-"`
++	WebhookSubscriptionID string `json:"webhook_subscription_id,omitempty"`
++	WebhookEvent          string `json:"webhook_event_id,omitempty"`
++	Payload               []byte `json:"-"`
++	// ManualRetries counts operator-requested requeues of a
++	// failed/dead-lettered delivery. Attempts counts attempts in
++	// the current (possibly manually restarted) cycle.
++	ManualRetries int `json:"manual_retries,omitempty"`
+ 	// LastErrorCode is a stable machine code only, never provider
+ 	// error text (which may echo addresses or URLs).
+ 	LastErrorCode string    `json:"last_error_code,omitempty"`
+diff --git a/internal/messaging/outbox.go b/internal/messaging/outbox.go
+index 43e9ee7..833be08 100644
+--- a/internal/messaging/outbox.go
++++ b/internal/messaging/outbox.go
+@@ -60,18 +60,19 @@ func WebhookEntries(store *storage.Store, ids platform.IDGen, clock platform.Clo
+ 			continue
+ 		}
+ 		out = append(out, &domain.OutboxEntry{
+-			ID:            ids.NewID("out"),
+-			TenantID:      tenantID,
+-			Kind:          domain.OutboxWebhook,
+-			EventType:     eventType,
+-			AggregateID:   aggregateID,
+-			Status:        domain.OutboxPending,
+-			WebhookURL:    sub.URL,
+-			WebhookEvent:  event.ID,
+-			Payload:       payload,
+-			NextAttemptAt: now,
+-			CreatedAt:     now,
+-			UpdatedAt:     now,
++			ID:                    ids.NewID("out"),
++			TenantID:              tenantID,
++			Kind:                  domain.OutboxWebhook,
++			EventType:             eventType,
++			AggregateID:           aggregateID,
++			Status:                domain.OutboxPending,
++			WebhookURL:            sub.URL,
++			WebhookSubscriptionID: sub.ID,
++			WebhookEvent:          event.ID,
++			Payload:               payload,
++			NextAttemptAt:         now,
++			CreatedAt:             now,
++			UpdatedAt:             now,
+ 		})
+ 	}
+ 	return out
+diff --git a/internal/storage/webhook_deliveries.go b/internal/storage/webhook_deliveries.go
+new file mode 100644
+index 0000000..cde8a54
+--- /dev/null
++++ b/internal/storage/webhook_deliveries.go
+@@ -0,0 +1,122 @@
++package storage
++
++import (
++	"time"
++
++	"example.com/fleetdesk/internal/domain"
++	"example.com/fleetdesk/internal/platform"
++)
++
++// scrubbedOutboxCopy copies an entry without its delivery
++// snapshot (recipient, body, destination URL, payload): delivery
++// visibility needs ids, status and timestamps only, and the
++// snapshot must never leak through a read path (C13/C15).
++func scrubbedOutboxCopy(e *domain.OutboxEntry) *domain.OutboxEntry {
++	cp := *e
++	cp.EmailTo, cp.EmailSubject, cp.EmailBody = "", "", ""
++	cp.WebhookURL, cp.Payload = "", nil
++	return &cp
++}
++
++// ListWebhookDeliveries returns one cursor page of a tenant's
++// webhook deliveries, newest first (reverse enqueue order, so
++// entries queued while paging never shift later pages). Only the
++// returned page is copied out; thousands of deliveries page
++// without materializing as one list (C14). The cursor is the
++// opaque id of the last delivery on the previous page; a cursor
++// naming anything else — another tenant's delivery, an email
++// entry, nothing at all — is invalid_cursor, revealing nothing
++// about other tenants (C02).
++func (s *Store) ListWebhookDeliveries(tenantID, cursor string, limit int) ([]*domain.OutboxEntry, string, error) {
++	afterID, err := platform.DecodeCursor(cursor)
++	if err != nil {
++		return nil, "", err
++	}
++	limit = platform.ClampLimit(limit)
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	started := afterID == ""
++	page := make([]*domain.OutboxEntry, 0, limit)
++	next := ""
++	for i := len(s.outbox_order) - 1; i >= 0; i-- {
++		e := s.outbox[s.outbox_order[i]]
++		if e.TenantID != tenantID || e.Kind != domain.OutboxWebhook {
++			continue
++		}
++		if !started {
++			if e.ID == afterID {
++				started = true
++			}
++			continue
++		}
++		if len(page) == limit {
++			// One more delivery exists beyond this page.
++			next = platform.EncodeCursor(page[len(page)-1].ID)
++			break
++		}
++		page = append(page, scrubbedOutboxCopy(e))
++	}
++	if !started {
++		return nil, "", platform.BadRequest("invalid_cursor", "cursor is not valid")
++	}
++	return page, next, nil
++}
++
++// RetryWebhookDelivery requeues one failed or dead-lettered
++// webhook delivery for the worker, atomically under the lock so
++// it can never race a worker claim into a double send. The exact
++// same event is redelivered: same entry, stable event id,
++// destination and payload snapshot (C06). Attempts restart for a
++// fresh bounded cycle — the partner fixed their endpoint, so a
++// transient blip should not dead-letter it again at once — and
++// ManualRetries records the operator intervention. Nothing is
++// sent here; the worker delivers (C03).
++//
++// A delivered delivery is refused, never sent again. A delivery
++// a worker currently holds (unexpired lease) is refused; one
++// whose lease expired is a crashed attempt and may be requeued.
++// A delivery that has not failed yet has nothing to retry.
++// Another tenant's delivery, and email entries, are
++// indistinguishable from missing (C02).
++func (s *Store) RetryWebhookDelivery(tenantID, id string, at time.Time) (*domain.OutboxEntry, error) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	e, ok := s.outbox[id]
++	if !ok || e.TenantID != tenantID || e.Kind != domain.OutboxWebhook {
++		return nil, platform.NotFound("webhook delivery")
++	}
++	switch e.Status {
++	case domain.OutboxDelivered:
++		return nil, platform.Conflict("delivery_already_delivered",
++			"webhook delivery was already delivered and will not be sent again")
++	case domain.OutboxProcessing:
++		if e.LeaseUntil.After(at) {
++			return nil, platform.Conflict("delivery_in_progress",
++				"webhook delivery is currently being attempted")
++		}
++	case domain.OutboxPending:
++		if e.Attempts == 0 {
++			return nil, platform.Conflict("delivery_not_failed",
++				"webhook delivery has not failed yet")
++		}
++	case domain.OutboxDeadLetter:
++		// Requeueable.
++	default:
++		return nil, platform.Conflict("delivery_not_retryable",
++			"webhook delivery cannot be retried")
++	}
++	if e.WebhookURL == "" || len(e.Payload) == 0 {
++		// The snapshot needed to redeliver the exact event is
++		// gone; inventing a new payload would break C06.
++		return nil, platform.Conflict("delivery_not_retryable",
++			"webhook delivery snapshot is no longer available")
++	}
++	e.Status = domain.OutboxPending
++	e.Attempts = 0
++	e.ManualRetries++
++	e.LastErrorCode = ""
++	e.NextAttemptAt = at
++	e.LeaseUntil = time.Time{}
++	e.UpdatedAt = at
++	return scrubbedOutboxCopy(e), nil
++}
+diff --git a/internal/storage/webhook_deliveries_test.go b/internal/storage/webhook_deliveries_test.go
+new file mode 100644
+index 0000000..dcc88ec
+--- /dev/null
++++ b/internal/storage/webhook_deliveries_test.go
+@@ -0,0 +1,72 @@
++package storage
++
++import (
++	"testing"
++	"time"
++
++	"example.com/fleetdesk/internal/domain"
++	"example.com/fleetdesk/internal/platform"
++)
++
++// Manual retry guards: a delivery a worker holds cannot be
++// requeued under it, an expired lease (crashed worker) can, and
++// a dead letter whose snapshot is gone is not retryable rather
++// than redelivering an invented payload.
++func TestRetryWebhookDeliveryGuards(t *testing.T) {
++	store := New()
++	now := time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC)
++	seed := func(e *domain.OutboxEntry) {
++		t.Helper()
++		e.TenantID = "ten_1"
++		e.Kind = domain.OutboxWebhook
++		e.EventType = "order.confirmed"
++		e.WebhookURL = "https://partner.example/hook"
++		e.Payload = []byte(`{"id":"evt_1"}`)
++		e.CreatedAt = now
++		if err := store.Commit(WriteSet{Outbox: []*domain.OutboxEntry{e}}); err != nil {
++			t.Fatal(err)
++		}
++	}
++	seed(&domain.OutboxEntry{ID: "out_held", Status: domain.OutboxProcessing,
++		Attempts: 1, LeaseUntil: now.Add(time.Minute)})
++	seed(&domain.OutboxEntry{ID: "out_crashed", Status: domain.OutboxProcessing,
++		Attempts: 1, LeaseUntil: now.Add(-time.Minute)})
++	dead := &domain.OutboxEntry{ID: "out_dead_no_snapshot", TenantID: "ten_1",
++		Kind: domain.OutboxWebhook, EventType: "order.confirmed",
++		Status: domain.OutboxDeadLetter, Attempts: 5, CreatedAt: now}
++	if err := store.Commit(WriteSet{Outbox: []*domain.OutboxEntry{dead}}); err != nil {
++		t.Fatal(err)
++	}
++
++	code := func(err error) string {
++		if err == nil {
++			return ""
++		}
++		return platform.AsProblem(err).Code
++	}
++	if _, err := store.RetryWebhookDelivery("ten_1", "out_held", now); code(err) != "delivery_in_progress" {
++		t.Fatalf("retry held delivery: %v", err)
++	}
++	got, err := store.RetryWebhookDelivery("ten_1", "out_crashed", now)
++	if err != nil {
++		t.Fatalf("retry crashed delivery: %v", err)
++	}
++	if got.Status != domain.OutboxPending || got.Attempts != 0 ||
++		got.ManualRetries != 1 || !got.NextAttemptAt.Equal(now) {
++		t.Fatalf("requeued delivery: %+v", got)
++	}
++	if got.WebhookURL != "" || got.Payload != nil {
++		t.Fatal("retry result leaks delivery snapshot")
++	}
++	// The stored entry keeps its snapshot for the worker.
++	stored, _ := store.OutboxByID("ten_1", "out_crashed")
++	if stored.WebhookURL == "" || len(stored.Payload) == 0 {
++		t.Fatal("stored snapshot lost on manual retry")
++	}
++	if _, err := store.RetryWebhookDelivery("ten_1", "out_dead_no_snapshot", now); code(err) != "delivery_not_retryable" {
++		t.Fatalf("retry snapshot-less dead letter: %v", err)
++	}
++	if _, err := store.RetryWebhookDelivery("ten_2", "out_crashed", now); code(err) != "not_found" {
++		t.Fatalf("cross-tenant retry: %v", err)
++	}
++}
