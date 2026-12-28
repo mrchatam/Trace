@@ -371,6 +371,8 @@ func cmdDecisions(root string, args []string) int {
 			return cmdDecisionRetire(root, args[1:])
 		case "relayer":
 			return cmdDecisionRelayer(root, args[1:])
+		case "rescope":
+			return cmdDecisionRescope(root, args[1:])
 		case "relate":
 			return cmdDecisionRelate(root, args[1:])
 		case "unrelate":
@@ -864,6 +866,71 @@ func cmdDecisionRetype(root string, args []string) int {
 		fmt.Printf("{\"ok\":true,\"from\":%q,\"from_kind\":%q,\"to_kind\":%q,\"to\":%q}\n", fs.Arg(0), fs.Arg(1), fs.Arg(2), fs.Arg(3))
 	} else {
 		fmt.Printf("%s %s->%s %s\n", fs.Arg(0), fs.Arg(1), fs.Arg(2), fs.Arg(3))
+	}
+	return exitOK
+}
+
+// cmdDecisionRescope implements
+// `trace decisions rescope <ref> --applies-to <glob>… --why …` and
+// the rename bulk form `--from-prefix a/ --to-prefix b/ --why …`:
+// scopes move, rule/why/authority preserved (audited
+// decision.rescoped). User-authority decisions rescope only by user.
+func cmdDecisionRescope(root string, args []string) int {
+	fs := flag.NewFlagSet("decisions rescope", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	fromPrefix := fs.String("from-prefix", "", "bulk rename: old applies_to path prefix")
+	toPrefix := fs.String("to-prefix", "", "bulk rename: new applies_to path prefix")
+	why := fs.String("why", "", "why the move (required, audited)")
+	by := fs.String("by", "", "claimed actor")
+	asJSON := fs.Bool("json", false, "JSON output")
+	var appliesTo stringListFlag
+	fs.Var(&appliesTo, "applies-to", "new path glob this decision governs (repeatable)")
+	args = flagsFirst(args, map[string]bool{"from-prefix": true, "to-prefix": true, "why": true, "by": true, "applies-to": true})
+	if err := fs.Parse(args); err != nil {
+		return exitUsage
+	}
+	bulk := *fromPrefix != "" || *toPrefix != ""
+	if bulk && (fs.NArg() != 0 || len(appliesTo) > 0) {
+		fmt.Fprintf(os.Stderr, "usage: trace decisions rescope --from-prefix <old/> --to-prefix <new/> --why \"…\" [--by <actor>] [--json]\n")
+		return exitUsage
+	}
+	if !bulk && fs.NArg() != 1 {
+		fmt.Fprintf(os.Stderr, "usage: trace decisions rescope <decision-ref> --applies-to <glob>… --why \"…\" [--by <actor>] [--json]\n")
+		return exitUsage
+	}
+	st, svc, code := openGovernance(root, "decisions")
+	if st == nil {
+		return code
+	}
+	defer st.Close()
+	ctx := userCtx(root)
+	var results []domain.RescopeResult
+	var err error
+	if bulk {
+		results, err = svc.RescopePrefix(ctx, *fromPrefix, *toPrefix, *by, *why)
+	} else {
+		var one domain.RescopeResult
+		one, err = svc.RescopeDecision(ctx, fs.Arg(0), appliesTo, *by, *why)
+		results = []domain.RescopeResult{one}
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "decisions rescope: %v\n", err)
+		return exitFail
+	}
+	if *asJSON {
+		if err := json.NewEncoder(os.Stdout).Encode(map[string]any{"ok": true, "rescoped": results}); err != nil {
+			fmt.Fprintf(os.Stderr, "decisions rescope: %v\n", err)
+			return exitFail
+		}
+		return exitOK
+	}
+	for _, r := range results {
+		label := r.Decision.ShortID
+		if label == "" {
+			label = r.Decision.ID
+		}
+		fmt.Printf("%s %s: applies_to %s -> %s\n", label, r.Decision.Title,
+			strings.Join(r.OldScopes, ", "), strings.Join(r.NewScopes, ", "))
 	}
 	return exitOK
 }

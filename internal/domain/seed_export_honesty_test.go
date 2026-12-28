@@ -55,13 +55,11 @@ func TestSeedDocumentHonestyOrphanDiscovery(t *testing.T) {
 			{Rel: domain.RelGoalHasTaskEvent, From: "g1", To: "t1"},
 		},
 	}
+	// Benchmark point 6: task links are not required — the
+	// task-optional flow never creates them.
 	violations := domain.CollectSeedDocumentHonestyViolations(doc)
-	if len(violations) != 1 {
-		t.Fatalf("want 1 violation got %d: %+v", len(violations), violations)
-	}
-	if !strings.Contains(violations[0].Message, "disc-1") ||
-		!strings.Contains(violations[0].Message, "discovery_mentions_task") {
-		t.Fatalf("unexpected message: %q", violations[0].Message)
+	if len(violations) != 0 {
+		t.Fatalf("want 0 violations (task links not required) got %d: %+v", len(violations), violations)
 	}
 }
 
@@ -78,12 +76,8 @@ func TestSeedDocumentHonestyOrphanDecision(t *testing.T) {
 		},
 	}
 	violations := domain.CollectSeedDocumentHonestyViolations(doc)
-	if len(violations) != 1 {
-		t.Fatalf("want 1 violation got %d: %+v", len(violations), violations)
-	}
-	if !strings.Contains(violations[0].Message, "dec-1") ||
-		!strings.Contains(violations[0].Message, "decision_affects_task") {
-		t.Fatalf("unexpected message: %q", violations[0].Message)
+	if len(violations) != 0 {
+		t.Fatalf("want 0 violations (task links not required) got %d: %+v", len(violations), violations)
 	}
 }
 

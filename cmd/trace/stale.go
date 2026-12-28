@@ -57,7 +57,15 @@ func cmdStale(root string, args []string) int {
 			rep.Scanned["accepted_decisions"], rep.Scanned["assumptions"], rep.Scanned["dependencies"], rep.Note)
 		return exitOK
 	}
-	for _, f := range rep.Findings {
+	// Counts first, top findings capped (benchmark point 5);
+	// --json carries the complete ranked list.
+	fmt.Println(rep.Summary)
+	const maxShown = 20
+	for i, f := range rep.Findings {
+		if i >= maxShown {
+			fmt.Printf("…and %d more finding(s); full list: trace stale --json\n", len(rep.Findings)-maxShown)
+			break
+		}
 		fmt.Printf("[%s %d] %s\n  evidence: %s\n  remedy: %s\n",
 			f.Severity, f.Score, f.Summary, strings.Join(f.Evidence, "; "), f.Remedy)
 	}

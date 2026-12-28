@@ -171,6 +171,7 @@ func Evaluate(ctx context.Context, st *store.Store, in Input) (Result, error) {
 	// (needs_review) governance and on pending proposals targeting
 	// governing decisions (edit/done).
 	svc := domain.New(st)
+	var rawWarnings []string
 	seenRule := map[string]bool{}
 	seenPending := map[string]bool{}
 	collect := func(rr domain.RulesResult) {
@@ -217,7 +218,7 @@ func Evaluate(ctx context.Context, st *store.Store, in Input) (Result, error) {
 					decisionLabel(p), decisionLabel(p), decisionLabel(p), p.DecidedBy),
 			})
 		}
-		res.Warnings = append(res.Warnings, rr.Warnings...)
+		rawWarnings = append(rawWarnings, rr.Warnings...)
 	}
 	if in.TaskID != "" {
 		if rr, err := svc.RulesFor(ctx, "", in.TaskID); err == nil {
@@ -232,6 +233,44 @@ func Evaluate(ctx context.Context, st *store.Store, in Input) (Result, error) {
 			return Result{}, fmt.Errorf("gate: rules for %q: %w", path, err)
 		}
 		collect(rr)
+	}
+
+	// Warnings once, scoped to the union governing set (benchmark
+	// point 5): per-path packets repeat the same provisional /
+	// needs_review lines and one conflict summary per path — dedupe
+	// exact lines and collapse conflict summaries into a single
+	// count over the union of governing decisions.
+	{
+		seen := map[string]bool{}
+		conflictSummary := false
+		conflictExample := ""
+		for _, w := range rawWarnings {
+			if strings.Contains(w, "possible-conflict pair") || strings.Contains(w, "possible conflict:") {
+				conflictSummary = true
+				if conflictExample == "" && strings.Contains(w, "possible conflict:") {
+					conflictExample = w
+				}
+				continue
+			}
+			if seen[w] {
+				continue
+			}
+			seen[w] = true
+			res.Warnings = append(res.Warnings, w)
+		}
+		if conflictSummary && len(res.Rules) > 0 {
+			ids := make([]string, 0, len(res.Rules))
+			for _, r := range res.Rules {
+				ids = append(ids, r.ID)
+			}
+			if n, err := svc.ConflictPairCount(ids); err == nil && n > 0 {
+				if conflictExample != "" && n > 1 {
+					res.Warnings = append(res.Warnings, conflictExample)
+				}
+				res.Warnings = append(res.Warnings, fmt.Sprintf(
+					"%d possible-conflict pairs among governing decisions (same layer, overlapping scopes, no relation); list them with `trace decisions conflicts`, record refines/depends_on relations for pairs that compose", n))
+			}
+		}
 	}
 
 	// Concurrent-actor presence (#139/#140): warn (never block)

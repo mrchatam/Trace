@@ -86,6 +86,9 @@ type StaleFinding struct {
 
 // StaleReport is the full staleness result.
 type StaleReport struct {
+	// Summary is the counts-first headline (benchmark point 5):
+	// readers see scale/severity before the finding list.
+	Summary      string         `json:"summary"`
 	Findings     []StaleFinding `json:"findings"`
 	Count        int            `json:"count"`
 	Scanned      map[string]int `json:"scanned"`
@@ -443,6 +446,35 @@ func (s *Service) Staleness(ctx context.Context, opts StaleOptions) (StaleReport
 		}
 		observedBy[o.DecisionID][filepath.ToSlash(o.Path)] = true
 	}
+	scopes, err := s.store.ListDecisionScopes()
+	if err != nil {
+		return StaleReport{}, err
+	}
+	scopesBy := map[string][]string{}
+	for _, sc := range scopes {
+		scopesBy[sc.DecisionID] = append(scopesBy[sc.DecisionID], sc.Pattern)
+	}
+	// governsChanged: observed evidence counts only for paths the
+	// decision still governs (its current applies_to). A decision
+	// rescoped away from a path is not stale because that path
+	// moved; scopeless (ancestor-inherited) decisions keep all
+	// observed evidence.
+	governsChanged := func(decisionID string, changed []string) []string {
+		pats := scopesBy[decisionID]
+		if len(pats) == 0 {
+			return changed
+		}
+		var out []string
+		for _, path := range changed {
+			for _, pat := range pats {
+				if store.MatchPathGlob(pat, path) {
+					out = append(out, path)
+					break
+				}
+			}
+		}
+		return out
+	}
 
 	var findings []StaleFinding
 	scannedDecisions := 0
@@ -459,6 +491,7 @@ func (s *Service) Staleness(ctx context.Context, opts StaleOptions) (StaleReport
 		score := 0
 		if gitOK && len(observedBy[d.ID]) > 0 {
 			changed, n := changedSince(commits, base, observedBy[d.ID])
+			changed = governsChanged(d.ID, changed)
 			if len(changed) > 0 {
 				f.Reasons = append(f.Reasons, "observed_files_changed")
 				f.ChangedTotal, f.Commits = len(changed), n
@@ -484,6 +517,13 @@ func (s *Service) Staleness(ctx context.Context, opts StaleOptions) (StaleReport
 		}
 		if len(f.Reasons) == 0 {
 			continue
+		}
+		// Observed-files-changed alone is weak evidence (normal
+		// work touches governed files; benchmark v2 flagged 32/32
+		// accepted decisions, 31 high): cap it below high unless
+		// dependency drift corroborates.
+		if len(f.DependencyDrift) == 0 && score > 59 {
+			score = 59
 		}
 		f.Score = min(score, 100)
 		f.Severity = staleSeverity(f.Score)
@@ -584,7 +624,14 @@ func (s *Service) Staleness(ctx context.Context, opts StaleOptions) (StaleReport
 	if !gitOK {
 		note = "git history unavailable at project root (not a work tree or no commits): only dependency-version and assumption-age evidence checked; " + note
 	}
+	sev := map[string]int{}
+	for _, f := range findings {
+		sev[f.Severity]++
+	}
+	summary := fmt.Sprintf("%d staleness finding(s) (%d high, %d medium, %d low) across %d accepted decision(s) and %d assumption(s) scanned; observed-file changes alone never rate high — dependency drift does",
+		len(findings), sev["high"], sev["medium"], sev["low"], scannedDecisions, scannedAssumptions)
 	return StaleReport{
+		Summary:  summary,
 		Findings: findings, Count: len(findings),
 		Scanned: map[string]int{
 			"accepted_decisions": scannedDecisions,

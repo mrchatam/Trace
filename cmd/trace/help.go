@@ -76,8 +76,10 @@ Commands:
                         flight-recorder events are included (--no-events opts out).
                         After seed import, clone tasks are PENDING until the clone
                         operator transitions them.
-                        --strict validates export honesty (export gate per active
-                        task, or --task only). --enforce requires --strict; exit 1 and
+                        --strict validates export honesty (thin-graph check +
+                        export gate per active task, or --task only; task links
+                        are not required — task-optional stores export clean).
+                        --enforce requires --strict; exit 1 and
                         no write on violation. --strict alone warns on stderr, exit 0.
                         Without --strict, thin graphs (discoveries=0 decisions=0) still
                         emit a stderr warn (write-before-export nudge); exit stays 0.
@@ -215,11 +217,18 @@ Commands:
   decisions relayer <id> --layer N [--parent <ref>|-] --why "…" [--by <actor>]
                         Move a mis-filed decision to another layer/parent;
                         audited (decision.relayered), rule untouched
+  decisions rescope <id> --applies-to <glob>… --why "…" [--by <actor>]
+                        Move applies_to scopes in place (rename): rule,
+                        why and authority preserved, audited. Bulk:
+                        decisions rescope --from-prefix a/ --to-prefix b/
+                        --why "…" moves every matching scope atomically.
+                        User-authority decisions rescope only by the user.
   decisions relate <from> <kind> <to> [--why "…"] [--by <actor>]
                         Record refines|constrains|depends_on|conflicts_with
                         between existing decisions. Compose pairs use
-                        refines/depends_on; constrains means true
-                        governance (expands rules packets).
+                        refines/depends_on (agents may record those from
+                        their own decision to a user decision); constrains
+                        means true governance (expands rules packets).
   decisions unrelate <from> <kind> <to> [--why "…"] [--by <actor>]
                         Remove a relation (audited)
   decisions retype <from> <old> <new> <to> --why "…" [--by <actor>]

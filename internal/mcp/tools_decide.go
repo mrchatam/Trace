@@ -12,16 +12,16 @@ import (
 )
 
 // DecideInput: trace_decide actions decide|supersede|retire|
-// relayer|reconfirm|relate|unrelate|retype|tree (Phase 4 slim;
+// relayer|rescope|reconfirm|relate|unrelate|retype|tree (Phase 4 slim;
 // propose/accept/reject moved to trace_propose, stale to
 // trace_why, sessions/claims to the CLI).
 type DecideInput struct {
 	Project    string          `json:"project,omitempty" jsonschema:"project root override"`
-	Action     string          `json:"action" jsonschema:"decide|supersede|retire|relayer|reconfirm|relate|unrelate|retype|tree"`
+	Action     string          `json:"action" jsonschema:"decide|supersede|retire|relayer|rescope|reconfirm|relate|unrelate|retype|tree"`
 	DecisionID string          `json:"decision_id,omitempty" jsonschema:"target decision ref"`
 	Title      string          `json:"title,omitempty" jsonschema:"decision/successor title"`
 	Rule       string          `json:"rule,omitempty" jsonschema:"enforceable rule statement"`
-	Why        string          `json:"why,omitempty" jsonschema:"rationale (required: supersede/retire/relayer)"`
+	Why        string          `json:"why,omitempty" jsonschema:"rationale (required: supersede/retire/relayer/rescope)"`
 	Trigger    string          `json:"trigger,omitempty" jsonschema:"change trigger"`
 	ParentID   string          `json:"parent_id,omitempty" jsonschema:"parent decision ref"`
 	Relations  []RelationInput `json:"relations,omitempty" jsonschema:"typed edges [{kind,to_id}]"`
@@ -150,6 +150,14 @@ func (s *Server) toolDecide(ctx context.Context, _ *sdkmcp.CallToolRequest, in D
 			return nil, nil, wrapToolErr("trace_decide", err)
 		}
 		out = map[string]any{"ok": true, "decision": v}
+	case "rescope":
+		// Single-decision scope move (rename); bulk prefix rescope
+		// is CLI-only (trace decisions rescope --from-prefix …).
+		r, err := svc.RescopeDecision(ctx, in.DecisionID, in.AppliesTo, in.Actor, in.Why)
+		if err != nil {
+			return nil, nil, wrapToolErr("trace_decide", err)
+		}
+		out = map[string]any{"ok": true, "decision": r.Decision, "old_scopes": r.OldScopes, "new_scopes": r.NewScopes}
 	case "relate", "unrelate", "retype":
 		if len(in.Relations) != 1 {
 			return nil, nil, fmt.Errorf("trace_decide: action=%s requires exactly one relations entry {kind,to_id}", in.Action)

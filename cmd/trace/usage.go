@@ -211,7 +211,7 @@ always-on core rules block for AGENTS.md. --budget (chars, or Nt for
 keeping layer-0/user-authority/needs_review; dropped[] explains each
 trim and sufficiency signals full|sufficient|partial|over_budget_core.`,
 	"decisions": `usage: trace decisions [--json]
-       trace decisions reconfirm|retire|relayer|relate|unrelate|retype|conflicts …
+       trace decisions reconfirm|retire|relayer|rescope|relate|unrelate|retype|conflicts …
        trace decisions export-files <dir> [--json]
        trace decisions import-files <dir> [--dry-run] [--by <actor>] [--json]
 Decision skeleton tree by layer; reconfirm clears needs_review.
@@ -224,11 +224,19 @@ needs_review. User-authority decisions retire only by the user.`,
 	"decisions relayer": `usage: trace decisions relayer <ref> --layer N [--parent <ref>|-]
          --why <text> [--by <actor>] [--json]
 Move a mis-filed decision to another layer/parent (audited).`,
+	"decisions rescope": `usage: trace decisions rescope <ref> --applies-to <glob>…
+         --why <text> [--by <actor>] [--json]
+       trace decisions rescope --from-prefix <old/> --to-prefix <new/>
+         --why <text> [--by <actor>] [--json]
+Move applies_to scopes in place (package rename): rule/why/authority
+preserved, audited decision.rescoped. Bulk form is atomic; any
+user-authority match requires the user actor.`,
 	"decisions relate": `usage: trace decisions relate <from-ref> <kind> <to-ref>
          [--why <text>] [--by <actor>] [--json]
 Record refines|constrains|depends_on|conflicts_with|supersedes
-between existing decisions. Compose: refines/depends_on; constrains
-= true governance (expands rules packets).`,
+between existing decisions. Compose: refines/depends_on (agents may
+record those from their own decision to a user decision);
+constrains = true governance (expands rules packets).`,
 	"decisions unrelate": `usage: trace decisions unrelate <from-ref> <kind> <to-ref>
          [--why <text>] [--by <actor>] [--json]
 Remove a relation between decisions (audited).`,

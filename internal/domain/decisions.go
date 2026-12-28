@@ -38,6 +38,7 @@ const (
 	EventDecisionReconfirm  = "decision.reconfirmed"
 	EventDecisionRetired    = "decision.retired"
 	EventDecisionRelayered  = "decision.relayered"
+	EventDecisionRescoped   = "decision.rescoped"
 )
 
 // ErrAuthority is returned when an actor tries to change a decision above
@@ -1342,11 +1343,13 @@ func (s *Service) RulesForBudget(ctx context.Context, path, taskID string, budge
 	if err != nil {
 		return RulesResult{}, err
 	}
-	if len(conflicts) <= 3 {
+	// Scoped to this path's governing set, capped (benchmark point
+	// 5): one pair in full as the example, the rest as a count.
+	if len(conflicts) == 1 {
 		res.Warnings = append(res.Warnings, conflicts...)
-	} else {
-		res.Warnings = append(res.Warnings, fmt.Sprintf(
-			"%d possible-conflict pairs among governing decisions (same layer, overlapping scopes, no relation); list them with `trace decisions conflicts`, record relations for pairs that compose", len(conflicts)))
+	} else if len(conflicts) > 1 {
+		res.Warnings = append(res.Warnings, conflicts[0], fmt.Sprintf(
+			"%d possible-conflict pairs among governing decisions (same layer, overlapping scopes, no relation); list them with `trace decisions conflicts`, record refines/depends_on relations for pairs that compose", len(conflicts)))
 	}
 	if budgetChars > 0 {
 		if err := s.applyRulesBudget(&res, budgetChars); err != nil {
