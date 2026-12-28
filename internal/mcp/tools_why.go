@@ -23,7 +23,7 @@ func (s *Server) toolWhy(ctx context.Context, _ *sdkmcp.CallToolRequest, in WhyI
 	if strings.TrimSpace(in.EntityType) == "" || strings.TrimSpace(in.ID) == "" {
 		return nil, nil, fmt.Errorf("trace_why: entity_type and id are required")
 	}
-	abs, st, err := s.openStore(in.Project)
+	abs, st, err := s.openStoreReadOnly(in.Project)
 	if err != nil {
 		return nil, nil, err
 	}

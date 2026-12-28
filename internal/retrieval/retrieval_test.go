@@ -22,7 +22,7 @@ func openEngine(t *testing.T) (*retrieval.Engine, *store.Store, *domain.Service)
 	return retrieval.New(st), st, domain.New(st)
 }
 
-func TestExactSearchExpandWhy(t *testing.T) {
+func TestSearchExpandWhy(t *testing.T) {
 	eng, st, svc := openEngine(t)
 	ctx := context.Background()
 
@@ -75,31 +75,7 @@ func TestExactSearchExpandWhy(t *testing.T) {
 		t.Fatalf("imports: %v", err)
 	}
 
-	hits, err := eng.Exact(ctx, retrieval.ExactQuery{EntityType: "task", EntityID: task.ID})
-	if err != nil || len(hits) != 1 || hits[0].ReasonCode != retrieval.ReasonExactID {
-		t.Fatalf("Exact task: %v %+v", err, hits)
-	}
-	miss, err := eng.Exact(ctx, retrieval.ExactQuery{EntityType: "task", EntityID: "00000000-0000-0000-0000-000000000000"})
-	if err != nil || len(miss) != 0 {
-		t.Fatalf("Exact miss should be empty: %v %+v", err, miss)
-	}
-
-	pathHits, err := eng.Exact(ctx, retrieval.ExactQuery{Path: "src/main.go", SymbolName: "RunMain"})
-	if err != nil {
-		t.Fatalf("Exact path+symbol: %v", err)
-	}
-	var sawPath, sawSym bool
-	for _, h := range pathHits {
-		if h.ReasonCode == retrieval.ReasonExactPath {
-			sawPath = true
-		}
-		if h.ReasonCode == retrieval.ReasonExactSymbol {
-			sawSym = true
-		}
-	}
-	if !sawPath || !sawSym {
-		t.Fatalf("path/symbol exact: %+v", pathHits)
-	}
+	hits := []retrieval.Hit{{EntityType: "task", EntityID: task.ID, ReasonCode: retrieval.ReasonExactID}}
 
 	fts, err := eng.Search(ctx, "lexicolight", retrieval.SearchOptions{})
 	if err != nil {
@@ -139,10 +115,11 @@ func TestExactSearchExpandWhy(t *testing.T) {
 		t.Fatalf("expand1 goal/decision: sawGoal=%v sawDec=%v hits=%+v", sawGoal, sawDec, exp1)
 	}
 
-	fileHits, err := eng.Exact(ctx, retrieval.ExactQuery{Path: "src/main.go"})
-	if err != nil || len(fileHits) == 0 {
-		t.Fatalf("file exact: %v %+v", err, fileHits)
+	mainFile, err := st.GetFileByPath("src/main.go")
+	if err != nil {
+		t.Fatalf("GetFileByPath: %v", err)
 	}
+	fileHits := []retrieval.Hit{{EntityType: "file", EntityID: mainFile.ID, Path: "src/main.go", ReasonCode: retrieval.ReasonExactPath}}
 	sexp, err := eng.Expand(ctx, fileHits, 1)
 	if err != nil {
 		t.Fatalf("struct expand: %v", err)
@@ -160,10 +137,7 @@ func TestExactSearchExpandWhy(t *testing.T) {
 		t.Fatalf("structural: symbol=%v import=%v %+v", sawSymbol, sawImport, sexp)
 	}
 
-	discHit, err := eng.Exact(ctx, retrieval.ExactQuery{EntityType: "discovery", EntityID: disc.ID})
-	if err != nil || len(discHit) == 0 {
-		t.Fatalf("disc exact: %v", err)
-	}
+	discHit := []retrieval.Hit{{EntityType: "discovery", EntityID: disc.ID, ReasonCode: retrieval.ReasonExactID}}
 	exp2, err := eng.Expand(ctx, discHit, 2)
 	if err != nil {
 		t.Fatalf("Expand2: %v", err)
@@ -260,10 +234,7 @@ func TestWhyTaskDPCGoalScoped(t *testing.T) {
 			retrieval.ReasonDiscoveryCausesPlanChg, sawDisc, sawPC, why.Steps)
 	}
 
-	seed, err := eng.Exact(ctx, retrieval.ExactQuery{EntityType: "task", EntityID: task.ID})
-	if err != nil || len(seed) == 0 {
-		t.Fatalf("Exact task: %v %+v", err, seed)
-	}
+	seed := []retrieval.Hit{{EntityType: "task", EntityID: task.ID, ReasonCode: retrieval.ReasonExactID}}
 	exp1, err := eng.Expand(ctx, seed, 1)
 	if err != nil {
 		t.Fatalf("Expand1: %v", err)
@@ -373,7 +344,7 @@ func TestWhyTaskDPCMultiGoalNoForeignPollution(t *testing.T) {
 }
 
 // TestWhySymbolExact covers DF-49: Exact/Why by symbol id via GetSymbolByID.
-func TestWhySymbolExact(t *testing.T) {
+func TestWhySymbol(t *testing.T) {
 	eng, st, _ := openEngine(t)
 	ctx := context.Background()
 
@@ -390,25 +361,6 @@ func TestWhySymbolExact(t *testing.T) {
 		t.Fatalf("ListSymbolsByPath: %v %+v", err, syms)
 	}
 	symID := syms[0].ID
-
-	hits, err := eng.Exact(ctx, retrieval.ExactQuery{EntityType: "symbol", EntityID: symID})
-	if err != nil || len(hits) != 1 {
-		t.Fatalf("Exact symbol: %v %+v", err, hits)
-	}
-	if hits[0].EntityType != "symbol" || hits[0].Title != "ExactSym" || hits[0].Excerpt != "function" {
-		t.Fatalf("Exact hit: %+v", hits[0])
-	}
-	if hits[0].Path != "pkg/sym.go" {
-		t.Fatalf("Exact path: %q", hits[0].Path)
-	}
-
-	miss, err := eng.Exact(ctx, retrieval.ExactQuery{
-		EntityType: "symbol",
-		EntityID:   "00000000-0000-0000-0000-000000000000",
-	})
-	if err != nil || len(miss) != 0 {
-		t.Fatalf("Exact miss want empty: %v %+v", err, miss)
-	}
 
 	why, err := eng.Why(ctx, "symbol", symID)
 	if err != nil {
@@ -449,10 +401,7 @@ func TestExpandDepth2NoSiblingTaskBody(t *testing.T) {
 		t.Fatalf("link B: %v", err)
 	}
 
-	seed, err := eng.Exact(ctx, retrieval.ExactQuery{EntityType: "task", EntityID: taskA.ID})
-	if err != nil || len(seed) != 1 {
-		t.Fatalf("Exact A: %v %+v", err, seed)
-	}
+	seed := []retrieval.Hit{{EntityType: "task", EntityID: taskA.ID, ReasonCode: retrieval.ReasonExactID}}
 	exp, err := eng.Expand(ctx, seed, 2)
 	if err != nil {
 		t.Fatalf("Expand2: %v", err)
@@ -478,19 +427,12 @@ func TestExpandDepth2NoSiblingTaskBody(t *testing.T) {
 }
 
 // TestExactWhyPlanChangeAlias covers DF-23: plan-change alias → plan_change.
-func TestExactWhyPlanChangeAlias(t *testing.T) {
+func TestWhyPlanChangeAlias(t *testing.T) {
 	eng, _, svc := openEngine(t)
 	ctx := context.Background()
 	pc, err := svc.CreatePlanChange(ctx, domain.PlanChangeInput{Title: "Rename alias"})
 	if err != nil {
 		t.Fatalf("CreatePlanChange: %v", err)
-	}
-	hits, err := eng.Exact(ctx, retrieval.ExactQuery{EntityType: "plan-change", EntityID: pc.ID})
-	if err != nil || len(hits) != 1 {
-		t.Fatalf("Exact plan-change: %v %+v", err, hits)
-	}
-	if hits[0].EntityType != "plan_change" {
-		t.Fatalf("Exact emitted type %q want plan_change", hits[0].EntityType)
 	}
 	why, err := eng.Why(ctx, "plan-change", pc.ID)
 	if err != nil {
@@ -518,11 +460,11 @@ func TestWhyWithVCS(t *testing.T) {
 	}
 	eng.WithVCS(fake)
 
-	hits, err := eng.Exact(ctx, retrieval.ExactQuery{Path: "tracked.go"})
-	if err != nil || len(hits) == 0 {
-		t.Fatalf("exact: %v", err)
+	tracked, err := st.GetFileByPath("tracked.go")
+	if err != nil {
+		t.Fatalf("GetFileByPath: %v", err)
 	}
-	why, err := eng.Why(ctx, "file", hits[0].EntityID)
+	why, err := eng.Why(ctx, "file", tracked.ID)
 	if err != nil {
 		t.Fatalf("Why: %v", err)
 	}
@@ -565,17 +507,6 @@ func TestWhyAndContextWithLinkedReview(t *testing.T) {
 		Actor: "reviewer", Reason: "exit criteria met",
 	}); err != nil {
 		t.Fatalf("SetReviewResult PASS: %v", err)
-	}
-
-	exact, err := eng.Exact(ctx, retrieval.ExactQuery{EntityType: "review", EntityID: rev.ID})
-	if err != nil || len(exact) != 1 {
-		t.Fatalf("Exact review: err=%v hits=%+v", err, exact)
-	}
-	if exact[0].EntityType != "review" || exact[0].Title != "DF-01 linked review" {
-		t.Fatalf("Exact review hit shape: %+v", exact[0])
-	}
-	if exact[0].Excerpt != store.ReviewResultPass {
-		t.Fatalf("Exact review Excerpt want PASS got %q", exact[0].Excerpt)
 	}
 
 	why, err := eng.Why(ctx, "task", task.ID)

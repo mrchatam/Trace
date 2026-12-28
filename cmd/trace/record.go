@@ -121,7 +121,7 @@ func cmdTimeline(root string, args []string) int {
 		fmt.Fprintf(os.Stderr, "timeline: %v\n", err)
 		return exitFail
 	}
-	st, err := store.Open(abs)
+	st, err := openReadStore(abs)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "timeline: %v\n", err)
 		return exitFail

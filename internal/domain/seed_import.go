@@ -435,11 +435,9 @@ func (s *Service) ImportSeedDecision(ctx context.Context, in SeedEntity) (store.
 	if lifecycle == "" {
 		lifecycle = store.LifecycleAccepted
 	}
-	// Injection quarantine (#127): high-risk imported accepted
-	// decisions become proposals until a user explicitly accepts.
-	if lifecycle == store.LifecycleAccepted && ScreenInjection(in.Title+"\n"+in.Rule+"\n"+in.Body).Level == "high" {
-		lifecycle = store.LifecycleProposed
-	}
+	// Injection screening is advisory only (Phase 3): imported
+	// decisions keep their lifecycle; suspicious text surfaces as a
+	// warning on the decision view, never a silent downgrade.
 	switch lifecycle {
 	case store.LifecycleProposed, store.LifecycleAccepted, store.LifecycleSuperseded, store.LifecycleRejected, store.LifecycleRetired:
 	default:

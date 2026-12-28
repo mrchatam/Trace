@@ -22,8 +22,6 @@ const (
 	DefaultTokenBudget = 4096
 	DefaultMaxItems    = 32
 	MaxCandidateHits   = 64
-
-	maxIndexHonestyStalePaths = 8
 )
 
 // Provenance is optional status/source metadata on a packet item.
@@ -60,24 +58,6 @@ type Budget struct {
 	Truncated        bool `json:"truncated"`
 }
 
-// IndexHonesty reports emission-time index vs disk drift for file items in the
-// pre-trim honesty universe. Omit when there are no stale paths (prefer false-fresh on errors).
-type IndexHonesty struct {
-	StalePaths     []string `json:"stale_paths"`
-	StaleTotal     int      `json:"stale_total"`
-	StaleTruncated bool     `json:"stale_truncated"`
-	Notice         string   `json:"notice,omitempty"`
-}
-
-// GraphSyncHonesty reports when the symbol/file graph was indexed at a commit
-// older than git HEAD. Separate from disk-hash IndexHonesty.
-type GraphSyncHonesty struct {
-	StaleCommit       bool   `json:"stale_commit"`
-	Head              string `json:"head,omitempty"`
-	LastIndexedCommit string `json:"last_indexed_commit,omitempty"`
-	Notice            string `json:"notice,omitempty"`
-}
-
 // WhyTraceStep is an optional Why summary pointer in a packet.
 type WhyTraceStep struct {
 	EntityType     string `json:"entity_type"`
@@ -96,15 +76,13 @@ type IntentSummary struct {
 
 // Packet is the progressive context packet (JSON canonical).
 type Packet struct {
-	SchemaVersion    string            `json:"schema_version"`
-	Layer            int               `json:"layer"` // highest included layer (0..3)
-	TaskID           string            `json:"task_id"`
-	GeneratedAt      time.Time         `json:"generated_at"`
-	Budget           Budget            `json:"budget"`
-	Warnings         []string          `json:"warnings,omitempty"`
-	IntentSummary    *IntentSummary    `json:"intent_summary,omitempty"`
-	IndexHonesty     *IndexHonesty     `json:"index_honesty,omitempty"`
-	GraphSyncHonesty *GraphSyncHonesty `json:"graph_sync_honesty,omitempty"`
+	SchemaVersion string         `json:"schema_version"`
+	Layer         int            `json:"layer"` // highest included layer (0..3)
+	TaskID        string         `json:"task_id"`
+	GeneratedAt   time.Time      `json:"generated_at"`
+	Budget        Budget         `json:"budget"`
+	Warnings      []string       `json:"warnings,omitempty"`
+	IntentSummary *IntentSummary `json:"intent_summary,omitempty"`
 	// Rules are the governing accepted decisions for this task,
 	// ancestors first — read before Items. PendingProposals would
 	// change a governing decision; current rules still bind.
@@ -165,26 +143,6 @@ func RenderMarkdown(p Packet) string {
 		b.WriteString(" candidates_capped=true")
 	}
 	b.WriteString("\n")
-	if p.IndexHonesty != nil && len(p.IndexHonesty.StalePaths) > 0 {
-		fmt.Fprintf(&b, "- index_honesty: indexed view may lag disk for")
-		for i, path := range p.IndexHonesty.StalePaths {
-			if i > 0 {
-				b.WriteString(",")
-			}
-			fmt.Fprintf(&b, " `%s`", path)
-		}
-		if p.IndexHonesty.StaleTruncated {
-			fmt.Fprintf(&b, " stale_total=%d", p.IndexHonesty.StaleTotal)
-		}
-		b.WriteString(" — reindex or Read live\n")
-	}
-	if p.GraphSyncHonesty != nil && p.GraphSyncHonesty.StaleCommit {
-		fmt.Fprintf(&b, "- graph_sync_honesty: %s (HEAD `%s`", p.GraphSyncHonesty.Notice, p.GraphSyncHonesty.Head)
-		if p.GraphSyncHonesty.LastIndexedCommit != "" {
-			fmt.Fprintf(&b, ", indexed at `%s`", p.GraphSyncHonesty.LastIndexedCommit)
-		}
-		b.WriteString(")\n")
-	}
 	b.WriteString("\n")
 
 	if len(p.Rules) > 0 {

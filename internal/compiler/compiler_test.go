@@ -2,12 +2,8 @@ package compiler_test
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -1061,140 +1057,6 @@ func TestCandidateCapSetsTruncated(t *testing.T) {
 	md := pkt.Markdown()
 	if !strings.Contains(md, "candidates_capped=true") {
 		t.Fatalf("markdown missing candidates_capped=true:\n%s", md)
-	}
-}
-
-func TestIndexStaleBanner(t *testing.T) {
-	root := t.TempDir()
-	st, err := store.Open(root)
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
-	svc := domain.New(st)
-	c := compiler.New(st).WithRetrieval(retrieval.New(st))
-	ctx := context.Background()
-
-	const token = "stalebannerxyz"
-	// Title must be a single FTS token present in file paths (AND of multi-word titles
-	// would require every token on the file doc).
-	task, err := svc.CreateTask(ctx, domain.TaskInput{Title: token})
-	if err != nil {
-		t.Fatalf("task: %v", err)
-	}
-
-	writeIndexed := func(rel, body string) store.FileRecord {
-		t.Helper()
-		abs := filepath.Join(root, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
-			t.Fatalf("mkdir: %v", err)
-		}
-		if err := os.WriteFile(abs, []byte(body), 0o644); err != nil {
-			t.Fatalf("write: %v", err)
-		}
-		sum := sha256.Sum256([]byte(body))
-		rec, err := st.UpsertFile(rel, hex.EncodeToString(sum[:]), nil)
-		if err != nil {
-			t.Fatalf("UpsertFile %s: %v", rel, err)
-		}
-		return rec
-	}
-
-	primary := writeIndexed("pkg/aaa_"+token+".go", "package pkg\n// original\n")
-	// Extra stale paths to prove sort-then-cap (unique → sort → first 8).
-	var extraRels []string
-	for i := 0; i < 10; i++ {
-		rel := fmt.Sprintf("pkg/zzz_%s_extra%02d.go", token, i)
-		writeIndexed(rel, fmt.Sprintf("package pkg\n// extra %d\n", i))
-		extraRels = append(extraRels, rel)
-	}
-
-	pktFresh, err := c.TaskContext(ctx, task.ID, compiler.ContextOptions{
-		MaxItems:        32,
-		IncludeMarkdown: true,
-	})
-	if err != nil {
-		t.Fatalf("TaskContext fresh: %v", err)
-	}
-	var sawFile bool
-	for _, it := range pktFresh.Items {
-		if it.EntityType == "file" && it.EntityID == primary.ID {
-			sawFile = true
-			break
-		}
-	}
-	if !sawFile {
-		t.Fatalf("expected indexed file in packet; items=%+v", pktFresh.Items)
-	}
-	if pktFresh.IndexHonesty != nil {
-		t.Fatalf("expected no index_honesty when hashes match; got %+v", pktFresh.IndexHonesty)
-	}
-
-	// Mutate primary + all extras on disk (index hashes stay original).
-	primaryAbs := filepath.Join(root, filepath.FromSlash(primary.Path))
-	if err := os.WriteFile(primaryAbs, []byte("package pkg\n// mutated primary\n"), 0o644); err != nil {
-		t.Fatalf("mutate primary: %v", err)
-	}
-	for _, rel := range extraRels {
-		abs := filepath.Join(root, filepath.FromSlash(rel))
-		if err := os.WriteFile(abs, []byte("package pkg\n// mutated extra\n"), 0o644); err != nil {
-			t.Fatalf("mutate %s: %v", rel, err)
-		}
-	}
-
-	pktStale, err := c.TaskContext(ctx, task.ID, compiler.ContextOptions{
-		MaxItems:        32,
-		IncludeMarkdown: true,
-	})
-	if err != nil {
-		t.Fatalf("TaskContext stale: %v", err)
-	}
-	if pktStale.IndexHonesty == nil || len(pktStale.IndexHonesty.StalePaths) == 0 {
-		t.Fatal("expected index_honesty.stale_paths after disk mutate")
-	}
-	foundPrimary := false
-	for _, p := range pktStale.IndexHonesty.StalePaths {
-		if p == primary.Path {
-			foundPrimary = true
-			break
-		}
-	}
-	if !foundPrimary {
-		t.Fatalf("stale_paths missing %q: %+v", primary.Path, pktStale.IndexHonesty.StalePaths)
-	}
-	if len(pktStale.IndexHonesty.StalePaths) > 8 {
-		t.Fatalf("stale_paths cap: got %d %+v", len(pktStale.IndexHonesty.StalePaths), pktStale.IndexHonesty.StalePaths)
-	}
-	for i := 1; i < len(pktStale.IndexHonesty.StalePaths); i++ {
-		if pktStale.IndexHonesty.StalePaths[i-1] > pktStale.IndexHonesty.StalePaths[i] {
-			t.Fatalf("stale_paths not sorted: %+v", pktStale.IndexHonesty.StalePaths)
-		}
-	}
-	// Causal provenance must not flip to STALE from disk drift.
-	for _, it := range pktStale.Items {
-		if it.Provenance != nil && it.Provenance.Status == "STALE" {
-			t.Fatalf("Law 18: disk drift must not set causal STALE; item=%+v", it)
-		}
-	}
-	md := pktStale.Markdown()
-	if !strings.Contains(md, "index_honesty:") || !strings.Contains(md, primary.Path) {
-		t.Fatalf("markdown missing stale banner for %q:\n%s", primary.Path, md)
-	}
-
-	// False-fresh: delete primary on disk → omit path (I/O miss).
-	if err := os.Remove(primaryAbs); err != nil {
-		t.Fatalf("remove: %v", err)
-	}
-	pktGone, err := c.TaskContext(ctx, task.ID, compiler.ContextOptions{MaxItems: 32})
-	if err != nil {
-		t.Fatalf("TaskContext deleted: %v", err)
-	}
-	if pktGone.IndexHonesty != nil {
-		for _, p := range pktGone.IndexHonesty.StalePaths {
-			if p == primary.Path {
-				t.Fatalf("false-fresh violated: deleted path listed as stale: %+v", pktGone.IndexHonesty.StalePaths)
-			}
-		}
 	}
 }
 

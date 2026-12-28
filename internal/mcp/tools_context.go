@@ -50,7 +50,7 @@ func (s *Server) toolContext(ctx context.Context, _ *sdkmcp.CallToolRequest, in 
 		return nil, nil, fmt.Errorf("trace_context: format must be json|markdown|both")
 	}
 
-	abs, st, err := s.openStore(in.Project)
+	abs, st, err := s.openStoreReadOnly(in.Project)
 	if err != nil {
 		return nil, nil, err
 	}

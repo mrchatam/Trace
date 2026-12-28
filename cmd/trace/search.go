@@ -8,24 +8,22 @@ import (
 	"os"
 	"strings"
 
-	"github.com/mrchatam/Trace/internal/compiler"
 	"github.com/mrchatam/Trace/internal/retrieval"
 	"github.com/mrchatam/Trace/internal/store"
 )
 
 // searchResponse mirrors MCP trace_search (#149/#153): matcher,
-// query_note and graph_sync_honesty ride along so an operator query
+// query_note rides along so an operator query
 // or an unindexed/stale codegraph is never silently read as
 // "nothing matches".
 type searchResponse struct {
-	OK               bool                       `json:"ok"`
-	Hits             []retrieval.Hit            `json:"hits"`
-	Count            int                        `json:"count"`
-	Limit            int                        `json:"limit"`
-	Matcher          string                     `json:"matcher"`
-	Kind             string                     `json:"kind"`
-	QueryNote        string                     `json:"query_note,omitempty"`
-	GraphSyncHonesty *compiler.GraphSyncHonesty `json:"graph_sync_honesty,omitempty"`
+	OK        bool            `json:"ok"`
+	Hits      []retrieval.Hit `json:"hits"`
+	Count     int             `json:"count"`
+	Limit     int             `json:"limit"`
+	Matcher   string          `json:"matcher"`
+	Kind      string          `json:"kind"`
+	QueryNote string          `json:"query_note,omitempty"`
 }
 
 // searchOperatorsNotice mirrors the MCP wording for an operator
@@ -62,7 +60,7 @@ func cmdSearch(root string, args []string) int {
 		fmt.Fprintf(os.Stderr, "search: %v\n", err)
 		return exitFail
 	}
-	st, err := store.Open(abs)
+	st, err := openReadStore(abs)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "search: %v\n", err)
 		return exitFail
@@ -79,7 +77,6 @@ func cmdSearch(root string, args []string) int {
 	resp := searchResponse{
 		OK: true, Hits: []retrieval.Hit{}, Count: 0,
 		Limit: effectiveLimit, Matcher: matcher.String(), Kind: kind,
-		GraphSyncHonesty: compiler.GraphSyncHonestyFor(st),
 	}
 	if query != "" {
 		hits, compiled, err := retrieval.New(st).SearchWithQuery(context.Background(), query, retrieval.SearchOptions{

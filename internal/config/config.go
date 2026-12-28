@@ -66,33 +66,6 @@ type Config struct {
 	// regardless (domain.CompactTimeline).
 	TimelineRetentionDays int `json:"timeline_retention_days,omitempty"`
 	TimelineKeepEvents    int `json:"timeline_keep_events,omitempty"`
-	// Routes are custom skill/tool routing rules for `trace route`
-	// (#50): when task text contains a When keyword or a touched path
-	// matches a Paths glob, the named tool/skill is recommended with
-	// the given reason. Edited as JSON in this file (no config set
-	// form: routes are structured). A custom route with the same name
-	// as a built-in recommendation overrides/merges with it.
-	Routes []Route `json:"routes,omitempty"`
-}
-
-// Route is one custom routing rule (see Config.Routes).
-type Route struct {
-	// Name is the tool/skill identifier recommended, e.g.
-	// "security-review" or "trace_gate".
-	Name string `json:"name"`
-	// Kind is tool|skill|command (empty = tool).
-	Kind string `json:"kind,omitempty"`
-	// When lists task-text keywords/phrases that trigger the route
-	// (case-insensitive whole-word/phrase match).
-	When []string `json:"when,omitempty"`
-	// Paths lists path globs that trigger the route.
-	Paths []string `json:"paths,omitempty"`
-	// Command is the concrete invocation to suggest, if any.
-	Command string `json:"command,omitempty"`
-	// Reason is shown verbatim as a recommendation reason.
-	Reason string `json:"reason,omitempty"`
-	// Priority adjusts the route's score (-100..100).
-	Priority int `json:"priority,omitempty"`
 }
 
 // Path returns the config file path for a project root.
@@ -120,7 +93,7 @@ func Load(projectRoot string) (cfg Config, exists bool, err error) {
 		if errors.As(err, &syn) {
 			return Config{}, true, fmt.Errorf("config: %s: malformed JSON: %v", path, err)
 		}
-		return Config{}, true, fmt.Errorf("config: %s: %v (fields: actor, default_model, default_applies_to, default_authority, enforce, user_public_key, user_key_path, session_id, parent_session_id, spawned_by, timeline_retention_days, timeline_keep_events, routes)", path, err)
+		return Config{}, true, fmt.Errorf("config: %s: %v (fields: actor, default_model, default_applies_to, default_authority, enforce, user_public_key, user_key_path, session_id, parent_session_id, spawned_by, timeline_retention_days, timeline_keep_events)", path, err)
 	}
 	if dec.More() {
 		return Config{}, true, fmt.Errorf("config: %s: trailing data after JSON object", path)
@@ -163,38 +136,6 @@ func (c Config) validate(path string) error {
 	}
 	if c.TimelineKeepEvents < 0 {
 		return fmt.Errorf("config: %s: field \"timeline_keep_events\": %d must be >= 0 (0 = unset)", path, c.TimelineKeepEvents)
-	}
-	seenRoutes := map[string]bool{}
-	for i, r := range c.Routes {
-		name := strings.TrimSpace(r.Name)
-		if name == "" {
-			return fmt.Errorf("config: %s: field \"routes\": entry %d has empty name", path, i)
-		}
-		if seenRoutes[name] {
-			return fmt.Errorf("config: %s: field \"routes\": duplicate name %q", path, name)
-		}
-		seenRoutes[name] = true
-		switch strings.ToLower(strings.TrimSpace(r.Kind)) {
-		case "", "tool", "skill", "command":
-		default:
-			return fmt.Errorf("config: %s: field \"routes\": entry %q kind %q must be tool|skill|command", path, name, r.Kind)
-		}
-		if len(r.When) == 0 && len(r.Paths) == 0 {
-			return fmt.Errorf("config: %s: field \"routes\": entry %q needs when keywords and/or paths globs", path, name)
-		}
-		for _, w := range r.When {
-			if strings.TrimSpace(w) == "" {
-				return fmt.Errorf("config: %s: field \"routes\": entry %q has an empty when keyword", path, name)
-			}
-		}
-		for _, g := range r.Paths {
-			if strings.TrimSpace(g) == "" {
-				return fmt.Errorf("config: %s: field \"routes\": entry %q has an empty paths glob", path, name)
-			}
-		}
-		if r.Priority < -100 || r.Priority > 100 {
-			return fmt.Errorf("config: %s: field \"routes\": entry %q priority %d must be -100..100", path, name, r.Priority)
-		}
 	}
 	for i, p := range c.DefaultAppliesTo {
 		if strings.TrimSpace(p) == "" {

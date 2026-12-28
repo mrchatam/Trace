@@ -21,18 +21,6 @@ var commandUsage = map[string]string{
 Create/open .trace/trace.db under the project root and print its path.
 If .trace/config.json is missing, prints a hint to set capture defaults
 with trace config (see: trace config --help).`,
-	"index": `usage: trace index [--force] [paths...]
-       trace index status
-       trace index watch [--debounce 300ms] [paths...]
-Index supported files (empty argv walks the tree). status reports
-freshness as JSON; watch is a foreground fsnotify watcher.`,
-	"index status": `usage: trace index status
-JSON: head, last_indexed_commit, stale, hook_installed,
-supported_languages.`,
-	"index watch": `usage: trace index watch [--debounce 300ms] [paths...]
-Foreground fsnotify watcher; debounced index per change; SIGINT exits.`,
-	"reindex": `usage: trace reindex [--force] [paths...]
-Alias of trace index.`,
 	"add": `usage: trace add <kind> --title <title> [flags]
 kind: goal|task|decision|assumption|discovery|plan-change|claim|evidence
   --body <text>  --id <uuid> [--replace]  --source-type <s>  --confidence <0..1>  --status <s>
@@ -47,12 +35,6 @@ Refs accept short ids (D1/T1/G1), UUID/prefix, or exact titles.`,
 	"link": `usage: trace link <rel> --from <ref> --to <ref> [--source-type <s>]
 rel: goal-task|decision-task|discovery-plan-change|discovery-mentions-task|
      claim-evidence|scope-member|api-contract|implements|blocks`,
-	"graph": `usage: trace graph infer [--dry-run]
-Opt-in scope-membership inference (R-PATH/R-TITLE). --dry-run writes
-nothing and prints proposed candidates as JSON. does not run on trace index / watch; no daemon.`,
-	"graph infer": `usage: trace graph infer [--dry-run]
-Opt-in scope-membership inference (R-PATH/R-TITLE). --dry-run writes
-nothing and prints proposed candidates as JSON. does not run on trace index / watch; no daemon.`,
 	"transition": `usage: trace transition --task <ref> --to <state> --reason <text>
          [--actor <a>] [--as-operator] [--allow-done] [--enforce]
          [--evidence <id>]…
@@ -95,10 +77,7 @@ Export seed JSON v1 to stdout or -o. --strict validates export honesty;
 --enforce requires --strict and blocks the write on violation.`,
 	"tasks": `usage: trace tasks [--goal <ref>] [--work-state <state>]…
          [--limit N] [--cursor <c>] [--all]
-       trace tasks conflicts [--task <ref>]
-List tasks as a JSON page, or advisory overlaps between active tasks.`,
-	"tasks conflicts": `usage: trace tasks conflicts [--task <ref>]
-Advisory overlaps between active tasks (JSON).`,
+List tasks as a JSON page.`,
 	"why": `usage: trace why <type> <ref>
 Causal explanation for an entity (JSON).`,
 	"context": `usage: trace context <task-ref> [--depth 1|2] [--max-layer 1|2|3]
@@ -121,12 +100,11 @@ Local .trace/access.token gate (TRACE_ACCESS_TOKEN).`,
 	"auth set":    `usage: trace auth set <token>`,
 	"auth clear":  `usage: trace auth clear`,
 	"auth status": `usage: trace auth status`,
-	"install": `usage: trace install detect|uninstall <target>|cursor|claude|cursor-hook|git-hook|merge-driver …
+	"install": `usage: trace install detect|uninstall <target>|cursor|claude|cursor-hook|merge-driver …
   detect                     JSON list of targets (no writes)
   cursor [--write] [--bin <path>] [--mcp-json <path>]
   claude [--write] [--bin <path>]
   cursor-hook [--write]      preToolUse hook → trace gate --for edit
-  git-hook [--write]         post-commit + pre-push fragments
   merge-driver [--write]     .gitattributes + git config for semantic graph.json merges
   uninstall <target> [--mcp-json <path>]
 Configures agent/MCP/hook snippets; does not put binaries on PATH.`,
@@ -146,13 +124,10 @@ JSON list of install targets and their state (no writes).`,
 	"install cursor":      `usage: trace install cursor [--write] [--bin <path>] [--mcp-json <path>]`,
 	"install claude":      `usage: trace install claude [--write] [--bin <path>]`,
 	"install cursor-hook": `usage: trace install cursor-hook [--write]`,
-	"install git-hook":    `usage: trace install git-hook [--write]`,
-	"search": `usage: trace search <query> [--limit N] [--kind decision|task|symbol|all] [--matcher and|ops]
-Decisions-first full-text search (JSON): decision hits rank above
-other governance entities, which rank above file/symbol code hits.
+	"search": `usage: trace search <query> [--limit N] [--kind decision|task|all] [--matcher and|ops]
+Decisions-first full-text search (JSON).
 --kind restricts to one kind (default all). --matcher ops honors
-AND|OR|NOT|NEAR/phrase/*; under and, operator queries carry query_note.
-Response reports graph_sync_honesty when the code index is stale/unbuilt.`,
+AND|OR|NOT|NEAR/phrase/*; under and, operator queries carry query_note.`,
 	"decide": `usage: trace decide "<title>" [--rule <text>] [--why <text>]
          [--parent <ref>] [--layer N] [--authority user|agent|provisional]
          [--applies-to <glob>]… [--rel kind:<ref>]…
@@ -220,7 +195,7 @@ always-on core rules block for AGENTS.md. --budget (chars, or Nt for
 keeping layer-0/user-authority/needs_review; dropped[] explains each
 trim and sufficiency signals full|sufficient|partial|over_budget_core.`,
 	"decisions": `usage: trace decisions [--json]
-       trace decisions reconfirm|retire|relayer|relate|unrelate|retype|conflicts|sweep …
+       trace decisions reconfirm|retire|relayer|relate|unrelate|retype|conflicts …
        trace decisions export-files <dir> [--json]
        trace decisions import-files <dir> [--dry-run] [--by <actor>] [--json]
 Decision skeleton tree by layer; reconfirm clears needs_review.
@@ -247,11 +222,6 @@ Change a relation kind (audited), e.g. constrains -> depends_on.`,
 	"decisions conflicts": `usage: trace decisions conflicts [--json]
 List possible-conflict pairs: same layer, overlapping applies_to,
 no relation (advisory).`,
-	"decisions sweep": `usage: trace decisions sweep [--json]
-Deterministic contradiction sweep (no LLM): polarity/antonym
-opposition in rule text + shared subject terms + scope overlap,
-all layers, plus discoveries/assumptions vs governing rules.
-Ranked advisory findings with evidence; writes nothing.`,
 	"stale": `usage: trace stale [--json] [--assumption-age-days N]
 Deterministic staleness scan (git log + go.mod/package.json, no
 network/LLM): accepted decisions whose observed files changed in
@@ -261,21 +231,6 @@ assumptions older than N days (default 90) whose linked files
 changed (2x threshold flags on age alone). Ranked advisory
 findings with evidence; remedy reconfirm vs supersede/propose/
 invalidate. Writes nothing; uncommitted changes not counted.`,
-	"route": `usage: trace route --task <ref> | --text <description> | --for <path>… [--limit N] [--record] [--record-decision] [--by <actor>] [--json]
-       trace route <words…>   (positional words = --text)
-Deterministic skill/tool routing (#50), no LLM/network: ranked
-recommendations (trace tools, test/build with inferred command,
-search, review, domain skills) with per-recommendation reasons,
-scored from task title/body/text, touched paths (path-like tokens
-in the text count too), governing decisions (incl. needs_review /
-pending proposals), task work_state, and custom routes from
-.trace/config.json "routes" [{name,kind:tool|skill|command,when:
-[keywords],paths:[globs],command,reason,priority:-100..100}] — a
-custom route named like a built-in merges with/overrides it.
-Advisory only; writes nothing unless --record appends a
-route.recommended flight-recorder event (needs --task or a session)
-and/or --record-decision records an agent-authority decision.
-MCP mirror: trace_decide action=route.`,
 	"decisions export-files": `usage: trace decisions export-files <dir> [--json]
 Write one markdown file per decision (<shortid>-<slug>.md) into
 <dir> (relative paths resolve under the project root; created if
@@ -349,10 +304,6 @@ Show or set capture defaults in .trace/config.json:
                      events older than N days (0/empty clears)
   timeline_keep_events     compact policy: keep newest N
                      non-governance events (0/empty clears)
-routes             custom skill/tool routes for trace route (#50),
-                     edited as JSON in the file (not via config set):
-                     [{name,kind:tool|skill|command,when:[keywords],
-                     paths:[globs],command,reason,priority}]
 Explicit flags win over config; config wins over built-in defaults.
 Example: trace config set actor agent:claude`,
 	"config set": `usage: trace config set <field> <value>
@@ -396,7 +347,7 @@ Print build identity (version[+commit]).`,
 // positional value. For other commands a bare "help" stays a value
 // (e.g. a decision titled "help").
 var helpDispatchers = map[string]bool{
-	"install": true, "auth": true, "seed": true, "graph": true,
+	"install": true, "auth": true, "seed": true,
 	"impact": true, "review": true, "migrate": true, "config": true,
 	"decisions": true, "session": true, "claim": true,
 }

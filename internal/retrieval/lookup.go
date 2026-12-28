@@ -1,7 +1,6 @@
 package retrieval
 
 import (
-	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -11,115 +10,8 @@ import (
 	"github.com/mrchatam/Trace/internal/store"
 )
 
-// Exact resolves entities by UUID+type, file path, and/or symbol name.
-// Misses return an empty slice (and nil error) unless a hard store failure occurs.
-func (e *Engine) Exact(ctx context.Context, q ExactQuery) ([]Hit, error) {
-	_ = ctx
-	var out []Hit
-	seen := map[string]struct{}{}
-
-	add := func(h Hit) {
-		k := hitKey(h.EntityType, h.EntityID)
-		if _, ok := seen[k]; ok {
-			return
-		}
-		seen[k] = struct{}{}
-		out = append(out, h)
-	}
-
-	if q.EntityID != "" {
-		typ := NormalizeEntityType(q.EntityType)
-		if typ == "" {
-			return nil, fmt.Errorf("retrieval: Exact: EntityType required when EntityID set")
-		}
-		entityID := q.EntityID
-		if store.NormalizeRefKind(typ) != "" {
-			resolved, err := e.store.ResolveRef(typ, entityID)
-			if err != nil {
-				if isNotFound(err) {
-					return out, nil
-				}
-				return nil, err
-			}
-			entityID = resolved
-		}
-		h, err := e.lookupEntity(typ, entityID, ReasonExactID, 0, 1.0)
-		if err != nil {
-			if isNotFound(err) {
-				return out, nil
-			}
-			return nil, err
-		}
-		add(h)
-	}
-
-	if q.Path != "" {
-		path := store.NormalizePath(q.Path)
-		f, err := e.store.GetFileByPath(path)
-		if err != nil {
-			if !isNotFound(err) {
-				return nil, err
-			}
-		} else {
-			add(Hit{
-				EntityType: "file",
-				EntityID:   f.ID,
-				Title:      f.Path,
-				Path:       f.Path,
-				ReasonCode: ReasonExactPath,
-				Score:      1.0,
-				Distance:   0,
-			})
-			if q.SymbolName != "" {
-				syms, err := e.store.ListSymbolsByPath(path)
-				if err != nil {
-					return nil, err
-				}
-				for _, sym := range syms {
-					if sym.Name == q.SymbolName {
-						add(Hit{
-							EntityType: "symbol",
-							EntityID:   sym.ID,
-							Title:      sym.Name,
-							Excerpt:    sym.Kind,
-							Path:       path,
-							ReasonCode: ReasonExactSymbol,
-							Score:      1.0,
-							Distance:   0,
-						})
-					}
-				}
-			}
-		}
-	} else if q.SymbolName != "" {
-		// Unambiguous single-name lookup via FTS then exact name filter.
-		fts, err := e.store.SearchFTS(q.SymbolName, 16)
-		if err != nil {
-			return nil, err
-		}
-		var matches []Hit
-		for _, fh := range fts {
-			if fh.EntityType != "symbol" || fh.SymbolName != q.SymbolName {
-				continue
-			}
-			matches = append(matches, Hit{
-				EntityType: "symbol",
-				EntityID:   fh.EntityID,
-				Title:      fh.SymbolName,
-				Excerpt:    fh.SymbolKind,
-				Path:       fh.Path,
-				ReasonCode: ReasonExactSymbol,
-				Score:      1.0,
-				Distance:   0,
-			})
-		}
-		if len(matches) == 1 {
-			add(matches[0])
-		}
-	}
-
-	return out, nil
-}
+// Entity lookup helpers relocated from exact.go in Phase 3 (the
+// Exact surface was removed; expand/why still resolve entities).
 
 func (e *Engine) lookupEntity(entityType, id, reason string, distance int, score float64) (Hit, error) {
 	entityType = NormalizeEntityType(entityType)

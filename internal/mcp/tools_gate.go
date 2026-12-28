@@ -33,7 +33,13 @@ func (s *Server) toolGate(ctx context.Context, _ *sdkmcp.CallToolRequest, in Gat
 	if err != nil {
 		return nil, nil, fmt.Errorf("trace_gate: %w", err)
 	}
-	abs, st, err := s.openStore(in.Project)
+	// Edit gate with paths logs observed affects (write); other
+	// gate moments read only and never block on a writer.
+	open := s.openStoreReadOnly
+	if gf == gate.ForEdit && len(in.Paths) > 0 {
+		open = s.openStore
+	}
+	abs, st, err := open(in.Project)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -213,7 +213,7 @@ func TestStalenessNoGit(t *testing.T) {
 	}
 	svc := newGovernanceService(t)
 	d, err := svc.Decide(ctx, DecideInput{
-		Title: "uuid v1.5.0 ids", Rule: "use uuid v1.5.0", Why: "w",
+		Title: "github.com/google/uuid v1.5.0 ids", Rule: "use github.com/google/uuid v1.5.0", Why: "w",
 		Actor: "agent:x", Authority: "agent", Layer: intPtr(1),
 	})
 	if err != nil {

@@ -8,7 +8,6 @@ import (
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/mrchatam/Trace/internal/compiler"
 	"github.com/mrchatam/Trace/internal/retrieval"
 	"github.com/mrchatam/Trace/internal/store"
 )
@@ -23,14 +22,13 @@ type SearchInput struct {
 }
 
 type searchResponse struct {
-	OK               bool                       `json:"ok"`
-	Hits             []retrieval.Hit            `json:"hits"`
-	Count            int                        `json:"count"`
-	Limit            int                        `json:"limit"`
-	Matcher          string                     `json:"matcher"`
-	Kind             string                     `json:"kind"`
-	QueryNote        string                     `json:"query_note,omitempty"`
-	GraphSyncHonesty *compiler.GraphSyncHonesty `json:"graph_sync_honesty,omitempty"`
+	OK        bool            `json:"ok"`
+	Hits      []retrieval.Hit `json:"hits"`
+	Count     int             `json:"count"`
+	Limit     int             `json:"limit"`
+	Matcher   string          `json:"matcher"`
+	Kind      string          `json:"kind"`
+	QueryNote string          `json:"query_note,omitempty"`
 }
 
 // searchOperatorsNotice explains the AND-mode rewrite so an operator query is
@@ -62,7 +60,7 @@ func (s *Server) toolSearch(ctx context.Context, _ *sdkmcp.CallToolRequest, in S
 
 	// One open for the whole call: the assert and the query must observe the
 	// same store lifetime.
-	_, st, err := s.openStore(in.Project)
+	_, st, err := s.openStoreReadOnly(in.Project)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -70,12 +68,11 @@ func (s *Server) toolSearch(ctx context.Context, _ *sdkmcp.CallToolRequest, in S
 
 	limit := searchEffectiveLimit(in.Limit)
 	resp := searchResponse{
-		OK:               true,
-		Hits:             []retrieval.Hit{},
-		Limit:            limit,
-		Matcher:          matcher.String(),
-		Kind:             kind,
-		GraphSyncHonesty: compiler.GraphSyncHonestyFor(st),
+		OK:      true,
+		Hits:    []retrieval.Hit{},
+		Limit:   limit,
+		Matcher: matcher.String(),
+		Kind:    kind,
 	}
 
 	query := strings.TrimSpace(in.Query)

@@ -98,7 +98,7 @@ func isGovernanceEvent(e store.Event) bool {
 		return true
 	}
 	switch e.Type {
-	case EventReviewResult, EventAssumptionInvalidated, EventTimelineCompacted, "residual.status":
+	case EventReviewResult, EventAssumptionInvalidated, EventTimelineCompacted, "residual.status", EventTaskTransition:
 		return true
 	}
 	// entity.linked rows naming a decision on either side are part of

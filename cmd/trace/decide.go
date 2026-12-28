@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -57,15 +58,28 @@ func openGovernance(root, cmd string) (*store.Store, *domain.Service, int) {
 	return st, svc, exitOK
 }
 
+// openReadStore opens a read-only WAL handle (no exclusive lock, so
+// readers never fail ErrLocked behind a writer). A not-yet-initialized
+// project falls back to Open, preserving the old create-on-first-use
+// behavior for read commands.
+func openReadStore(abs string) (*store.Store, error) {
+	st, err := store.OpenReadOnly(abs)
+	if err != nil && errors.Is(err, store.ErrNotInitialized) {
+		return store.Open(abs)
+	}
+	return st, err
+}
+
 // openGovernanceRead is openGovernance without identity/config:
 // reading rules/tree must work even with an invalid capture config.
+// Read-only handle: rules/tree/stale/actors never block on a writer.
 func openGovernanceRead(root, cmd string) (*store.Store, *domain.Service, int) {
 	abs, err := resolveRoot(root)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %v\n", cmd, err)
 		return nil, nil, exitFail
 	}
-	st, err := store.Open(abs)
+	st, err := openReadStore(abs)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %v\n", cmd, err)
 		return nil, nil, exitFail
@@ -364,8 +378,6 @@ func cmdDecisions(root string, args []string) int {
 			return cmdDecisionRetype(root, args[1:])
 		case "conflicts":
 			return cmdDecisionConflicts(root, args[1:])
-		case "sweep":
-			return cmdDecisionSweep(root, args[1:])
 		case "lineage":
 			return cmdSessionLineage(root, args[1:])
 		case "export-files":
@@ -591,43 +603,6 @@ func cmdDecisionConflicts(root string, args []string) int {
 // deterministic contradiction sweep across accepted decisions (all
 // layers) + active discoveries/assumptions vs governing rules.
 // Advisory ranked findings with evidence; writes nothing.
-func cmdDecisionSweep(root string, args []string) int {
-	fs := flag.NewFlagSet("decisions sweep", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	asJSON := fs.Bool("json", false, "JSON output")
-	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
-		fmt.Fprintf(os.Stderr, "usage: trace decisions sweep [--json]\n")
-		return exitUsage
-	}
-	st, svc, code := openGovernanceRead(root, "decisions")
-	if st == nil {
-		return code
-	}
-	defer st.Close()
-	rep, err := svc.ContradictionSweep()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "decisions sweep: %v\n", err)
-		return exitFail
-	}
-	if *asJSON {
-		if err := json.NewEncoder(os.Stdout).Encode(map[string]any{"ok": true, "sweep": rep}); err != nil {
-			fmt.Fprintf(os.Stderr, "decisions sweep: %v\n", err)
-			return exitFail
-		}
-		return exitOK
-	}
-	if rep.Count == 0 {
-		fmt.Printf("No contradiction candidates (%d accepted decisions scanned). %s\n", rep.Scanned["accepted_decisions"], rep.Note)
-		return exitOK
-	}
-	for _, f := range rep.Findings {
-		fmt.Printf("[%s %d] %s\n  evidence: %s; shared: %s\n  remedy: %s\n",
-			f.Severity, f.Score, f.Summary,
-			strings.Join(f.PolarityCues, "; "), strings.Join(f.SharedTerms, ", "), f.Remedy)
-	}
-	fmt.Println(rep.Note)
-	return exitOK
-}
 
 // cmdChange implements propose|supersede.
 func cmdChange(root string, args []string, propose bool) int {

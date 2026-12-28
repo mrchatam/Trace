@@ -3,7 +3,6 @@ package internal_test
 import (
 	"testing"
 
-	_ "github.com/mrchatam/Trace/internal/analyzers"
 	_ "github.com/mrchatam/Trace/internal/compiler"
 	_ "github.com/mrchatam/Trace/internal/domain"
 	_ "github.com/mrchatam/Trace/internal/gitcli"

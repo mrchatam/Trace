@@ -8,7 +8,6 @@ import (
 
 	"github.com/mrchatam/Trace/internal/compiler"
 	"github.com/mrchatam/Trace/internal/retrieval"
-	"github.com/mrchatam/Trace/internal/store"
 )
 
 func cmdContext(root string, args []string) int {
@@ -51,7 +50,7 @@ func cmdContext(root string, args []string) int {
 		fmt.Fprintf(os.Stderr, "context: %v\n", err)
 		return exitFail
 	}
-	st, err := store.Open(abs)
+	st, err := openReadStore(abs)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "context: %v\n", err)
 		return exitFail

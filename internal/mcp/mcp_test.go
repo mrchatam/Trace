@@ -347,7 +347,6 @@ func TestImportBoundaryNoLibraryImportsMCP(t *testing.T) {
 		"github.com/mrchatam/Trace/internal/store",
 		"github.com/mrchatam/Trace/internal/vcs",
 		"github.com/mrchatam/Trace/internal/gitcli",
-		"github.com/mrchatam/Trace/internal/analyzers",
 		"github.com/mrchatam/Trace/internal/domain",
 		"github.com/mrchatam/Trace/internal/retrieval",
 		"github.com/mrchatam/Trace/internal/compiler",

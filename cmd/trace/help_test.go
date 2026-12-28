@@ -9,12 +9,11 @@ func TestHelpIncludesCoreCommands(t *testing.T) {
 	out := captureStdout(t, func() int { return run([]string{"help"}) })
 	checks := []string{
 		"search <query>",
-		"install git-hook",
+		"merge-driver",
 		"add task --from-discovery <id>",
 		"gate --task <id>",
 		"gate --task",
-		"graph infer",
-		"Does not run on trace index",
+		"decisions conflicts",
 	}
 	for _, want := range checks {
 		if !strings.Contains(out, want) {
@@ -23,17 +22,16 @@ func TestHelpIncludesCoreCommands(t *testing.T) {
 	}
 }
 
-// TestHelpBuildNoteCGO locks the build note to the verified CGO reality:
-// `trace` links the tree-sitter analyzers and fails to build with
-// CGO_ENABLED=0 ("build constraints exclude all Go files" in the bindings),
-// while `trace-mcp` has no tree-sitter in its dependency graph and the
-// store is modernc.org/sqlite, so trace-mcp builds pure-Go. (Pre-strip,
-// trace-mcp pulled analyzers in via retrieval/compiler and also needed CGO;
-// that is no longer true — CI's CGO_ENABLED=0 floor job guards it.)
+// TestHelpBuildNoteCGO locks the build note to the pure-Go reality
+// (Phase 3): both binaries build with CGO_ENABLED=0, no C compiler,
+// no tree-sitter. CI's CGO_ENABLED=0 job guards it.
 func TestHelpBuildNoteCGO(t *testing.T) {
 	out := captureStdout(t, func() int { return run([]string{"help"}) })
-	if !strings.Contains(out, "CGO_ENABLED=1 go build -o bin/trace ./cmd/trace") {
-		t.Fatalf("help build note must build trace with CGO_ENABLED=1; got:\n%s", out)
+	if !strings.Contains(out, "CGO_ENABLED=0 go build -o bin/trace ./cmd/trace") {
+		t.Fatalf("help build note must build trace with CGO_ENABLED=0 (pure Go); got:\n%s", out)
+	}
+	if strings.Contains(out, "CGO_ENABLED=1") {
+		t.Fatalf("help must not claim CGO is required; got:\n%s", out)
 	}
 	if !strings.Contains(out, "CGO_ENABLED=0 go build -o bin/trace-mcp ./cmd/trace-mcp") {
 		t.Fatalf("help build note must build trace-mcp with CGO_ENABLED=0 (pure Go); got:\n%s", out)
@@ -46,9 +44,8 @@ func TestHelpBuildNoteCGO(t *testing.T) {
 // commands that treated flag.ErrHelp as a usage error.
 func TestEverySubcommandHelpExitsZero(t *testing.T) {
 	commands := [][]string{
-		{"init"}, {"index"}, {"index", "status"}, {"index", "watch"},
-		{"reindex"}, {"add"}, {"add", "decision"}, {"link"},
-		{"graph"}, {"graph", "infer"}, {"transition"},
+		{"init"}, {"add"}, {"add", "decision"}, {"link"},
+		{"transition"},
 		{"review"}, {"review", "create"}, {"review", "set"},
 		{"review", "get"}, {"review", "list"}, {"review", "residual"},
 		{"review", "residual", "add"},
@@ -56,13 +53,13 @@ func TestEverySubcommandHelpExitsZero(t *testing.T) {
 		{"impact", "alternative", "recommend"}, {"impact", "report"},
 		{"impact", "walk"},
 		{"seed"}, {"seed", "import"}, {"seed", "export"},
-		{"tasks"}, {"tasks", "conflicts"}, {"why"}, {"context"},
+		{"tasks"}, {"why"}, {"context"},
 		{"gate"}, {"migrate"}, {"migrate", "status"},
 		{"backup"}, {"restore"},
 		{"auth"}, {"auth", "set"}, {"auth", "clear"}, {"auth", "status"},
 		{"install"}, {"install", "detect"}, {"install", "cursor"},
 		{"install", "claude"}, {"install", "cursor-hook"},
-		{"install", "git-hook"}, {"install", "uninstall"},
+		{"install", "merge-driver"}, {"install", "uninstall"},
 		{"search"}, {"decide"}, {"extract"}, {"rules"}, {"decisions"},
 		{"decisions", "reconfirm"}, {"decisions", "retire"},
 		{"decisions", "relayer"}, {"decisions", "relate"},

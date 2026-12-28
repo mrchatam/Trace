@@ -52,14 +52,6 @@ type WhyStep struct {
 	EdgeProvenance string `json:"edge_provenance,omitempty"`
 }
 
-// ExactQuery selects exact lookup dimensions. Misses return empty slices, not fabricated hits.
-type ExactQuery struct {
-	EntityType string // goal|task|decision|review|… when EntityID set
-	EntityID   string
-	Path       string // file path
-	SymbolName string // with Path, or unambiguous single symbol name
-}
-
 // SearchOptions controls FTS Search. Limit default ≤ 32; hard-capped at 64.
 // When Intent is non-nil, Search builds the FTS query from ExtractIntent (G9);
 // nil preserves legacy raw-q behavior for MCP direct search.

@@ -19,7 +19,7 @@ jobs:
     name: Go (build + vet + test + dogfood)
     runs-on: ubuntu-latest
     env:
-      CGO_ENABLED: "1" # trace links tree-sitter analyzers; tree-sitter analyzers
+      CGO_ENABLED: "0" # pure Go both binaries (Phase 3: tree-sitter removed)
     steps:
       - uses: actions/checkout@v7
 
@@ -28,9 +28,6 @@ jobs:
           go-version-file: go.mod
           cache: true
           cache-dependency-path: go.sum
-
-      - name: Install CGO toolchain
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc g++
 
       - name: gofmt
         run: |
@@ -50,9 +47,7 @@ jobs:
           go build -o bin/trace-mcp ./cmd/trace-mcp
           ./bin/trace version
 
-      # Full suite. The git-hook install tests need a git that honours
-      # core.hooksPath; a stock CI runner does (some sandboxes force
-      # hooksPath=/dev/null and those 5 tests fail there environmentally).
+      # Full suite, pure Go.
       - name: go test (full suite)
         run: go test ./... -count=1 -timeout=15m
 
@@ -67,11 +62,8 @@ jobs:
       - name: Dogfood (seed round-trip + core rules)
         run: bash scripts/ci-dogfood.sh ./bin/trace
 
-  # Pure-Go floor: everything except internal/analyzers and cmd/trace
-  # builds with CGO_ENABLED=0 (store is modernc.org/sqlite; trace-mcp has
-  # no tree-sitter in its graph). Guard that so the release matrix and
-  # `go install` story stay honest. Build-only: some packages' tests
-  # import the CGO analyzers.
+  # Pure-Go floor: both binaries build with CGO_ENABLED=0; guard
+  # that so the release matrix and `go install` story stay honest.
   go-pure:
     name: Go (CGO_ENABLED=0 floor)
     runs-on: ubuntu-latest
@@ -84,26 +76,14 @@ jobs:
           cache: true
           cache-dependency-path: go.sum
 
-      - name: Build pure-Go packages + trace-mcp without CGO
+      - name: Build both binaries without CGO
         run: |
-          CGO_ENABLED=0 go build \
-            ./internal/buildmeta/ \
-            ./internal/compiler/ \
-            ./internal/config/ \
-            ./internal/domain/ \
-            ./internal/gate/ \
-            ./internal/gitcli/ \
-            ./internal/indexwalk/ \
-            ./internal/install/ \
-            ./internal/langdetect/ \
-            ./internal/mcp/ \
-            ./internal/retrieval/ \
-            ./internal/store/ \
-            ./internal/vcs/
+          CGO_ENABLED=0 go build ./...
+          CGO_ENABLED=0 go build -o /dev/null ./cmd/trace
           CGO_ENABLED=0 go build -o /dev/null ./cmd/trace-mcp
 
-  # Race gate on the concurrency-carrying core (store locking, watch/heal
-  # goroutines, MCP, index walk). One runner per package: raced cmd/trace
+  # Race gate on the concurrency-carrying core (store locking/WAL
+  # readers, MCP). One runner per package: raced cmd/trace
   # alone runs several minutes. Requires CGO (race detector constraint).
   go-race:
     name: "Go (race: ${{ matrix.pkg }})"
@@ -113,11 +93,8 @@ jobs:
       matrix:
         pkg:
           - ./cmd/trace/
-          - ./internal/analyzers/
           - ./internal/domain/
           - ./internal/gitcli/
-          - ./internal/indexwalk/
-          - ./internal/langdetect/
           - ./internal/mcp/
           - ./internal/store/
           - ./internal/vcs/

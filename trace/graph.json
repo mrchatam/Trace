@@ -441,7 +441,8 @@
       "rule": "Releases ship via goreleaser on a v* tag with checksums; install docs state CGO truth plainly: trace needs CGO_ENABLED=1 plus a C compiler (tree-sitter), trace-mcp and the store are pure Go (CGO_ENABLED=0)",
       "decided_by": "agent:muse",
       "change_authority": "agent",
-      "lifecycle": "accepted",
+      "lifecycle": "superseded",
+      "superseded_by_id": "c76007cf-d20b-4c79-8fd6-b4694cca6634",
       "applies_to": [
         ".github/**",
         ".goreleaser.yaml",
@@ -449,7 +450,7 @@
         "cmd/**"
       ],
       "created_at": "2026-12-26T04:01:48Z",
-      "updated_at": "2026-12-26T04:01:48Z"
+      "updated_at": "2026-12-28T06:24:01Z"
     },
     {
       "id": "a598a893-4b55-4996-810c-540aff8be760",
@@ -554,13 +555,13 @@
       "decided_by_model": "claude",
       "confidence": 0.8,
       "change_authority": "agent",
-      "lifecycle": "accepted",
+      "lifecycle": "retired",
       "applies_to": [
         "cmd/**",
         "internal/domain/**"
       ],
       "created_at": "2026-12-27T01:16:02Z",
-      "updated_at": "2026-12-27T01:16:02Z"
+      "updated_at": "2026-12-28T06:24:04Z"
     },
     {
       "id": "3cda47d7-0123-4fc1-bac0-20084ca3577b",
@@ -701,13 +702,13 @@
       "rule": "trace route --task ref|--text desc|--for path (MCP trace_decide action=route) ranks tool/skill recommendations (trace tools, test/build with inferred command, search, review, domain skills) deterministically (score desc, name asc) from task text, touched paths, governing decisions incl needs_review/pending, and task work_state; every recommendation carries reasons; custom routes in .trace/config.json routes [{name,kind,when,paths,command,reason,priority}] merge with same-named built-ins; advisory only, writes nothing unless --record (route.recommended event, task/session scoped) and/or --record-decision (agent-authority decision); no LLM/network, routing never blocks (gate does)",
       "decided_by": "agent:muse",
       "change_authority": "agent",
-      "lifecycle": "accepted",
+      "lifecycle": "retired",
       "applies_to": [
         "cmd/**",
         "internal/**"
       ],
       "created_at": "2026-12-27T03:49:28Z",
-      "updated_at": "2026-12-27T03:49:28Z"
+      "updated_at": "2026-12-28T06:24:04Z"
     },
     {
       "id": "c1021240-e847-47e5-abe9-74ba13e9ed77",
@@ -784,6 +785,43 @@
       ],
       "created_at": "2026-12-28T06:05:49Z",
       "updated_at": "2026-12-28T06:05:49Z"
+    },
+    {
+      "id": "c76007cf-d20b-4c79-8fd6-b4694cca6634",
+      "short_id": "D39",
+      "title": "Pure Go both binaries, no code indexing",
+      "body": "Phase 3 refocus: tree-sitter indexing was sideways machinery against D6; removing it makes both binaries pure Go, cross-compilable, and deletes the CGO install trap D15 documented",
+      "parent_id": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
+      "layer": 2,
+      "rule": "Releases ship on a v* tag with checksums; both trace and trace-mcp are pure Go (CGO_ENABLED=0, no C compiler, no tree-sitter/code indexing); install docs state this plainly",
+      "decided_by": "agent:muse",
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        ".github/**",
+        ".goreleaser.yaml",
+        "README.md",
+        "cmd/**"
+      ],
+      "created_at": "2026-12-28T06:24:01Z",
+      "updated_at": "2026-12-28T06:24:01Z"
+    },
+    {
+      "id": "7d6370d4-4042-41b0-adb2-cd81a4e66f8c",
+      "short_id": "D40",
+      "title": "Refocus Phase 3: pure Go, heuristics cut, WAL readers",
+      "body": "Phase 3 of Ali refocus plan: finish strip to decision-governance core, delete brittle heuristics, fix reader concurrency before Phase 4 hooks",
+      "layer": 2,
+      "rule": "Both binaries CGO_ENABLED=0 (tree-sitter indexing, route, sweep, tasks-conflicts, graph infer, git-hook install removed; injection screening advisory-only, never silent downgrade); SQLite WAL + busy_timeout=5000, OpenReadOnly WAL readers (mode=ro, no flock) for rules/why/search/timeline/tasks/tree/read-gate so readers never fail ErrLocked, exclusive lock only for writers",
+      "decided_by": "agent:muse",
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "cmd/**",
+        "internal/**"
+      ],
+      "created_at": "2026-12-28T06:24:08Z",
+      "updated_at": "2026-12-28T06:24:08Z"
     },
     {
       "id": "7a90df07-4763-467d-a235-c4bf146a9367",
@@ -1375,6 +1413,18 @@
       "to_id": "4900fffc-0dbd-463a-8eaa-514e77217f1e",
       "kind": "depends_on",
       "created_at": "2026-12-28T06:05:52Z"
+    },
+    {
+      "from_id": "c76007cf-d20b-4c79-8fd6-b4694cca6634",
+      "to_id": "595e113c-8212-41ac-a629-66234e9b5c44",
+      "kind": "supersedes",
+      "created_at": "2026-12-28T06:24:01Z"
+    },
+    {
+      "from_id": "7d6370d4-4042-41b0-adb2-cd81a4e66f8c",
+      "to_id": "74103a37-97a7-4b8c-8c8c-76185c5a841b",
+      "kind": "depends_on",
+      "created_at": "2026-12-28T06:24:08Z"
     }
   ],
   "decision_observed_files": [
@@ -3390,7 +3440,7 @@
       "started_at": "2026-12-28T06:05:49Z"
     }
   ],
-  "exported_at_commit": "0682c73f85fedb27939e0fa1215fd8fa995344cf",
+  "exported_at_commit": "ca9f6ef38e067740eab62de6098915fbce9898ee",
   "events": [
     {
       "id": "df9f8743-b6e7-45a9-8712-6dde6ff331af",
@@ -6914,6 +6964,108 @@
         "title": "Refocus Phase 2: identity invariants fail closed",
         "to": "4900fffc-0dbd-463a-8eaa-514e77217f1e",
         "why": "Phase 2 follows Phase 1 hygiene in the refocus plan"
+      }
+    },
+    {
+      "id": "018beb9c-e7b7-4500-8e05-e4da19eba39d",
+      "ts": "2026-12-28T06:24:01.988463959Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "c76007cf-d20b-4c79-8fd6-b4694cca6634",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "",
+        "spawned_by": "",
+        "supersedes": "595e113c-8212-41ac-a629-66234e9b5c44",
+        "title": "Pure Go both binaries, no code indexing",
+        "trigger": "",
+        "why": "Phase 3 refocus: tree-sitter indexing was sideways machinery against D6; removing it makes both binaries pure Go, cross-compilable, and deletes the CGO install trap D15 documented"
+      }
+    },
+    {
+      "id": "8967444b-c4cb-49fb-9bf8-acf513dc81ab",
+      "ts": "2026-12-28T06:24:02.005299835Z",
+      "type": "decision.superseded",
+      "entity_type": "decision",
+      "entity_id": "595e113c-8212-41ac-a629-66234e9b5c44",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 2,
+        "lifecycle": "superseded",
+        "needs_review": [],
+        "parent_session_id": "",
+        "session_id": "",
+        "spawned_by": "",
+        "superseded_by": "c76007cf-d20b-4c79-8fd6-b4694cca6634",
+        "title": "Release via goreleaser tag, CGO truth stated",
+        "trigger": "",
+        "why": "Phase 3 refocus: tree-sitter indexing was sideways machinery against D6; removing it makes both binaries pure Go, cross-compilable, and deletes the CGO install trap D15 documented"
+      }
+    },
+    {
+      "id": "f39be10b-59c7-4dec-9de3-6809f6287757",
+      "ts": "2026-12-28T06:24:04.538921044Z",
+      "type": "decision.retired",
+      "entity_type": "decision",
+      "entity_id": "b607e34c-2619-4c53-ab91-bd1e2d72451a",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "decided_by_model": "claude",
+        "layer": 2,
+        "lifecycle": "retired",
+        "needs_review": [],
+        "parent_session_id": "",
+        "session_id": "",
+        "spawned_by": "",
+        "title": "Contradiction sweep is lexical and advisory",
+        "why": "Phase 3 removed the contradiction sweep heuristic; decisions conflicts + stale remain the advisory checks"
+      }
+    },
+    {
+      "id": "d7f90786-4aaa-4a04-b7dc-e5e41d2df1ed",
+      "ts": "2026-12-28T06:24:04.623492511Z",
+      "type": "decision.retired",
+      "entity_type": "decision",
+      "entity_id": "e3e49d6a-2ca7-40af-a240-2424d01c092a",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 2,
+        "lifecycle": "retired",
+        "needs_review": [],
+        "parent_session_id": "",
+        "session_id": "",
+        "spawned_by": "",
+        "title": "Skill/tool routing is deterministic and advisory",
+        "why": "Phase 3 removed deterministic skill/tool routing heuristic and config routes"
+      }
+    },
+    {
+      "id": "e6f207ce-01ad-4de4-b49d-5e0712a8df18",
+      "ts": "2026-12-28T06:24:08.236128754Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "7d6370d4-4042-41b0-adb2-cd81a4e66f8c",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "rule": "Both binaries CGO_ENABLED=0 (tree-sitter indexing, route, sweep, tasks-conflicts, graph infer, git-hook install removed; injection screening advisory-only, never silent downgrade); SQLite WAL + busy_timeout=5000, OpenReadOnly WAL readers (mode=ro, no flock) for rules/why/search/timeline/tasks/tree/read-gate so readers never fail ErrLocked, exclusive lock only for writers",
+        "session_id": "",
+        "spawned_by": "",
+        "title": "Refocus Phase 3: pure Go, heuristics cut, WAL readers"
       }
     }
   ]
