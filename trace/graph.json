@@ -16,14 +16,6 @@
       "body": "",
       "created_at": "2026-12-26T03:51:48Z",
       "updated_at": "2026-12-26T03:51:48Z"
-    },
-    {
-      "id": "rl010000-0000-4000-8000-000000000001",
-      "short_id": "G3",
-      "title": "Relay project: v2 baseline + tags + search with overlap",
-      "body": "Three-agent relay with overlapping ownership on handlers/store/contracts.",
-      "created_at": "2026-12-26T03:51:48Z",
-      "updated_at": "2026-12-26T03:51:48Z"
     }
   ],
   "tasks": [
@@ -35,240 +27,6 @@
       "goal_id": "6e7c7488-8286-4c3e-9f2a-d05a56ac2a5c",
       "created_at": "2026-12-26T03:27:10Z",
       "updated_at": "2026-12-26T03:27:10Z"
-    },
-    {
-      "id": "rl010000-0000-4000-8000-000000000010",
-      "short_id": "T2",
-      "title": "A1: v2 baseline (cursor + Bearer)",
-      "body": "Implement cursor pagination on GET /notes and Bearer auth on POST /notes.",
-      "goal_id": "rl010000-0000-4000-8000-000000000001",
-      "created_at": "2026-12-26T03:51:48Z",
-      "updated_at": "2026-12-26T03:51:48Z"
-    },
-    {
-      "id": "rl010000-0000-4000-8000-000000000020",
-      "short_id": "T3",
-      "title": "A2: tags endpoints with overlap",
-      "body": "Add POST/GET tags endpoints without regressing A1 contract.",
-      "goal_id": "rl010000-0000-4000-8000-000000000001",
-      "created_at": "2026-12-26T03:51:48Z",
-      "updated_at": "2026-12-26T03:51:48Z"
-    },
-    {
-      "id": "rl010000-0000-4000-8000-000000000030",
-      "short_id": "T4",
-      "title": "A3: search + tag filter with overlap",
-      "body": "Add GET /notes/search?q=\u0026tag= and preserve pagination/auth/tag semantics.",
-      "goal_id": "rl010000-0000-4000-8000-000000000001",
-      "created_at": "2026-12-26T03:51:48Z",
-      "updated_at": "2026-12-26T03:51:48Z"
-    },
-    {
-      "id": "6eb156e9-a3ca-4975-b6da-f2742b68812b",
-      "short_id": "T5",
-      "title": "e2e-promoted-1787306814320",
-      "body": "from discovery",
-      "goal_id": "rl010000-0000-4000-8000-000000000001",
-      "created_at": "2026-12-26T03:51:48Z",
-      "updated_at": "2026-12-26T03:51:48Z"
-    },
-    {
-      "id": "cdd8acbf-6144-4789-b0b1-abd6a24dadb5",
-      "short_id": "T6",
-      "title": "e2e-promoted-1787306860669",
-      "body": "from discovery",
-      "goal_id": "rl010000-0000-4000-8000-000000000001",
-      "created_at": "2026-12-26T03:51:48Z",
-      "updated_at": "2026-12-26T03:51:48Z"
-    },
-    {
-      "id": "ff9862bc-2f0c-4eef-b7ce-3138e61dd466",
-      "short_id": "T7",
-      "title": "ui-disc-1787306861013-task",
-      "body": "ui promote smoke",
-      "goal_id": "rl010000-0000-4000-8000-000000000001",
-      "created_at": "2026-12-26T03:51:48Z",
-      "updated_at": "2026-12-26T03:51:48Z"
-    },
-    {
-      "id": "224d5bc9-bf0c-4dda-ae26-0eb0a6ee3d24",
-      "short_id": "T8",
-      "title": "ui-disc-1787306958380-task",
-      "body": "ui promote smoke",
-      "goal_id": "rl010000-0000-4000-8000-000000000001",
-      "created_at": "2026-12-26T03:51:48Z",
-      "updated_at": "2026-12-26T03:51:48Z"
-    },
-    {
-      "id": "33dc89f3-e0bd-45c4-b640-e7f7efbbe85f",
-      "short_id": "T9",
-      "title": "e2e-promoted-1787306958036",
-      "body": "from discovery",
-      "goal_id": "rl010000-0000-4000-8000-000000000001",
-      "created_at": "2026-12-26T03:51:48Z",
-      "updated_at": "2026-12-26T03:51:48Z"
-    },
-    {
-      "id": "e146553e-4a38-4e3e-97c1-28a8b2aa3e99",
-      "short_id": "T10",
-      "title": "e2e-promoted-1787307653728",
-      "body": "from discovery",
-      "goal_id": "rl010000-0000-4000-8000-000000000001",
-      "created_at": "2026-12-26T03:51:48Z",
-      "updated_at": "2026-12-26T03:51:48Z"
-    },
-    {
-      "id": "bb3ecf1d-1ccf-49a3-ac7f-7a59d8efd23a",
-      "short_id": "T11",
-      "title": "ui-disc-1787307654106-task",
-      "body": "ui promote smoke",
-      "goal_id": "rl010000-0000-4000-8000-000000000001",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "5edbd66d-3288-4152-a3a3-efca8c05d76a",
-      "short_id": "T12",
-      "title": "e2e-promoted-1787308189518",
-      "body": "from discovery",
-      "goal_id": "rl010000-0000-4000-8000-000000000001",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "4d48bbce-e04a-4efd-a283-7c90189c1eaa",
-      "short_id": "T13",
-      "title": "ui-disc-1787318058703-task",
-      "body": "ui promote smoke",
-      "goal_id": "rl010000-0000-4000-8000-000000000001",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "baea6103-8118-41a0-80a8-60fbf680a927",
-      "short_id": "T14",
-      "title": "e2e-promoted-1787318058082",
-      "body": "from discovery",
-      "goal_id": "rl010000-0000-4000-8000-000000000001",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "5153660e-af81-4c74-8f18-408983daecb8",
-      "short_id": "T15",
-      "title": "e2e-promoted-1787318157239",
-      "body": "from discovery",
-      "goal_id": "rl010000-0000-4000-8000-000000000001",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "9f45097a-6d1e-44d4-8694-ef3cff242e64",
-      "short_id": "T16",
-      "title": "ui-disc-1787318157567-task",
-      "body": "ui promote smoke",
-      "goal_id": "rl010000-0000-4000-8000-000000000001",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "1e6f0fda-21fb-4718-b815-19164e7af4bd",
-      "short_id": "T17",
-      "title": "ui-disc-1787318179329-task",
-      "body": "ui promote smoke",
-      "goal_id": "rl010000-0000-4000-8000-000000000001",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "9341b9c0-4db6-459b-8d8d-4c45e0eb201c",
-      "short_id": "T18",
-      "title": "e2e-promoted-1787318179006",
-      "body": "from discovery",
-      "goal_id": "rl010000-0000-4000-8000-000000000001",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "a17e8ef7-5995-47ae-a5d8-ecb5743e275e",
-      "short_id": "T19",
-      "title": "e2e-promoted-1787318299901",
-      "body": "from discovery",
-      "goal_id": "rl010000-0000-4000-8000-000000000001",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "58a3319e-fa8b-4b35-b922-e36234a0eed2",
-      "short_id": "T20",
-      "title": "ui-disc-1787318300244-task",
-      "body": "ui promote smoke",
-      "goal_id": "rl010000-0000-4000-8000-000000000001",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "b62b3975-654c-469d-bc26-eea225ebd292",
-      "short_id": "T21",
-      "title": "e2e-promoted-1787318730130",
-      "body": "from discovery",
-      "goal_id": "rl010000-0000-4000-8000-000000000001",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "db09081f-e9ea-410c-bf65-a1bd633099de",
-      "short_id": "T22",
-      "title": "ui-disc-1787318730501-task",
-      "body": "ui promote smoke",
-      "goal_id": "rl010000-0000-4000-8000-000000000001",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "55156fd7-f337-4980-9b1e-1ca7032155b0",
-      "short_id": "T23",
-      "title": "e2e-promoted-1787318816959",
-      "body": "from discovery",
-      "goal_id": "rl010000-0000-4000-8000-000000000001",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "7970dac6-e709-4a3d-bf71-5d27f3b6803a",
-      "short_id": "T24",
-      "title": "ui-disc-1787318817469-task",
-      "body": "ui promote smoke",
-      "goal_id": "rl010000-0000-4000-8000-000000000001",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "4512966e-0ef9-4de8-86a8-96c3102014fa",
-      "short_id": "T25",
-      "title": "e2e-promoted-1787319535227",
-      "body": "from discovery",
-      "goal_id": "rl010000-0000-4000-8000-000000000001",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "04966adf-e337-4382-bac9-ad76e0753335",
-      "short_id": "T26",
-      "title": "e2e-promoted-1787319619036",
-      "body": "from discovery",
-      "goal_id": "rl010000-0000-4000-8000-000000000001",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "6c29119d-3049-4a17-8021-aeb1c060dbe7",
-      "short_id": "T27",
-      "title": "ui-disc-1787319619405-task",
-      "body": "ui promote smoke",
-      "goal_id": "rl010000-0000-4000-8000-000000000001",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
     },
     {
       "id": "5c337854-5424-44cb-8eb3-1c0058e74692",
@@ -413,6 +171,15 @@
       "goal_id": "",
       "created_at": "2026-12-27T04:38:53Z",
       "updated_at": "2026-12-27T04:38:53Z"
+    },
+    {
+      "id": "804e84fa-b6d6-40f7-87c9-c37ce852d2c2",
+      "short_id": "T44",
+      "title": "Refocus Phase 1 hygiene",
+      "body": "",
+      "goal_id": "",
+      "created_at": "2026-12-28T05:48:59Z",
+      "updated_at": "2026-12-28T05:48:59Z"
     }
   ],
   "decisions": [
@@ -460,16 +227,6 @@
       ],
       "created_at": "2026-12-26T03:27:07Z",
       "updated_at": "2026-12-26T03:27:07Z"
-    },
-    {
-      "id": "rl010000-0000-4000-8000-0000000000a3",
-      "short_id": "D10",
-      "title": "Bearer on mutating routes",
-      "body": "Mutations require Authorization: Bearer NOTES_API_KEY; query api_key is rejected.",
-      "change_authority": "agent",
-      "lifecycle": "retired",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T04:06:46Z"
     },
     {
       "id": "cbcd38c6-461c-419a-80df-24a367f816c1",
@@ -619,28 +376,6 @@
       ],
       "created_at": "2026-12-26T17:37:27Z",
       "updated_at": "2026-12-26T17:37:27Z"
-    },
-    {
-      "id": "rl010000-0000-4000-8000-0000000000a1",
-      "short_id": "D8",
-      "title": "Shared list envelope contract",
-      "body": "Endpoints returning note collections use items + next_cursor.",
-      "layer": 2,
-      "change_authority": "agent",
-      "lifecycle": "accepted",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T04:06:46Z"
-    },
-    {
-      "id": "rl010000-0000-4000-8000-0000000000a2",
-      "short_id": "D9",
-      "title": "Cursor over offset",
-      "body": "Offset/page params are rejected to avoid drift regressions.",
-      "layer": 2,
-      "change_authority": "agent",
-      "lifecycle": "accepted",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T04:06:46Z"
     },
     {
       "id": "ca0b70cd-bad8-453a-bd88-e5ec5bfe2256",
@@ -1013,6 +748,26 @@
       "updated_at": "2026-12-27T04:38:53Z"
     },
     {
+      "id": "4900fffc-0dbd-463a-8eaa-514e77217f1e",
+      "short_id": "D37",
+      "title": "Refocus Phase 1: hygiene before hardening",
+      "body": "Ali refocus plan 2026-12-28: sharp decision-governance core, strip before adding (D4), honest dogfood store before identity hardening in Phase 2",
+      "layer": 2,
+      "rule": "Phase 1 removes test pollution, dead GUI leftovers, and pre-strip Relay fixture junk from graph.json, and makes the AGENTS.md core-rules check blocking; no behavior features added",
+      "decided_by": "agent:muse",
+      "session_id": "sess-refocus-p1",
+      "spawned_by": "user:ali",
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "cmd/**",
+        "scripts/**",
+        "trace/**"
+      ],
+      "created_at": "2026-12-28T05:48:46Z",
+      "updated_at": "2026-12-28T05:48:46Z"
+    },
+    {
       "id": "7a90df07-4763-467d-a235-c4bf146a9367",
       "short_id": "D20",
       "title": "Capture extraction proposes, never writes",
@@ -1032,190 +787,7 @@
     }
   ],
   "assumptions": [],
-  "discoveries": [
-    {
-      "id": "01b3de00-e667-4ab2-be15-b0ecc2dc93d4",
-      "title": "ui-disc-1787318058703",
-      "body": "ui promote smoke",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "06c001f7-a48b-448f-87a3-ab4253f01a1d",
-      "title": "e2e-disc-1787306957976",
-      "body": "playwright promote",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "079e5425-a0a8-4b69-bbbc-51d41d2f7d02",
-      "title": "ui-disc-1787318179329",
-      "body": "ui promote smoke",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "09851263-e855-4e5f-8929-05f7c8140d9a",
-      "title": "e2e-disc-1787318058026",
-      "body": "playwright promote",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "0a7ecd89-9766-4376-af16-ef4f365455a8",
-      "title": "e2e-disc-1787318157193",
-      "body": "playwright promote",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "0afba57c-a018-4dfa-9d43-ca36e141a998",
-      "title": "P35-00 phase plan: active-task default is tasks[0] when all DONE",
-      "body": "Phase planner P35-00: feet-seller has 123 DONE tasks; Overview pickActiveTask and Loop items[0] bind Step 1. HTTP handleListTasks currently ignores client limit:100. Scopes S00–S03 thickened; no product code.",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "0e7e71f6-fbf6-4398-ad29-9696d677cb59",
-      "title": "ui-disc-1787307654106",
-      "body": "ui promote smoke",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "10fd636b-b1e7-4a20-b8bb-e46a07658a45",
-      "title": "ui-disc-1787318300244",
-      "body": "ui promote smoke",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "31e3ed98-8527-479a-853f-2b60a07f62bd",
-      "title": "e2e-disc-1787319535172",
-      "body": "playwright promote",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "58879e17-6906-4827-abf3-7351d86cac98",
-      "title": "#6228 fix gap review",
-      "body": "Primary client_traffics expiry/enable merge addresses #6228 without breaking #4917 same-expiry latch. Remaining gaps: (1) !dirty still adopts snapIb.Settings wholesale so stale enable=false/old expiry can overwrite master post-extend; (2) SyncInbound path keeps settings-derived clients.enable=false when nodeDisableIsStale (only skips cs.Enable latch); (3) intentional shorten vs longer stale node still loses (pre-existing monotonic adoption); (4) clearing expiry to 0 still loses to positive node expiry.",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "5ac9bd0d-a42e-430a-9add-6feb0204783e",
-      "title": "e2e-disc-1787306814208",
-      "body": "playwright promote",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "71aa8f99-2d5d-4171-9d38-045242c98cf9",
-      "title": "ui-disc-1787318157567",
-      "body": "ui promote smoke",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "7394a265-f107-4eff-8789-27803b3fbaf8",
-      "title": "ui-disc-1787306861013",
-      "body": "ui promote smoke",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "7764bf17-0365-4967-abff-3d71f5f377b4",
-      "title": "ui-disc-1787318817469",
-      "body": "ui promote smoke",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "8b27fa6c-bef1-43fe-acaa-19e256b5418e",
-      "title": "e2e-disc-1787318816886",
-      "body": "playwright promote",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "91945f23-ba61-482d-b28f-b73b54305aaf",
-      "title": "ui-disc-1787306958380",
-      "body": "ui promote smoke",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "91ae692f-01fa-4f46-b0ad-3bd8082aef75",
-      "title": "ui-disc-1787319619405",
-      "body": "ui promote smoke",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "9547151b-8815-4390-b1c4-84ded90cfe11",
-      "title": "e2e-disc-1787318299851",
-      "body": "playwright promote",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "a2d2159e-41e6-4d2f-a114-0613fda9c990",
-      "title": "e2e-disc-1787318178964",
-      "body": "playwright promote",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "b19f74cb-81ab-476f-aa4b-f9295102edb4",
-      "title": "e2e-disc-1787307653677",
-      "body": "playwright promote",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "d262e6bf-eaa0-4b28-ac96-b10a2a8de7af",
-      "title": "e2e-disc-1787306860619",
-      "body": "playwright promote",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "dab8911f-8a23-4cf9-b619-cc4044c8d10f",
-      "title": "e2e-disc-1787308189472",
-      "body": "playwright promote",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "e6115f22-733a-4f53-93b3-1f6267d3f82d",
-      "title": "ui-disc-1787318730501",
-      "body": "ui promote smoke",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "f02720fa-35a6-4854-bfc1-07b36e04dd25",
-      "title": "e2e-disc-1787318730084",
-      "body": "playwright promote",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "f3df08b1-f04c-4071-a9a1-385a9326b28b",
-      "title": "e2e-disc-1787319618989",
-      "body": "playwright promote",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "id": "f75f82f1-4514-4a61-926e-51eb9acb28b0",
-      "title": "ui-disc-1787306815248",
-      "body": "ui promote smoke",
-      "created_at": "2026-12-26T03:51:49Z",
-      "updated_at": "2026-12-26T03:51:49Z"
-    }
-  ],
+  "discoveries": [],
   "plan_changes": [],
   "claims": [],
   "evidence": [],
@@ -1224,199 +796,6 @@
       "rel": "goal_has_task",
       "from": "6e7c7488-8286-4c3e-9f2a-d05a56ac2a5c",
       "to": "aace1644-1618-455f-a7e4-0c08007b24a4"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "rl010000-0000-4000-8000-000000000010"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "rl010000-0000-4000-8000-000000000020"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "rl010000-0000-4000-8000-000000000030"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "6eb156e9-a3ca-4975-b6da-f2742b68812b"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "cdd8acbf-6144-4789-b0b1-abd6a24dadb5"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "ff9862bc-2f0c-4eef-b7ce-3138e61dd466"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "224d5bc9-bf0c-4dda-ae26-0eb0a6ee3d24"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "33dc89f3-e0bd-45c4-b640-e7f7efbbe85f"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "e146553e-4a38-4e3e-97c1-28a8b2aa3e99"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "bb3ecf1d-1ccf-49a3-ac7f-7a59d8efd23a"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "5edbd66d-3288-4152-a3a3-efca8c05d76a"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "4d48bbce-e04a-4efd-a283-7c90189c1eaa"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "baea6103-8118-41a0-80a8-60fbf680a927"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "5153660e-af81-4c74-8f18-408983daecb8"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "9f45097a-6d1e-44d4-8694-ef3cff242e64"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "1e6f0fda-21fb-4718-b815-19164e7af4bd"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "9341b9c0-4db6-459b-8d8d-4c45e0eb201c"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "a17e8ef7-5995-47ae-a5d8-ecb5743e275e"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "58a3319e-fa8b-4b35-b922-e36234a0eed2"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "b62b3975-654c-469d-bc26-eea225ebd292"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "db09081f-e9ea-410c-bf65-a1bd633099de"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "55156fd7-f337-4980-9b1e-1ca7032155b0"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "7970dac6-e709-4a3d-bf71-5d27f3b6803a"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "4512966e-0ef9-4de8-86a8-96c3102014fa"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "04966adf-e337-4382-bac9-ad76e0753335"
-    },
-    {
-      "rel": "goal_has_task",
-      "from": "rl010000-0000-4000-8000-000000000001",
-      "to": "6c29119d-3049-4a17-8021-aeb1c060dbe7"
-    },
-    {
-      "rel": "decision_affects_task",
-      "from": "rl010000-0000-4000-8000-0000000000a2",
-      "to": "rl010000-0000-4000-8000-000000000030",
-      "source_type": "USER_ASSERTED",
-      "created_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "rel": "decision_affects_task",
-      "from": "rl010000-0000-4000-8000-0000000000a1",
-      "to": "rl010000-0000-4000-8000-000000000020",
-      "source_type": "USER_ASSERTED",
-      "created_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "rel": "decision_affects_task",
-      "from": "rl010000-0000-4000-8000-0000000000a3",
-      "to": "rl010000-0000-4000-8000-000000000020",
-      "source_type": "USER_ASSERTED",
-      "created_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "rel": "decision_affects_task",
-      "from": "rl010000-0000-4000-8000-0000000000a1",
-      "to": "rl010000-0000-4000-8000-000000000010",
-      "source_type": "USER_ASSERTED",
-      "created_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "rel": "decision_affects_task",
-      "from": "rl010000-0000-4000-8000-0000000000a3",
-      "to": "rl010000-0000-4000-8000-000000000010",
-      "source_type": "USER_ASSERTED",
-      "created_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "rel": "decision_affects_task",
-      "from": "rl010000-0000-4000-8000-0000000000a2",
-      "to": "rl010000-0000-4000-8000-000000000010",
-      "source_type": "USER_ASSERTED",
-      "created_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "rel": "decision_affects_task",
-      "from": "rl010000-0000-4000-8000-0000000000a1",
-      "to": "rl010000-0000-4000-8000-000000000030",
-      "source_type": "USER_ASSERTED",
-      "created_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "rel": "decision_affects_task",
-      "from": "rl010000-0000-4000-8000-0000000000a2",
-      "to": "rl010000-0000-4000-8000-000000000020",
-      "source_type": "USER_ASSERTED",
-      "created_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "rel": "decision_affects_task",
-      "from": "rl010000-0000-4000-8000-0000000000a3",
-      "to": "rl010000-0000-4000-8000-000000000030",
-      "source_type": "USER_ASSERTED",
-      "created_at": "2026-12-26T03:51:49Z"
     },
     {
       "rel": "decision_affects_task",
@@ -1536,167 +915,6 @@
       "to": "9bbf3b93-d561-48be-a504-d823578c5f3e",
       "source_type": "USER_ASSERTED",
       "created_at": "2026-12-26T05:05:47Z"
-    },
-    {
-      "rel": "discovery_mentions_task",
-      "from": "d262e6bf-eaa0-4b28-ac96-b10a2a8de7af",
-      "to": "cdd8acbf-6144-4789-b0b1-abd6a24dadb5",
-      "source_type": "e2e",
-      "created_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "rel": "discovery_mentions_task",
-      "from": "91ae692f-01fa-4f46-b0ad-3bd8082aef75",
-      "to": "6c29119d-3049-4a17-8021-aeb1c060dbe7",
-      "source_type": "gui",
-      "created_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "rel": "discovery_mentions_task",
-      "from": "0a7ecd89-9766-4376-af16-ef4f365455a8",
-      "to": "5153660e-af81-4c74-8f18-408983daecb8",
-      "source_type": "e2e",
-      "created_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "rel": "discovery_mentions_task",
-      "from": "09851263-e855-4e5f-8929-05f7c8140d9a",
-      "to": "baea6103-8118-41a0-80a8-60fbf680a927",
-      "source_type": "e2e",
-      "created_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "rel": "discovery_mentions_task",
-      "from": "10fd636b-b1e7-4a20-b8bb-e46a07658a45",
-      "to": "58a3319e-fa8b-4b35-b922-e36234a0eed2",
-      "source_type": "gui",
-      "created_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "rel": "discovery_mentions_task",
-      "from": "01b3de00-e667-4ab2-be15-b0ecc2dc93d4",
-      "to": "4d48bbce-e04a-4efd-a283-7c90189c1eaa",
-      "source_type": "gui",
-      "created_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "rel": "discovery_mentions_task",
-      "from": "b19f74cb-81ab-476f-aa4b-f9295102edb4",
-      "to": "e146553e-4a38-4e3e-97c1-28a8b2aa3e99",
-      "source_type": "e2e",
-      "created_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "rel": "discovery_mentions_task",
-      "from": "f02720fa-35a6-4854-bfc1-07b36e04dd25",
-      "to": "b62b3975-654c-469d-bc26-eea225ebd292",
-      "source_type": "e2e",
-      "created_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "rel": "discovery_mentions_task",
-      "from": "0e7e71f6-fbf6-4398-ad29-9696d677cb59",
-      "to": "bb3ecf1d-1ccf-49a3-ac7f-7a59d8efd23a",
-      "source_type": "gui",
-      "created_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "rel": "discovery_mentions_task",
-      "from": "5ac9bd0d-a42e-430a-9add-6feb0204783e",
-      "to": "6eb156e9-a3ca-4975-b6da-f2742b68812b",
-      "source_type": "e2e",
-      "created_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "rel": "discovery_mentions_task",
-      "from": "8b27fa6c-bef1-43fe-acaa-19e256b5418e",
-      "to": "55156fd7-f337-4980-9b1e-1ca7032155b0",
-      "source_type": "e2e",
-      "created_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "rel": "discovery_mentions_task",
-      "from": "7394a265-f107-4eff-8789-27803b3fbaf8",
-      "to": "ff9862bc-2f0c-4eef-b7ce-3138e61dd466",
-      "source_type": "gui",
-      "created_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "rel": "discovery_mentions_task",
-      "from": "71aa8f99-2d5d-4171-9d38-045242c98cf9",
-      "to": "9f45097a-6d1e-44d4-8694-ef3cff242e64",
-      "source_type": "gui",
-      "created_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "rel": "discovery_mentions_task",
-      "from": "9547151b-8815-4390-b1c4-84ded90cfe11",
-      "to": "a17e8ef7-5995-47ae-a5d8-ecb5743e275e",
-      "source_type": "e2e",
-      "created_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "rel": "discovery_mentions_task",
-      "from": "a2d2159e-41e6-4d2f-a114-0613fda9c990",
-      "to": "9341b9c0-4db6-459b-8d8d-4c45e0eb201c",
-      "source_type": "e2e",
-      "created_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "rel": "discovery_mentions_task",
-      "from": "31e3ed98-8527-479a-853f-2b60a07f62bd",
-      "to": "4512966e-0ef9-4de8-86a8-96c3102014fa",
-      "source_type": "e2e",
-      "created_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "rel": "discovery_mentions_task",
-      "from": "f3df08b1-f04c-4071-a9a1-385a9326b28b",
-      "to": "04966adf-e337-4382-bac9-ad76e0753335",
-      "source_type": "e2e",
-      "created_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "rel": "discovery_mentions_task",
-      "from": "7764bf17-0365-4967-abff-3d71f5f377b4",
-      "to": "7970dac6-e709-4a3d-bf71-5d27f3b6803a",
-      "source_type": "gui",
-      "created_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "rel": "discovery_mentions_task",
-      "from": "079e5425-a0a8-4b69-bbbc-51d41d2f7d02",
-      "to": "1e6f0fda-21fb-4718-b815-19164e7af4bd",
-      "source_type": "gui",
-      "created_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "rel": "discovery_mentions_task",
-      "from": "e6115f22-733a-4f53-93b3-1f6267d3f82d",
-      "to": "db09081f-e9ea-410c-bf65-a1bd633099de",
-      "source_type": "gui",
-      "created_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "rel": "discovery_mentions_task",
-      "from": "dab8911f-8a23-4cf9-b619-cc4044c8d10f",
-      "to": "5edbd66d-3288-4152-a3a3-efca8c05d76a",
-      "source_type": "e2e",
-      "created_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "rel": "discovery_mentions_task",
-      "from": "06c001f7-a48b-448f-87a3-ab4253f01a1d",
-      "to": "33dc89f3-e0bd-45c4-b640-e7f7efbbe85f",
-      "source_type": "e2e",
-      "created_at": "2026-12-26T03:51:49Z"
-    },
-    {
-      "rel": "discovery_mentions_task",
-      "from": "91945f23-ba61-482d-b28f-b73b54305aaf",
-      "to": "224d5bc9-bf0c-4dda-ae26-0eb0a6ee3d24",
-      "source_type": "gui",
-      "created_at": "2026-12-26T03:51:49Z"
     }
   ],
   "findings": [],
@@ -2164,6 +1382,14 @@
     },
     {
       "decision_id": "025c713a-a3ce-4af9-9a48-e562e2f7a3b1",
+      "path": "cmd/trace/install_test.go",
+      "first_seen_at": "2026-12-28T05:49:08.155989479Z",
+      "last_seen_at": "2026-12-28T05:49:08.155989479Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "025c713a-a3ce-4af9-9a48-e562e2f7a3b1",
       "path": "cmd/trace/search.go",
       "first_seen_at": "2026-12-27T04:40:32.882379385Z",
       "last_seen_at": "2026-12-27T04:40:32.882379385Z",
@@ -2211,6 +1437,14 @@
       "last_source": "record"
     },
     {
+      "decision_id": "037626b4-0a9d-4212-a8fa-13bc73da2451",
+      "path": "trace/graph.json",
+      "first_seen_at": "2026-12-28T05:49:09.355703246Z",
+      "last_seen_at": "2026-12-28T05:49:09.355703246Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
       "decision_id": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
       "path": "cmd/trace/add.go",
       "first_seen_at": "2026-12-27T04:40:31.844039423Z",
@@ -2239,6 +1473,14 @@
       "path": "cmd/trace/help.go",
       "first_seen_at": "2026-12-27T04:18:25.709193617Z",
       "last_seen_at": "2026-12-27T04:18:25.709193617Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
+      "path": "cmd/trace/install_test.go",
+      "first_seen_at": "2026-12-28T05:49:08.293295304Z",
+      "last_seen_at": "2026-12-28T05:49:08.293295304Z",
       "touch_count": 1,
       "last_source": "record"
     },
@@ -2291,6 +1533,14 @@
       "last_source": "record"
     },
     {
+      "decision_id": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
+      "path": "trace/graph.json",
+      "first_seen_at": "2026-12-28T05:49:09.310538226Z",
+      "last_seen_at": "2026-12-28T05:49:09.310538226Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
       "decision_id": "060cedb7-84e2-4e37-b28e-3f63463fb115",
       "path": "README.md",
       "first_seen_at": "2026-12-27T04:18:27.176944613Z",
@@ -2327,6 +1577,14 @@
       "path": "cmd/trace/help.go",
       "first_seen_at": "2026-12-27T04:18:25.334436485Z",
       "last_seen_at": "2026-12-27T04:18:25.334436485Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "060cedb7-84e2-4e37-b28e-3f63463fb115",
+      "path": "cmd/trace/install_test.go",
+      "first_seen_at": "2026-12-28T05:49:08.06820468Z",
+      "last_seen_at": "2026-12-28T05:49:08.06820468Z",
       "touch_count": 1,
       "last_source": "record"
     },
@@ -2379,6 +1637,22 @@
       "last_source": "record"
     },
     {
+      "decision_id": "060cedb7-84e2-4e37-b28e-3f63463fb115",
+      "path": "scripts/ci-dogfood.sh",
+      "first_seen_at": "2026-12-28T05:49:09.727906073Z",
+      "last_seen_at": "2026-12-28T05:49:09.727906073Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "060cedb7-84e2-4e37-b28e-3f63463fb115",
+      "path": "trace/graph.json",
+      "first_seen_at": "2026-12-28T05:49:09.264407818Z",
+      "last_seen_at": "2026-12-28T05:49:09.264407818Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
       "decision_id": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
       "path": "cmd/trace/add.go",
       "first_seen_at": "2026-12-27T04:40:31.977293708Z",
@@ -2407,6 +1681,14 @@
       "path": "cmd/trace/help.go",
       "first_seen_at": "2026-12-27T04:18:25.936819184Z",
       "last_seen_at": "2026-12-27T04:18:25.936819184Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
+      "path": "cmd/trace/install_test.go",
+      "first_seen_at": "2026-12-28T05:49:08.436298851Z",
+      "last_seen_at": "2026-12-28T05:49:08.436298851Z",
       "touch_count": 1,
       "last_source": "record"
     },
@@ -2459,6 +1741,14 @@
       "last_source": "record"
     },
     {
+      "decision_id": "1c911b65-ffc8-4140-9d74-8789264e5c35",
+      "path": "trace/graph.json",
+      "first_seen_at": "2026-12-28T05:49:09.501281716Z",
+      "last_seen_at": "2026-12-28T05:49:09.501281716Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
       "decision_id": "28f2f352-45cd-4339-b863-da58dbd84a11",
       "path": "cmd/trace/add.go",
       "first_seen_at": "2026-12-27T04:40:31.798121633Z",
@@ -2487,6 +1777,14 @@
       "path": "cmd/trace/help.go",
       "first_seen_at": "2026-12-27T04:18:25.635929592Z",
       "last_seen_at": "2026-12-27T04:18:25.635929592Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "28f2f352-45cd-4339-b863-da58dbd84a11",
+      "path": "cmd/trace/install_test.go",
+      "first_seen_at": "2026-12-28T05:49:08.245922852Z",
+      "last_seen_at": "2026-12-28T05:49:08.245922852Z",
       "touch_count": 1,
       "last_source": "record"
     },
@@ -2556,6 +1854,14 @@
     },
     {
       "decision_id": "3cda47d7-0123-4fc1-bac0-20084ca3577b",
+      "path": "cmd/trace/install_test.go",
+      "first_seen_at": "2026-12-28T05:49:08.668552295Z",
+      "last_seen_at": "2026-12-28T05:49:08.668552295Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "3cda47d7-0123-4fc1-bac0-20084ca3577b",
       "path": "cmd/trace/search.go",
       "first_seen_at": "2026-12-27T04:40:33.406090301Z",
       "last_seen_at": "2026-12-27T04:40:33.406090301Z",
@@ -2620,6 +1926,14 @@
     },
     {
       "decision_id": "45d0dc6d-9cd3-4101-810e-65df624d0211",
+      "path": "cmd/trace/install_test.go",
+      "first_seen_at": "2026-12-28T05:49:08.580288537Z",
+      "last_seen_at": "2026-12-28T05:49:08.580288537Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "45d0dc6d-9cd3-4101-810e-65df624d0211",
       "path": "cmd/trace/search.go",
       "first_seen_at": "2026-12-27T04:40:33.312107841Z",
       "last_seen_at": "2026-12-27T04:40:33.312107841Z",
@@ -2631,6 +1945,38 @@
       "path": "cmd/trace/tasks.go",
       "first_seen_at": "2026-12-27T04:40:34.453029648Z",
       "last_seen_at": "2026-12-27T04:40:34.453029648Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "45d0dc6d-9cd3-4101-810e-65df624d0211",
+      "path": "trace/graph.json",
+      "first_seen_at": "2026-12-28T05:49:09.401335026Z",
+      "last_seen_at": "2026-12-28T05:49:09.401335026Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "4900fffc-0dbd-463a-8eaa-514e77217f1e",
+      "path": "cmd/trace/install_test.go",
+      "first_seen_at": "2026-12-28T05:49:09.078158543Z",
+      "last_seen_at": "2026-12-28T05:49:09.078158543Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "4900fffc-0dbd-463a-8eaa-514e77217f1e",
+      "path": "scripts/ci-dogfood.sh",
+      "first_seen_at": "2026-12-28T05:49:09.774034678Z",
+      "last_seen_at": "2026-12-28T05:49:09.774034678Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "4900fffc-0dbd-463a-8eaa-514e77217f1e",
+      "path": "trace/graph.json",
+      "first_seen_at": "2026-12-28T05:49:09.54606969Z",
+      "last_seen_at": "2026-12-28T05:49:09.54606969Z",
       "touch_count": 1,
       "last_source": "record"
     },
@@ -2663,6 +2009,14 @@
       "path": "cmd/trace/help.go",
       "first_seen_at": "2026-12-27T04:18:26.479197057Z",
       "last_seen_at": "2026-12-27T04:18:26.479197057Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "51addff4-6213-469c-93e9-0083fd099c45",
+      "path": "cmd/trace/install_test.go",
+      "first_seen_at": "2026-12-28T05:49:08.760212049Z",
+      "last_seen_at": "2026-12-28T05:49:08.760212049Z",
       "touch_count": 1,
       "last_source": "record"
     },
@@ -2732,6 +2086,14 @@
     },
     {
       "decision_id": "53000280-e1ae-4464-83a9-fd82f24856e1",
+      "path": "cmd/trace/install_test.go",
+      "first_seen_at": "2026-12-28T05:49:08.11149114Z",
+      "last_seen_at": "2026-12-28T05:49:08.11149114Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "53000280-e1ae-4464-83a9-fd82f24856e1",
       "path": "cmd/trace/search.go",
       "first_seen_at": "2026-12-27T04:40:32.824712614Z",
       "last_seen_at": "2026-12-27T04:40:32.824712614Z",
@@ -2783,6 +2145,14 @@
       "path": "cmd/trace/help.go",
       "first_seen_at": "2026-12-27T04:18:25.783769881Z",
       "last_seen_at": "2026-12-27T04:18:25.783769881Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "53840526-c434-4384-9c19-5a736f688732",
+      "path": "cmd/trace/install_test.go",
+      "first_seen_at": "2026-12-28T05:49:08.341420827Z",
+      "last_seen_at": "2026-12-28T05:49:08.341420827Z",
       "touch_count": 1,
       "last_source": "record"
     },
@@ -2852,6 +2222,14 @@
     },
     {
       "decision_id": "595e113c-8212-41ac-a629-66234e9b5c44",
+      "path": "cmd/trace/install_test.go",
+      "first_seen_at": "2026-12-28T05:49:08.489655493Z",
+      "last_seen_at": "2026-12-28T05:49:08.489655493Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "595e113c-8212-41ac-a629-66234e9b5c44",
       "path": "cmd/trace/search.go",
       "first_seen_at": "2026-12-27T04:40:33.217532962Z",
       "last_seen_at": "2026-12-27T04:40:33.217532962Z",
@@ -2871,6 +2249,14 @@
       "path": "cmd/trace/add.go",
       "first_seen_at": "2026-12-27T04:40:32.508745501Z",
       "last_seen_at": "2026-12-27T04:40:32.508745501Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "5dc58d92-5219-43a3-8fe1-db6cc08cef04",
+      "path": "cmd/trace/install_test.go",
+      "first_seen_at": "2026-12-28T05:49:09.031749867Z",
+      "last_seen_at": "2026-12-28T05:49:09.031749867Z",
       "touch_count": 1,
       "last_source": "record"
     },
@@ -2940,6 +2326,14 @@
     },
     {
       "decision_id": "95cacb7c-8cb6-44c9-a42b-9738a1abbac6",
+      "path": "cmd/trace/install_test.go",
+      "first_seen_at": "2026-12-28T05:49:07.923422625Z",
+      "last_seen_at": "2026-12-28T05:49:07.923422625Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "95cacb7c-8cb6-44c9-a42b-9738a1abbac6",
       "path": "cmd/trace/search.go",
       "first_seen_at": "2026-12-27T04:40:32.554688307Z",
       "last_seen_at": "2026-12-27T04:40:32.554688307Z",
@@ -2987,6 +2381,22 @@
       "last_source": "record"
     },
     {
+      "decision_id": "95cacb7c-8cb6-44c9-a42b-9738a1abbac6",
+      "path": "scripts/ci-dogfood.sh",
+      "first_seen_at": "2026-12-28T05:49:09.593461942Z",
+      "last_seen_at": "2026-12-28T05:49:09.593461942Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "95cacb7c-8cb6-44c9-a42b-9738a1abbac6",
+      "path": "trace/graph.json",
+      "first_seen_at": "2026-12-28T05:49:09.127899339Z",
+      "last_seen_at": "2026-12-28T05:49:09.127899339Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
       "decision_id": "a598a893-4b55-4996-810c-540aff8be760",
       "path": "cmd/trace/add.go",
       "first_seen_at": "2026-12-27T04:40:32.066835173Z",
@@ -3015,6 +2425,14 @@
       "path": "cmd/trace/help.go",
       "first_seen_at": "2026-12-27T04:18:26.093395688Z",
       "last_seen_at": "2026-12-27T04:18:26.093395688Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "a598a893-4b55-4996-810c-540aff8be760",
+      "path": "cmd/trace/install_test.go",
+      "first_seen_at": "2026-12-28T05:49:08.535583808Z",
+      "last_seen_at": "2026-12-28T05:49:08.535583808Z",
       "touch_count": 1,
       "last_source": "record"
     },
@@ -3059,6 +2477,14 @@
       "last_source": "record"
     },
     {
+      "decision_id": "a9e4cfe7-469f-43a5-bc48-0f6f6be7738e",
+      "path": "trace/graph.json",
+      "first_seen_at": "2026-12-28T05:49:09.447158694Z",
+      "last_seen_at": "2026-12-28T05:49:09.447158694Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
       "decision_id": "b607e34c-2619-4c53-ab91-bd1e2d72451a",
       "path": "cmd/trace/add.go",
       "first_seen_at": "2026-12-27T04:40:32.156065392Z",
@@ -3087,6 +2513,14 @@
       "path": "cmd/trace/help.go",
       "first_seen_at": "2026-12-27T04:18:26.254722937Z",
       "last_seen_at": "2026-12-27T04:18:26.254722937Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "b607e34c-2619-4c53-ab91-bd1e2d72451a",
+      "path": "cmd/trace/install_test.go",
+      "first_seen_at": "2026-12-28T05:49:08.623851111Z",
+      "last_seen_at": "2026-12-28T05:49:08.623851111Z",
       "touch_count": 1,
       "last_source": "record"
     },
@@ -3156,6 +2590,14 @@
     },
     {
       "decision_id": "c1021240-e847-47e5-abe9-74ba13e9ed77",
+      "path": "cmd/trace/install_test.go",
+      "first_seen_at": "2026-12-28T05:49:08.984723925Z",
+      "last_seen_at": "2026-12-28T05:49:08.984723925Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "c1021240-e847-47e5-abe9-74ba13e9ed77",
       "path": "cmd/trace/search.go",
       "first_seen_at": "2026-12-27T04:40:33.692382992Z",
       "last_seen_at": "2026-12-27T04:40:33.692382992Z",
@@ -3207,6 +2649,14 @@
       "path": "cmd/trace/help.go",
       "first_seen_at": "2026-12-27T04:18:26.629717436Z",
       "last_seen_at": "2026-12-27T04:18:26.629717436Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "c1490086-9fc1-415e-ab04-9dc533503f90",
+      "path": "cmd/trace/install_test.go",
+      "first_seen_at": "2026-12-28T05:49:08.892059723Z",
+      "last_seen_at": "2026-12-28T05:49:08.892059723Z",
       "touch_count": 1,
       "last_source": "record"
     },
@@ -3279,6 +2729,14 @@
       "path": "cmd/trace/help.go",
       "first_seen_at": "2026-12-27T04:18:25.857780947Z",
       "last_seen_at": "2026-12-27T04:18:25.857780947Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "ca0b70cd-bad8-453a-bd88-e5ec5bfe2256",
+      "path": "cmd/trace/install_test.go",
+      "first_seen_at": "2026-12-28T05:49:08.389246479Z",
+      "last_seen_at": "2026-12-28T05:49:08.389246479Z",
       "touch_count": 1,
       "last_source": "record"
     },
@@ -3364,6 +2822,14 @@
     },
     {
       "decision_id": "da2f45c7-0355-4993-b553-be313e0a39d1",
+      "path": "cmd/trace/install_test.go",
+      "first_seen_at": "2026-12-28T05:49:08.713700289Z",
+      "last_seen_at": "2026-12-28T05:49:08.713700289Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "da2f45c7-0355-4993-b553-be313e0a39d1",
       "path": "cmd/trace/search.go",
       "first_seen_at": "2026-12-27T04:40:33.452635962Z",
       "last_seen_at": "2026-12-27T04:40:33.452635962Z",
@@ -3415,6 +2881,14 @@
       "path": "cmd/trace/help.go",
       "first_seen_at": "2026-12-27T04:18:26.55465988Z",
       "last_seen_at": "2026-12-27T04:18:26.55465988Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "e13ed62b-e583-4779-b43d-a31466b6dadd",
+      "path": "cmd/trace/install_test.go",
+      "first_seen_at": "2026-12-28T05:49:08.84729865Z",
+      "last_seen_at": "2026-12-28T05:49:08.84729865Z",
       "touch_count": 1,
       "last_source": "record"
     },
@@ -3492,6 +2966,14 @@
     },
     {
       "decision_id": "e18c6a07-ba30-4a80-a54e-4096d9eddbe6",
+      "path": "cmd/trace/install_test.go",
+      "first_seen_at": "2026-12-28T05:49:07.97135043Z",
+      "last_seen_at": "2026-12-28T05:49:07.97135043Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "e18c6a07-ba30-4a80-a54e-4096d9eddbe6",
       "path": "cmd/trace/search.go",
       "first_seen_at": "2026-12-27T04:40:32.600874239Z",
       "last_seen_at": "2026-12-27T04:40:32.600874239Z",
@@ -3539,6 +3021,22 @@
       "last_source": "record"
     },
     {
+      "decision_id": "e18c6a07-ba30-4a80-a54e-4096d9eddbe6",
+      "path": "scripts/ci-dogfood.sh",
+      "first_seen_at": "2026-12-28T05:49:09.638627662Z",
+      "last_seen_at": "2026-12-28T05:49:09.638627662Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "e18c6a07-ba30-4a80-a54e-4096d9eddbe6",
+      "path": "trace/graph.json",
+      "first_seen_at": "2026-12-28T05:49:09.173967133Z",
+      "last_seen_at": "2026-12-28T05:49:09.173967133Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
       "decision_id": "e3e49d6a-2ca7-40af-a240-2424d01c092a",
       "path": "cmd/trace/add.go",
       "first_seen_at": "2026-12-27T04:40:32.421880692Z",
@@ -3567,6 +3065,14 @@
       "path": "cmd/trace/help.go",
       "first_seen_at": "2026-12-27T04:18:26.705384656Z",
       "last_seen_at": "2026-12-27T04:18:26.705384656Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "e3e49d6a-2ca7-40af-a240-2424d01c092a",
+      "path": "cmd/trace/install_test.go",
+      "first_seen_at": "2026-12-28T05:49:08.940757254Z",
+      "last_seen_at": "2026-12-28T05:49:08.940757254Z",
       "touch_count": 1,
       "last_source": "record"
     },
@@ -3660,6 +3166,14 @@
     },
     {
       "decision_id": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
+      "path": "cmd/trace/install_test.go",
+      "first_seen_at": "2026-12-28T05:49:08.023261804Z",
+      "last_seen_at": "2026-12-28T05:49:08.023261804Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
       "path": "cmd/trace/search.go",
       "first_seen_at": "2026-12-27T04:40:32.645285687Z",
       "last_seen_at": "2026-12-27T04:40:32.645285687Z",
@@ -3707,6 +3221,22 @@
       "last_source": "record"
     },
     {
+      "decision_id": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
+      "path": "scripts/ci-dogfood.sh",
+      "first_seen_at": "2026-12-28T05:49:09.682823807Z",
+      "last_seen_at": "2026-12-28T05:49:09.682823807Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
+      "path": "trace/graph.json",
+      "first_seen_at": "2026-12-28T05:49:09.219413926Z",
+      "last_seen_at": "2026-12-28T05:49:09.219413926Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
       "decision_id": "fb6ab0e1-f58a-40f8-b224-494bcf78cb15",
       "path": "cmd/trace/add.go",
       "first_seen_at": "2026-12-27T04:40:31.754110025Z",
@@ -3735,6 +3265,14 @@
       "path": "cmd/trace/help.go",
       "first_seen_at": "2026-12-27T04:18:25.562410654Z",
       "last_seen_at": "2026-12-27T04:18:25.562410654Z",
+      "touch_count": 1,
+      "last_source": "record"
+    },
+    {
+      "decision_id": "fb6ab0e1-f58a-40f8-b224-494bcf78cb15",
+      "path": "cmd/trace/install_test.go",
+      "first_seen_at": "2026-12-28T05:49:08.201192786Z",
+      "last_seen_at": "2026-12-28T05:49:08.201192786Z",
       "touch_count": 1,
       "last_source": "record"
     },
@@ -3805,20 +3343,18 @@
       "actor": "agent:muse",
       "spawned_by": "user:ali",
       "started_at": "2026-12-27T04:38:53Z",
+      "ended_at": "2026-12-27T04:50:06.542356331Z",
       "summary": "Work remaining Trace issues: CLI honesty parity then evidence closures"
-    }
-  ],
-  "actor_claims": [
+    },
     {
-      "id": "claim-a3639ba5",
-      "session_id": "sess-keygen-guidance",
-      "path": "internal/config/config.go",
-      "note": "keygen guidance fix",
-      "claimed_at": "2026-12-27T04:16:51.277003238Z",
-      "expires_at": "2026-12-27T06:16:51.277003238Z"
+      "id": "sess-refocus-p1",
+      "actor": "agent:muse",
+      "spawned_by": "user:ali",
+      "started_at": "2026-12-28T05:48:46Z",
+      "summary": "Refocus Phase 1 hygiene and dogfood cleanup"
     }
   ],
-  "exported_at_commit": "0c1c2f72475bf2bcc554ad59f06486eea5873810",
+  "exported_at_commit": "e909f424eae170d27f8439902e01f1dabcd92ea5",
   "events": [
     {
       "id": "df9f8743-b6e7-45a9-8712-6dde6ff331af",
@@ -4011,306 +3547,6 @@
       }
     },
     {
-      "id": "10e04f47-311a-4b08-8ea7-812d0992c8a5",
-      "ts": "2026-12-26T03:51:48.983978387Z",
-      "type": "entity.created",
-      "entity_type": "goal",
-      "entity_id": "rl010000-0000-4000-8000-000000000001",
-      "payload": {
-        "title": "Relay project: v2 baseline + tags + search with overlap"
-      }
-    },
-    {
-      "id": "1fd33f28-2c36-46be-b0bb-e5744bac69bd",
-      "ts": "2026-12-26T03:51:48.986032537Z",
-      "type": "entity.created",
-      "entity_type": "task",
-      "entity_id": "rl010000-0000-4000-8000-000000000010",
-      "payload": {
-        "title": "A1: v2 baseline (cursor + Bearer)"
-      }
-    },
-    {
-      "id": "73840c1c-04d9-4880-ba4d-a114efd85c10",
-      "ts": "2026-12-26T03:51:48.987951334Z",
-      "type": "entity.created",
-      "entity_type": "task",
-      "entity_id": "rl010000-0000-4000-8000-000000000020",
-      "payload": {
-        "title": "A2: tags endpoints with overlap"
-      }
-    },
-    {
-      "id": "edb13e2e-4b34-4bb2-b7e0-54b4509aba51",
-      "ts": "2026-12-26T03:51:48.989727888Z",
-      "type": "entity.created",
-      "entity_type": "task",
-      "entity_id": "rl010000-0000-4000-8000-000000000030",
-      "payload": {
-        "title": "A3: search + tag filter with overlap"
-      }
-    },
-    {
-      "id": "10a45ac0-7143-49dd-b7db-27a05e42e309",
-      "ts": "2026-12-26T03:51:48.991643109Z",
-      "type": "entity.created",
-      "entity_type": "task",
-      "entity_id": "6eb156e9-a3ca-4975-b6da-f2742b68812b",
-      "payload": {
-        "title": "e2e-promoted-1787306814320"
-      }
-    },
-    {
-      "id": "1268d748-3016-4a37-a52d-47a76972a41c",
-      "ts": "2026-12-26T03:51:48.993586463Z",
-      "type": "entity.created",
-      "entity_type": "task",
-      "entity_id": "cdd8acbf-6144-4789-b0b1-abd6a24dadb5",
-      "payload": {
-        "title": "e2e-promoted-1787306860669"
-      }
-    },
-    {
-      "id": "e2ebe371-5d6a-4219-b3cd-ed6cbd1e747f",
-      "ts": "2026-12-26T03:51:48.995490708Z",
-      "type": "entity.created",
-      "entity_type": "task",
-      "entity_id": "ff9862bc-2f0c-4eef-b7ce-3138e61dd466",
-      "payload": {
-        "title": "ui-disc-1787306861013-task"
-      }
-    },
-    {
-      "id": "ded85143-ef6d-45be-a59c-6471fae8fe74",
-      "ts": "2026-12-26T03:51:48.997675043Z",
-      "type": "entity.created",
-      "entity_type": "task",
-      "entity_id": "224d5bc9-bf0c-4dda-ae26-0eb0a6ee3d24",
-      "payload": {
-        "title": "ui-disc-1787306958380-task"
-      }
-    },
-    {
-      "id": "44b11123-a589-48d2-a9b2-78db7c517287",
-      "ts": "2026-12-26T03:51:48.999598167Z",
-      "type": "entity.created",
-      "entity_type": "task",
-      "entity_id": "33dc89f3-e0bd-45c4-b640-e7f7efbbe85f",
-      "payload": {
-        "title": "e2e-promoted-1787306958036"
-      }
-    },
-    {
-      "id": "c16f7863-f027-47d1-87ab-11470b5f085b",
-      "ts": "2026-12-26T03:51:49.001446718Z",
-      "type": "entity.created",
-      "entity_type": "task",
-      "entity_id": "e146553e-4a38-4e3e-97c1-28a8b2aa3e99",
-      "payload": {
-        "title": "e2e-promoted-1787307653728"
-      }
-    },
-    {
-      "id": "28c64186-ae3d-49d5-b68c-03100e8a22b6",
-      "ts": "2026-12-26T03:51:49.003202451Z",
-      "type": "entity.created",
-      "entity_type": "task",
-      "entity_id": "bb3ecf1d-1ccf-49a3-ac7f-7a59d8efd23a",
-      "payload": {
-        "title": "ui-disc-1787307654106-task"
-      }
-    },
-    {
-      "id": "1fda2ea9-fe7e-47c1-85a7-2bc7d0297112",
-      "ts": "2026-12-26T03:51:49.005001729Z",
-      "type": "entity.created",
-      "entity_type": "task",
-      "entity_id": "5edbd66d-3288-4152-a3a3-efca8c05d76a",
-      "payload": {
-        "title": "e2e-promoted-1787308189518"
-      }
-    },
-    {
-      "id": "a2c7ad5d-8bf7-45c2-b611-3f7e709444a9",
-      "ts": "2026-12-26T03:51:49.006800726Z",
-      "type": "entity.created",
-      "entity_type": "task",
-      "entity_id": "4d48bbce-e04a-4efd-a283-7c90189c1eaa",
-      "payload": {
-        "title": "ui-disc-1787318058703-task"
-      }
-    },
-    {
-      "id": "9268990e-47f2-494d-9350-ad7fa7e31ec3",
-      "ts": "2026-12-26T03:51:49.008634315Z",
-      "type": "entity.created",
-      "entity_type": "task",
-      "entity_id": "baea6103-8118-41a0-80a8-60fbf680a927",
-      "payload": {
-        "title": "e2e-promoted-1787318058082"
-      }
-    },
-    {
-      "id": "25988d86-733a-4d57-a381-41cebed5dce3",
-      "ts": "2026-12-26T03:51:49.010480584Z",
-      "type": "entity.created",
-      "entity_type": "task",
-      "entity_id": "5153660e-af81-4c74-8f18-408983daecb8",
-      "payload": {
-        "title": "e2e-promoted-1787318157239"
-      }
-    },
-    {
-      "id": "d5c5c264-5e69-4fb8-ae6a-88db3dc99ea8",
-      "ts": "2026-12-26T03:51:49.012195395Z",
-      "type": "entity.created",
-      "entity_type": "task",
-      "entity_id": "9f45097a-6d1e-44d4-8694-ef3cff242e64",
-      "payload": {
-        "title": "ui-disc-1787318157567-task"
-      }
-    },
-    {
-      "id": "41558dc5-40fa-4223-adab-b2b88a2e955b",
-      "ts": "2026-12-26T03:51:49.013944878Z",
-      "type": "entity.created",
-      "entity_type": "task",
-      "entity_id": "1e6f0fda-21fb-4718-b815-19164e7af4bd",
-      "payload": {
-        "title": "ui-disc-1787318179329-task"
-      }
-    },
-    {
-      "id": "4304699b-3673-4692-80cd-cfadfe2c9b20",
-      "ts": "2026-12-26T03:51:49.015619138Z",
-      "type": "entity.created",
-      "entity_type": "task",
-      "entity_id": "9341b9c0-4db6-459b-8d8d-4c45e0eb201c",
-      "payload": {
-        "title": "e2e-promoted-1787318179006"
-      }
-    },
-    {
-      "id": "ff22f4eb-c16e-4a0a-aa75-3edd9576f915",
-      "ts": "2026-12-26T03:51:49.017402512Z",
-      "type": "entity.created",
-      "entity_type": "task",
-      "entity_id": "a17e8ef7-5995-47ae-a5d8-ecb5743e275e",
-      "payload": {
-        "title": "e2e-promoted-1787318299901"
-      }
-    },
-    {
-      "id": "1a7a37c9-7d09-40ff-b661-7af2a0b9594c",
-      "ts": "2026-12-26T03:51:49.019173698Z",
-      "type": "entity.created",
-      "entity_type": "task",
-      "entity_id": "58a3319e-fa8b-4b35-b922-e36234a0eed2",
-      "payload": {
-        "title": "ui-disc-1787318300244-task"
-      }
-    },
-    {
-      "id": "4a1e095d-d80c-4eba-a2a0-847a0de66d6a",
-      "ts": "2026-12-26T03:51:49.020965224Z",
-      "type": "entity.created",
-      "entity_type": "task",
-      "entity_id": "b62b3975-654c-469d-bc26-eea225ebd292",
-      "payload": {
-        "title": "e2e-promoted-1787318730130"
-      }
-    },
-    {
-      "id": "41ffb06c-5edc-4c5e-8dd8-9683517a6711",
-      "ts": "2026-12-26T03:51:49.022733305Z",
-      "type": "entity.created",
-      "entity_type": "task",
-      "entity_id": "db09081f-e9ea-410c-bf65-a1bd633099de",
-      "payload": {
-        "title": "ui-disc-1787318730501-task"
-      }
-    },
-    {
-      "id": "771a41a8-51b9-4f52-9265-0d1fcece361d",
-      "ts": "2026-12-26T03:51:49.024689828Z",
-      "type": "entity.created",
-      "entity_type": "task",
-      "entity_id": "55156fd7-f337-4980-9b1e-1ca7032155b0",
-      "payload": {
-        "title": "e2e-promoted-1787318816959"
-      }
-    },
-    {
-      "id": "ce8c84ff-eee4-4795-9156-792be73e19ab",
-      "ts": "2026-12-26T03:51:49.026536638Z",
-      "type": "entity.created",
-      "entity_type": "task",
-      "entity_id": "7970dac6-e709-4a3d-bf71-5d27f3b6803a",
-      "payload": {
-        "title": "ui-disc-1787318817469-task"
-      }
-    },
-    {
-      "id": "1f8d1764-8ed1-408f-9456-efc686a15150",
-      "ts": "2026-12-26T03:51:49.028328775Z",
-      "type": "entity.created",
-      "entity_type": "task",
-      "entity_id": "4512966e-0ef9-4de8-86a8-96c3102014fa",
-      "payload": {
-        "title": "e2e-promoted-1787319535227"
-      }
-    },
-    {
-      "id": "618a40d9-5d16-4aa7-b7d5-73fde52d3da3",
-      "ts": "2026-12-26T03:51:49.030054332Z",
-      "type": "entity.created",
-      "entity_type": "task",
-      "entity_id": "04966adf-e337-4382-bac9-ad76e0753335",
-      "payload": {
-        "title": "e2e-promoted-1787319619036"
-      }
-    },
-    {
-      "id": "2d9eb6bc-ea11-43c6-bee2-1beb6a2d0a4c",
-      "ts": "2026-12-26T03:51:49.031857265Z",
-      "type": "entity.created",
-      "entity_type": "task",
-      "entity_id": "6c29119d-3049-4a17-8021-aeb1c060dbe7",
-      "payload": {
-        "title": "ui-disc-1787319619405-task"
-      }
-    },
-    {
-      "id": "2f4c4f86-ed5c-4e59-ba9b-a7fbbe533169",
-      "ts": "2026-12-26T03:51:49.033970173Z",
-      "type": "entity.created",
-      "entity_type": "decision",
-      "entity_id": "rl010000-0000-4000-8000-0000000000a1",
-      "payload": {
-        "title": "Shared list envelope contract"
-      }
-    },
-    {
-      "id": "2bdf7a26-0dcf-418e-83eb-59657aa2f283",
-      "ts": "2026-12-26T03:51:49.035833998Z",
-      "type": "entity.created",
-      "entity_type": "decision",
-      "entity_id": "rl010000-0000-4000-8000-0000000000a2",
-      "payload": {
-        "title": "Cursor over offset"
-      }
-    },
-    {
-      "id": "080ac8c3-7fc7-4e37-9778-31bea4229e79",
-      "ts": "2026-12-26T03:51:49.037677231Z",
-      "type": "entity.created",
-      "entity_type": "decision",
-      "entity_id": "rl010000-0000-4000-8000-0000000000a3",
-      "payload": {
-        "title": "Bearer on mutating routes"
-      }
-    },
-    {
       "id": "69ffdf89-6aa6-47e2-8462-0ff505a5b107",
       "ts": "2026-12-26T03:51:49.039473054Z",
       "type": "entity.created",
@@ -4318,714 +3554,6 @@
       "entity_id": "cbcd38c6-461c-419a-80df-24a367f816c1",
       "payload": {
         "title": "P32-S03-02 depth review PASS"
-      }
-    },
-    {
-      "id": "7580cb28-993f-49cb-9373-6fd6df9ffab3",
-      "ts": "2026-12-26T03:51:49.041299302Z",
-      "type": "entity.created",
-      "entity_type": "discovery",
-      "entity_id": "58879e17-6906-4827-abf3-7351d86cac98",
-      "payload": {
-        "title": "#6228 fix gap review"
-      }
-    },
-    {
-      "id": "20b03094-c979-4eed-a89a-778312b4c105",
-      "ts": "2026-12-26T03:51:49.042824599Z",
-      "type": "entity.created",
-      "entity_type": "discovery",
-      "entity_id": "5ac9bd0d-a42e-430a-9add-6feb0204783e",
-      "payload": {
-        "title": "e2e-disc-1787306814208"
-      }
-    },
-    {
-      "id": "82373607-dde8-464b-ac0f-c2ce321d0c91",
-      "ts": "2026-12-26T03:51:49.044473842Z",
-      "type": "entity.created",
-      "entity_type": "discovery",
-      "entity_id": "f75f82f1-4514-4a61-926e-51eb9acb28b0",
-      "payload": {
-        "title": "ui-disc-1787306815248"
-      }
-    },
-    {
-      "id": "2f4811e7-6db5-471e-aa85-6ef702dbe62a",
-      "ts": "2026-12-26T03:51:49.046036515Z",
-      "type": "entity.created",
-      "entity_type": "discovery",
-      "entity_id": "d262e6bf-eaa0-4b28-ac96-b10a2a8de7af",
-      "payload": {
-        "title": "e2e-disc-1787306860619"
-      }
-    },
-    {
-      "id": "df8b327d-5b02-47a4-89b5-aea31da3dba1",
-      "ts": "2026-12-26T03:51:49.047457906Z",
-      "type": "entity.created",
-      "entity_type": "discovery",
-      "entity_id": "7394a265-f107-4eff-8789-27803b3fbaf8",
-      "payload": {
-        "title": "ui-disc-1787306861013"
-      }
-    },
-    {
-      "id": "c3a07393-eea3-486f-9e64-fbc5a2cbe27b",
-      "ts": "2026-12-26T03:51:49.048989252Z",
-      "type": "entity.created",
-      "entity_type": "discovery",
-      "entity_id": "06c001f7-a48b-448f-87a3-ab4253f01a1d",
-      "payload": {
-        "title": "e2e-disc-1787306957976"
-      }
-    },
-    {
-      "id": "f31eeb69-acad-48f6-af24-26857efe6b91",
-      "ts": "2026-12-26T03:51:49.050679897Z",
-      "type": "entity.created",
-      "entity_type": "discovery",
-      "entity_id": "91945f23-ba61-482d-b28f-b73b54305aaf",
-      "payload": {
-        "title": "ui-disc-1787306958380"
-      }
-    },
-    {
-      "id": "21572d8b-de5b-49bd-92cb-ac64728a85c3",
-      "ts": "2026-12-26T03:51:49.05216218Z",
-      "type": "entity.created",
-      "entity_type": "discovery",
-      "entity_id": "b19f74cb-81ab-476f-aa4b-f9295102edb4",
-      "payload": {
-        "title": "e2e-disc-1787307653677"
-      }
-    },
-    {
-      "id": "3d89ac0d-670e-4aa3-ad04-65b7f388a7b6",
-      "ts": "2026-12-26T03:51:49.053607637Z",
-      "type": "entity.created",
-      "entity_type": "discovery",
-      "entity_id": "0e7e71f6-fbf6-4398-ad29-9696d677cb59",
-      "payload": {
-        "title": "ui-disc-1787307654106"
-      }
-    },
-    {
-      "id": "5f92eaee-66e1-474e-bc14-9f51f0886b11",
-      "ts": "2026-12-26T03:51:49.055061537Z",
-      "type": "entity.created",
-      "entity_type": "discovery",
-      "entity_id": "dab8911f-8a23-4cf9-b619-cc4044c8d10f",
-      "payload": {
-        "title": "e2e-disc-1787308189472"
-      }
-    },
-    {
-      "id": "0dc119c3-d76d-4cbd-8491-91ed21bfb08d",
-      "ts": "2026-12-26T03:51:49.056562998Z",
-      "type": "entity.created",
-      "entity_type": "discovery",
-      "entity_id": "01b3de00-e667-4ab2-be15-b0ecc2dc93d4",
-      "payload": {
-        "title": "ui-disc-1787318058703"
-      }
-    },
-    {
-      "id": "72c055cd-5577-4dd9-b358-9f597f9cbc12",
-      "ts": "2026-12-26T03:51:49.058053984Z",
-      "type": "entity.created",
-      "entity_type": "discovery",
-      "entity_id": "09851263-e855-4e5f-8929-05f7c8140d9a",
-      "payload": {
-        "title": "e2e-disc-1787318058026"
-      }
-    },
-    {
-      "id": "534dc0df-76fd-4e82-b10b-08a84fa2ef0d",
-      "ts": "2026-12-26T03:51:49.059491168Z",
-      "type": "entity.created",
-      "entity_type": "discovery",
-      "entity_id": "0a7ecd89-9766-4376-af16-ef4f365455a8",
-      "payload": {
-        "title": "e2e-disc-1787318157193"
-      }
-    },
-    {
-      "id": "9b6a25bd-7941-4e23-b3f4-5a10cf34d8ea",
-      "ts": "2026-12-26T03:51:49.060976285Z",
-      "type": "entity.created",
-      "entity_type": "discovery",
-      "entity_id": "71aa8f99-2d5d-4171-9d38-045242c98cf9",
-      "payload": {
-        "title": "ui-disc-1787318157567"
-      }
-    },
-    {
-      "id": "20525b76-aec3-4e98-b581-704a149be58e",
-      "ts": "2026-12-26T03:51:49.062450616Z",
-      "type": "entity.created",
-      "entity_type": "discovery",
-      "entity_id": "a2d2159e-41e6-4d2f-a114-0613fda9c990",
-      "payload": {
-        "title": "e2e-disc-1787318178964"
-      }
-    },
-    {
-      "id": "a1fa2fbf-2479-414b-a6f7-e54f005f7557",
-      "ts": "2026-12-26T03:51:49.063964235Z",
-      "type": "entity.created",
-      "entity_type": "discovery",
-      "entity_id": "079e5425-a0a8-4b69-bbbc-51d41d2f7d02",
-      "payload": {
-        "title": "ui-disc-1787318179329"
-      }
-    },
-    {
-      "id": "e9e86187-9f3d-41b5-8833-c02c0f4ff33e",
-      "ts": "2026-12-26T03:51:49.065485286Z",
-      "type": "entity.created",
-      "entity_type": "discovery",
-      "entity_id": "9547151b-8815-4390-b1c4-84ded90cfe11",
-      "payload": {
-        "title": "e2e-disc-1787318299851"
-      }
-    },
-    {
-      "id": "0560fb96-b296-48f2-82db-9f375c2ebfe5",
-      "ts": "2026-12-26T03:51:49.066975961Z",
-      "type": "entity.created",
-      "entity_type": "discovery",
-      "entity_id": "10fd636b-b1e7-4a20-b8bb-e46a07658a45",
-      "payload": {
-        "title": "ui-disc-1787318300244"
-      }
-    },
-    {
-      "id": "45ba81bf-9f28-4b13-8a27-8f40885e2b7f",
-      "ts": "2026-12-26T03:51:49.068456781Z",
-      "type": "entity.created",
-      "entity_type": "discovery",
-      "entity_id": "e6115f22-733a-4f53-93b3-1f6267d3f82d",
-      "payload": {
-        "title": "ui-disc-1787318730501"
-      }
-    },
-    {
-      "id": "3a260dab-39dd-4aee-921f-9c42ad873325",
-      "ts": "2026-12-26T03:51:49.069946635Z",
-      "type": "entity.created",
-      "entity_type": "discovery",
-      "entity_id": "f02720fa-35a6-4854-bfc1-07b36e04dd25",
-      "payload": {
-        "title": "e2e-disc-1787318730084"
-      }
-    },
-    {
-      "id": "915f2581-b0b4-42c2-91bf-1fb346976e53",
-      "ts": "2026-12-26T03:51:49.071478862Z",
-      "type": "entity.created",
-      "entity_type": "discovery",
-      "entity_id": "8b27fa6c-bef1-43fe-acaa-19e256b5418e",
-      "payload": {
-        "title": "e2e-disc-1787318816886"
-      }
-    },
-    {
-      "id": "06e8bc5f-177b-4ba5-85b2-d5bde1218f3e",
-      "ts": "2026-12-26T03:51:49.073314565Z",
-      "type": "entity.created",
-      "entity_type": "discovery",
-      "entity_id": "7764bf17-0365-4967-abff-3d71f5f377b4",
-      "payload": {
-        "title": "ui-disc-1787318817469"
-      }
-    },
-    {
-      "id": "19421695-ccdc-475c-b90e-6f0276be449a",
-      "ts": "2026-12-26T03:51:49.074883868Z",
-      "type": "entity.created",
-      "entity_type": "discovery",
-      "entity_id": "31e3ed98-8527-479a-853f-2b60a07f62bd",
-      "payload": {
-        "title": "e2e-disc-1787319535172"
-      }
-    },
-    {
-      "id": "ffbecbb3-fe02-4d8c-863f-e993e11ecadf",
-      "ts": "2026-12-26T03:51:49.076463927Z",
-      "type": "entity.created",
-      "entity_type": "discovery",
-      "entity_id": "91ae692f-01fa-4f46-b0ad-3bd8082aef75",
-      "payload": {
-        "title": "ui-disc-1787319619405"
-      }
-    },
-    {
-      "id": "ba816f6b-40f5-46b3-97fd-74d2fecc2305",
-      "ts": "2026-12-26T03:51:49.077972198Z",
-      "type": "entity.created",
-      "entity_type": "discovery",
-      "entity_id": "f3df08b1-f04c-4071-a9a1-385a9326b28b",
-      "payload": {
-        "title": "e2e-disc-1787319618989"
-      }
-    },
-    {
-      "id": "d71815e1-349f-4a9c-a7a7-c122964288b1",
-      "ts": "2026-12-26T03:51:49.079422503Z",
-      "type": "entity.created",
-      "entity_type": "discovery",
-      "entity_id": "0afba57c-a018-4dfa-9d43-ca36e141a998",
-      "payload": {
-        "title": "P35-00 phase plan: active-task default is tasks[0] when all DONE"
-      }
-    },
-    {
-      "id": "f6e0ae85-a106-41d5-acb4-85fbc0b208cc",
-      "ts": "2026-12-26T03:51:49.084097052Z",
-      "type": "entity.linked",
-      "entity_type": "decision",
-      "entity_id": "rl010000-0000-4000-8000-0000000000a3",
-      "payload": {
-        "from_id": "rl010000-0000-4000-8000-0000000000a3",
-        "from_type": "decision",
-        "rel": "decision_affects_task",
-        "to_id": "rl010000-0000-4000-8000-000000000010",
-        "to_type": "task"
-      }
-    },
-    {
-      "id": "5cf88026-abf7-492c-9357-8db74d6ba0d2",
-      "ts": "2026-12-26T03:51:49.08425608Z",
-      "type": "entity.linked",
-      "entity_type": "decision",
-      "entity_id": "rl010000-0000-4000-8000-0000000000a1",
-      "payload": {
-        "from_id": "rl010000-0000-4000-8000-0000000000a1",
-        "from_type": "decision",
-        "rel": "decision_affects_task",
-        "to_id": "rl010000-0000-4000-8000-000000000020",
-        "to_type": "task"
-      }
-    },
-    {
-      "id": "1733e8d2-8863-4c8f-8a9b-12610fb479f9",
-      "ts": "2026-12-26T03:51:49.08440287Z",
-      "type": "entity.linked",
-      "entity_type": "decision",
-      "entity_id": "rl010000-0000-4000-8000-0000000000a2",
-      "payload": {
-        "from_id": "rl010000-0000-4000-8000-0000000000a2",
-        "from_type": "decision",
-        "rel": "decision_affects_task",
-        "to_id": "rl010000-0000-4000-8000-000000000010",
-        "to_type": "task"
-      }
-    },
-    {
-      "id": "d9bc697e-5b64-43b0-bead-e852ef0b4963",
-      "ts": "2026-12-26T03:51:49.08452264Z",
-      "type": "entity.linked",
-      "entity_type": "decision",
-      "entity_id": "rl010000-0000-4000-8000-0000000000a1",
-      "payload": {
-        "from_id": "rl010000-0000-4000-8000-0000000000a1",
-        "from_type": "decision",
-        "rel": "decision_affects_task",
-        "to_id": "rl010000-0000-4000-8000-000000000010",
-        "to_type": "task"
-      }
-    },
-    {
-      "id": "8eab5391-3c37-4120-9fa9-11b7c5627e89",
-      "ts": "2026-12-26T03:51:49.084650972Z",
-      "type": "entity.linked",
-      "entity_type": "decision",
-      "entity_id": "rl010000-0000-4000-8000-0000000000a1",
-      "payload": {
-        "from_id": "rl010000-0000-4000-8000-0000000000a1",
-        "from_type": "decision",
-        "rel": "decision_affects_task",
-        "to_id": "rl010000-0000-4000-8000-000000000030",
-        "to_type": "task"
-      }
-    },
-    {
-      "id": "2660bb9a-76c7-4b57-b97f-110eb86c063e",
-      "ts": "2026-12-26T03:51:49.084808368Z",
-      "type": "entity.linked",
-      "entity_type": "decision",
-      "entity_id": "rl010000-0000-4000-8000-0000000000a2",
-      "payload": {
-        "from_id": "rl010000-0000-4000-8000-0000000000a2",
-        "from_type": "decision",
-        "rel": "decision_affects_task",
-        "to_id": "rl010000-0000-4000-8000-000000000030",
-        "to_type": "task"
-      }
-    },
-    {
-      "id": "871e06a5-6e1f-4ed7-94e2-71054e682dae",
-      "ts": "2026-12-26T03:51:49.084928418Z",
-      "type": "entity.linked",
-      "entity_type": "decision",
-      "entity_id": "rl010000-0000-4000-8000-0000000000a3",
-      "payload": {
-        "from_id": "rl010000-0000-4000-8000-0000000000a3",
-        "from_type": "decision",
-        "rel": "decision_affects_task",
-        "to_id": "rl010000-0000-4000-8000-000000000030",
-        "to_type": "task"
-      }
-    },
-    {
-      "id": "90ef0c6a-d4eb-47f8-81be-487f1452badc",
-      "ts": "2026-12-26T03:51:49.085063441Z",
-      "type": "entity.linked",
-      "entity_type": "decision",
-      "entity_id": "rl010000-0000-4000-8000-0000000000a3",
-      "payload": {
-        "from_id": "rl010000-0000-4000-8000-0000000000a3",
-        "from_type": "decision",
-        "rel": "decision_affects_task",
-        "to_id": "rl010000-0000-4000-8000-000000000020",
-        "to_type": "task"
-      }
-    },
-    {
-      "id": "661f0083-7c60-4a0b-972d-1127362aa39a",
-      "ts": "2026-12-26T03:51:49.085182359Z",
-      "type": "entity.linked",
-      "entity_type": "decision",
-      "entity_id": "rl010000-0000-4000-8000-0000000000a2",
-      "payload": {
-        "from_id": "rl010000-0000-4000-8000-0000000000a2",
-        "from_type": "decision",
-        "rel": "decision_affects_task",
-        "to_id": "rl010000-0000-4000-8000-000000000020",
-        "to_type": "task"
-      }
-    },
-    {
-      "id": "4b7b4522-9b5a-4321-8f09-0bcdfd912842",
-      "ts": "2026-12-26T03:51:49.085364192Z",
-      "type": "entity.linked",
-      "entity_type": "discovery",
-      "entity_id": "5ac9bd0d-a42e-430a-9add-6feb0204783e",
-      "payload": {
-        "from_id": "5ac9bd0d-a42e-430a-9add-6feb0204783e",
-        "from_type": "discovery",
-        "rel": "discovery_mentions_task",
-        "to_id": "6eb156e9-a3ca-4975-b6da-f2742b68812b",
-        "to_type": "task"
-      }
-    },
-    {
-      "id": "251b94b9-cecb-4e1b-bee4-0d9849e451b2",
-      "ts": "2026-12-26T03:51:49.085486014Z",
-      "type": "entity.linked",
-      "entity_type": "discovery",
-      "entity_id": "d262e6bf-eaa0-4b28-ac96-b10a2a8de7af",
-      "payload": {
-        "from_id": "d262e6bf-eaa0-4b28-ac96-b10a2a8de7af",
-        "from_type": "discovery",
-        "rel": "discovery_mentions_task",
-        "to_id": "cdd8acbf-6144-4789-b0b1-abd6a24dadb5",
-        "to_type": "task"
-      }
-    },
-    {
-      "id": "d16ec86e-9771-48ec-b2af-74ec4875a1e6",
-      "ts": "2026-12-26T03:51:49.085604282Z",
-      "type": "entity.linked",
-      "entity_type": "discovery",
-      "entity_id": "7394a265-f107-4eff-8789-27803b3fbaf8",
-      "payload": {
-        "from_id": "7394a265-f107-4eff-8789-27803b3fbaf8",
-        "from_type": "discovery",
-        "rel": "discovery_mentions_task",
-        "to_id": "ff9862bc-2f0c-4eef-b7ce-3138e61dd466",
-        "to_type": "task"
-      }
-    },
-    {
-      "id": "c2573582-4bdd-4aa6-a9bd-3728532f2e4c",
-      "ts": "2026-12-26T03:51:49.085719424Z",
-      "type": "entity.linked",
-      "entity_type": "discovery",
-      "entity_id": "06c001f7-a48b-448f-87a3-ab4253f01a1d",
-      "payload": {
-        "from_id": "06c001f7-a48b-448f-87a3-ab4253f01a1d",
-        "from_type": "discovery",
-        "rel": "discovery_mentions_task",
-        "to_id": "33dc89f3-e0bd-45c4-b640-e7f7efbbe85f",
-        "to_type": "task"
-      }
-    },
-    {
-      "id": "afa6106d-0870-4ecf-ac4c-9fa4e1dbf7d6",
-      "ts": "2026-12-26T03:51:49.085821267Z",
-      "type": "entity.linked",
-      "entity_type": "discovery",
-      "entity_id": "91945f23-ba61-482d-b28f-b73b54305aaf",
-      "payload": {
-        "from_id": "91945f23-ba61-482d-b28f-b73b54305aaf",
-        "from_type": "discovery",
-        "rel": "discovery_mentions_task",
-        "to_id": "224d5bc9-bf0c-4dda-ae26-0eb0a6ee3d24",
-        "to_type": "task"
-      }
-    },
-    {
-      "id": "d7702de4-87ec-49c2-b7ef-eae9dbc276a4",
-      "ts": "2026-12-26T03:51:49.08590345Z",
-      "type": "entity.linked",
-      "entity_type": "discovery",
-      "entity_id": "b19f74cb-81ab-476f-aa4b-f9295102edb4",
-      "payload": {
-        "from_id": "b19f74cb-81ab-476f-aa4b-f9295102edb4",
-        "from_type": "discovery",
-        "rel": "discovery_mentions_task",
-        "to_id": "e146553e-4a38-4e3e-97c1-28a8b2aa3e99",
-        "to_type": "task"
-      }
-    },
-    {
-      "id": "ece8e57a-46a2-43a5-ae1a-f2cb259df18e",
-      "ts": "2026-12-26T03:51:49.086005984Z",
-      "type": "entity.linked",
-      "entity_type": "discovery",
-      "entity_id": "0e7e71f6-fbf6-4398-ad29-9696d677cb59",
-      "payload": {
-        "from_id": "0e7e71f6-fbf6-4398-ad29-9696d677cb59",
-        "from_type": "discovery",
-        "rel": "discovery_mentions_task",
-        "to_id": "bb3ecf1d-1ccf-49a3-ac7f-7a59d8efd23a",
-        "to_type": "task"
-      }
-    },
-    {
-      "id": "c3dc0a43-5e48-445d-b350-8c1b34e1893b",
-      "ts": "2026-12-26T03:51:49.086144672Z",
-      "type": "entity.linked",
-      "entity_type": "discovery",
-      "entity_id": "dab8911f-8a23-4cf9-b619-cc4044c8d10f",
-      "payload": {
-        "from_id": "dab8911f-8a23-4cf9-b619-cc4044c8d10f",
-        "from_type": "discovery",
-        "rel": "discovery_mentions_task",
-        "to_id": "5edbd66d-3288-4152-a3a3-efca8c05d76a",
-        "to_type": "task"
-      }
-    },
-    {
-      "id": "d02686bf-eda8-4c77-9f09-01ecb53d130e",
-      "ts": "2026-12-26T03:51:49.086268207Z",
-      "type": "entity.linked",
-      "entity_type": "discovery",
-      "entity_id": "09851263-e855-4e5f-8929-05f7c8140d9a",
-      "payload": {
-        "from_id": "09851263-e855-4e5f-8929-05f7c8140d9a",
-        "from_type": "discovery",
-        "rel": "discovery_mentions_task",
-        "to_id": "baea6103-8118-41a0-80a8-60fbf680a927",
-        "to_type": "task"
-      }
-    },
-    {
-      "id": "6977de0e-ea56-4662-92bf-9b602f284a51",
-      "ts": "2026-12-26T03:51:49.086402749Z",
-      "type": "entity.linked",
-      "entity_type": "discovery",
-      "entity_id": "01b3de00-e667-4ab2-be15-b0ecc2dc93d4",
-      "payload": {
-        "from_id": "01b3de00-e667-4ab2-be15-b0ecc2dc93d4",
-        "from_type": "discovery",
-        "rel": "discovery_mentions_task",
-        "to_id": "4d48bbce-e04a-4efd-a283-7c90189c1eaa",
-        "to_type": "task"
-      }
-    },
-    {
-      "id": "5ed47c19-cf63-4aaa-a47a-9892b8b46f85",
-      "ts": "2026-12-26T03:51:49.086545052Z",
-      "type": "entity.linked",
-      "entity_type": "discovery",
-      "entity_id": "0a7ecd89-9766-4376-af16-ef4f365455a8",
-      "payload": {
-        "from_id": "0a7ecd89-9766-4376-af16-ef4f365455a8",
-        "from_type": "discovery",
-        "rel": "discovery_mentions_task",
-        "to_id": "5153660e-af81-4c74-8f18-408983daecb8",
-        "to_type": "task"
-      }
-    },
-    {
-      "id": "bcc51152-4438-4683-ad1b-3e1fd095068a",
-      "ts": "2026-12-26T03:51:49.086681166Z",
-      "type": "entity.linked",
-      "entity_type": "discovery",
-      "entity_id": "71aa8f99-2d5d-4171-9d38-045242c98cf9",
-      "payload": {
-        "from_id": "71aa8f99-2d5d-4171-9d38-045242c98cf9",
-        "from_type": "discovery",
-        "rel": "discovery_mentions_task",
-        "to_id": "9f45097a-6d1e-44d4-8694-ef3cff242e64",
-        "to_type": "task"
-      }
-    },
-    {
-      "id": "1d38def7-6422-428e-a6b6-b8867709f01a",
-      "ts": "2026-12-26T03:51:49.086866604Z",
-      "type": "entity.linked",
-      "entity_type": "discovery",
-      "entity_id": "079e5425-a0a8-4b69-bbbc-51d41d2f7d02",
-      "payload": {
-        "from_id": "079e5425-a0a8-4b69-bbbc-51d41d2f7d02",
-        "from_type": "discovery",
-        "rel": "discovery_mentions_task",
-        "to_id": "1e6f0fda-21fb-4718-b815-19164e7af4bd",
-        "to_type": "task"
-      }
-    },
-    {
-      "id": "69005806-31b9-4e2b-a608-9eec6669f80d",
-      "ts": "2026-12-26T03:51:49.087006734Z",
-      "type": "entity.linked",
-      "entity_type": "discovery",
-      "entity_id": "a2d2159e-41e6-4d2f-a114-0613fda9c990",
-      "payload": {
-        "from_id": "a2d2159e-41e6-4d2f-a114-0613fda9c990",
-        "from_type": "discovery",
-        "rel": "discovery_mentions_task",
-        "to_id": "9341b9c0-4db6-459b-8d8d-4c45e0eb201c",
-        "to_type": "task"
-      }
-    },
-    {
-      "id": "f10578f5-825b-4a9b-8b07-36447f8c391a",
-      "ts": "2026-12-26T03:51:49.087134216Z",
-      "type": "entity.linked",
-      "entity_type": "discovery",
-      "entity_id": "9547151b-8815-4390-b1c4-84ded90cfe11",
-      "payload": {
-        "from_id": "9547151b-8815-4390-b1c4-84ded90cfe11",
-        "from_type": "discovery",
-        "rel": "discovery_mentions_task",
-        "to_id": "a17e8ef7-5995-47ae-a5d8-ecb5743e275e",
-        "to_type": "task"
-      }
-    },
-    {
-      "id": "ee43b2c3-52a7-4430-9cb6-963b7e079364",
-      "ts": "2026-12-26T03:51:49.087328206Z",
-      "type": "entity.linked",
-      "entity_type": "discovery",
-      "entity_id": "10fd636b-b1e7-4a20-b8bb-e46a07658a45",
-      "payload": {
-        "from_id": "10fd636b-b1e7-4a20-b8bb-e46a07658a45",
-        "from_type": "discovery",
-        "rel": "discovery_mentions_task",
-        "to_id": "58a3319e-fa8b-4b35-b922-e36234a0eed2",
-        "to_type": "task"
-      }
-    },
-    {
-      "id": "44087698-3e3d-4ff3-91bc-3f7188bccc4d",
-      "ts": "2026-12-26T03:51:49.087455688Z",
-      "type": "entity.linked",
-      "entity_type": "discovery",
-      "entity_id": "f02720fa-35a6-4854-bfc1-07b36e04dd25",
-      "payload": {
-        "from_id": "f02720fa-35a6-4854-bfc1-07b36e04dd25",
-        "from_type": "discovery",
-        "rel": "discovery_mentions_task",
-        "to_id": "b62b3975-654c-469d-bc26-eea225ebd292",
-        "to_type": "task"
-      }
-    },
-    {
-      "id": "c430700d-e102-45b1-851d-bb08e9e5cb84",
-      "ts": "2026-12-26T03:51:49.087582948Z",
-      "type": "entity.linked",
-      "entity_type": "discovery",
-      "entity_id": "e6115f22-733a-4f53-93b3-1f6267d3f82d",
-      "payload": {
-        "from_id": "e6115f22-733a-4f53-93b3-1f6267d3f82d",
-        "from_type": "discovery",
-        "rel": "discovery_mentions_task",
-        "to_id": "db09081f-e9ea-410c-bf65-a1bd633099de",
-        "to_type": "task"
-      }
-    },
-    {
-      "id": "cf7f50ed-85a8-4ebf-ad6b-a1516a459212",
-      "ts": "2026-12-26T03:51:49.087716589Z",
-      "type": "entity.linked",
-      "entity_type": "discovery",
-      "entity_id": "8b27fa6c-bef1-43fe-acaa-19e256b5418e",
-      "payload": {
-        "from_id": "8b27fa6c-bef1-43fe-acaa-19e256b5418e",
-        "from_type": "discovery",
-        "rel": "discovery_mentions_task",
-        "to_id": "55156fd7-f337-4980-9b1e-1ca7032155b0",
-        "to_type": "task"
-      }
-    },
-    {
-      "id": "111e4155-1f18-4bda-b26e-5588ecbe4493",
-      "ts": "2026-12-26T03:51:49.087916378Z",
-      "type": "entity.linked",
-      "entity_type": "discovery",
-      "entity_id": "7764bf17-0365-4967-abff-3d71f5f377b4",
-      "payload": {
-        "from_id": "7764bf17-0365-4967-abff-3d71f5f377b4",
-        "from_type": "discovery",
-        "rel": "discovery_mentions_task",
-        "to_id": "7970dac6-e709-4a3d-bf71-5d27f3b6803a",
-        "to_type": "task"
-      }
-    },
-    {
-      "id": "3623ee7a-02d8-48da-8c85-53a281c545c0",
-      "ts": "2026-12-26T03:51:49.088007825Z",
-      "type": "entity.linked",
-      "entity_type": "discovery",
-      "entity_id": "31e3ed98-8527-479a-853f-2b60a07f62bd",
-      "payload": {
-        "from_id": "31e3ed98-8527-479a-853f-2b60a07f62bd",
-        "from_type": "discovery",
-        "rel": "discovery_mentions_task",
-        "to_id": "4512966e-0ef9-4de8-86a8-96c3102014fa",
-        "to_type": "task"
-      }
-    },
-    {
-      "id": "43e5f298-bc1f-4285-b939-1836644983ad",
-      "ts": "2026-12-26T03:51:49.088086824Z",
-      "type": "entity.linked",
-      "entity_type": "discovery",
-      "entity_id": "91ae692f-01fa-4f46-b0ad-3bd8082aef75",
-      "payload": {
-        "from_id": "91ae692f-01fa-4f46-b0ad-3bd8082aef75",
-        "from_type": "discovery",
-        "rel": "discovery_mentions_task",
-        "to_id": "6c29119d-3049-4a17-8021-aeb1c060dbe7",
-        "to_type": "task"
-      }
-    },
-    {
-      "id": "7388bb77-86c0-411f-a2e2-83e0bad4150d",
-      "ts": "2026-12-26T03:51:49.088172282Z",
-      "type": "entity.linked",
-      "entity_type": "discovery",
-      "entity_id": "f3df08b1-f04c-4071-a9a1-385a9326b28b",
-      "payload": {
-        "from_id": "f3df08b1-f04c-4071-a9a1-385a9326b28b",
-        "from_type": "discovery",
-        "rel": "discovery_mentions_task",
-        "to_id": "04966adf-e337-4382-bac9-ad76e0753335",
-        "to_type": "task"
       }
     },
     {
@@ -5336,22 +3864,6 @@
       }
     },
     {
-      "id": "b8dd2008-3953-4983-acdc-4ce3c21390bb",
-      "ts": "2026-12-26T04:06:46.597915411Z",
-      "type": "decision.retired",
-      "entity_type": "decision",
-      "entity_id": "rl010000-0000-4000-8000-0000000000a3",
-      "payload": {
-        "actor": "agent:muse",
-        "authority": "agent",
-        "layer": 0,
-        "lifecycle": "retired",
-        "needs_review": [],
-        "title": "Bearer on mutating routes",
-        "why": "HTTP API/GUI removed in strip Stage A; bearer-token mutating routes no longer exist in Trace, so this legacy decision governs nothing"
-      }
-    },
-    {
       "id": "6b7123de-b6b8-4074-bb6a-3fb318c31b99",
       "ts": "2026-12-26T04:06:46.667505502Z",
       "type": "decision.retired",
@@ -5365,44 +3877,6 @@
         "needs_review": [],
         "title": "P32-S03-02 depth review PASS",
         "why": "Review PASS record for removed GUI/inspector work, not a governing decision; history kept, governance ends"
-      }
-    },
-    {
-      "id": "af1e610e-7c01-4001-a51f-002cf1b4c36f",
-      "ts": "2026-12-26T04:06:46.729137561Z",
-      "type": "decision.relayered",
-      "entity_type": "decision",
-      "entity_id": "rl010000-0000-4000-8000-0000000000a1",
-      "payload": {
-        "actor": "agent:muse",
-        "authority": "agent",
-        "from_layer": 0,
-        "from_parent": "",
-        "layer": 2,
-        "lifecycle": "accepted",
-        "title": "Shared list envelope contract",
-        "to_layer": 2,
-        "to_parent": "",
-        "why": "Legacy API list-envelope convention from pre-strip era: detail-layer, not skeleton; mis-filed at layer 0 pulled it into core rules"
-      }
-    },
-    {
-      "id": "cc2d7e0e-5a59-4285-ad7f-eec2b26ad0ef",
-      "ts": "2026-12-26T04:06:46.791093496Z",
-      "type": "decision.relayered",
-      "entity_type": "decision",
-      "entity_id": "rl010000-0000-4000-8000-0000000000a2",
-      "payload": {
-        "actor": "agent:muse",
-        "authority": "agent",
-        "from_layer": 0,
-        "from_parent": "",
-        "layer": 2,
-        "lifecycle": "accepted",
-        "title": "Cursor over offset",
-        "to_layer": 2,
-        "to_parent": "",
-        "why": "Legacy pagination convention from pre-strip era: detail-layer, not skeleton; mis-filed at layer 0 pulled it into core rules"
       }
     },
     {
@@ -8253,6 +6727,81 @@
         ],
         "session_id": "sess-remaining-issues",
         "summary": "CLI honesty parity fix"
+      }
+    },
+    {
+      "id": "b5760477-1976-46f5-bac8-966bb074a886",
+      "ts": "2026-12-27T04:50:06.598965475Z",
+      "type": "session.ended",
+      "entity_type": "session",
+      "entity_id": "sess-remaining-issues",
+      "payload": {
+        "actor": "",
+        "parent_session_id": "",
+        "session_id": "sess-remaining-issues",
+        "spawned_by": "user:ali",
+        "summary": ""
+      }
+    },
+    {
+      "id": "8f8b0efe-b082-42e6-bcec-6ef159345f48",
+      "ts": "2026-12-28T05:48:46.797950534Z",
+      "type": "session.started",
+      "entity_type": "session",
+      "entity_id": "sess-refocus-p1",
+      "payload": {
+        "actor": "agent:muse",
+        "model": "",
+        "parent_session_id": "",
+        "session_id": "sess-refocus-p1",
+        "spawned_by": "user:ali",
+        "summary": "Refocus Phase 1 hygiene and dogfood cleanup"
+      }
+    },
+    {
+      "id": "694abab6-7fac-4699-8adb-28b67f0e49fb",
+      "ts": "2026-12-28T05:48:46.960040273Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "4900fffc-0dbd-463a-8eaa-514e77217f1e",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "rule": "Phase 1 removes test pollution, dead GUI leftovers, and pre-strip Relay fixture junk from graph.json, and makes the AGENTS.md core-rules check blocking; no behavior features added",
+        "session_id": "sess-refocus-p1",
+        "spawned_by": "user:ali",
+        "title": "Refocus Phase 1: hygiene before hardening"
+      }
+    },
+    {
+      "id": "d1b13a91-8c86-43c2-8318-bdbee5f0e649",
+      "ts": "2026-12-28T05:48:59.258756794Z",
+      "type": "entity.created",
+      "entity_type": "task",
+      "entity_id": "804e84fa-b6d6-40f7-87c9-c37ce852d2c2",
+      "payload": {
+        "title": "Refocus Phase 1 hygiene"
+      }
+    },
+    {
+      "id": "69e52f6b-7e2d-4636-91dd-63ddc38ba1e3",
+      "ts": "2026-12-28T05:49:07.864936764Z",
+      "type": "file.edited",
+      "entity_type": "task",
+      "entity_id": "804e84fa-b6d6-40f7-87c9-c37ce852d2c2",
+      "payload": {
+        "actor": "agent:muse",
+        "paths": [
+          "cmd/trace/install_test.go",
+          "trace/graph.json",
+          "scripts/ci-dogfood.sh"
+        ],
+        "session_id": "sess-refocus-p1",
+        "summary": "Phase 1 hygiene: test pollution fix, dead GUI leftovers deleted, Relay fixture junk purged from dogfood store (26 tasks, 26 discoveries, D8/D9/D10, G3, 32 links, 93 events)"
       }
     }
   ]

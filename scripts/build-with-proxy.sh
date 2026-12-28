@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# build-with-proxy.sh — embed GUI and build trace binaries when proxy.golang.org returns 403.
+# build-with-proxy.sh — build trace binaries when proxy.golang.org returns 403.
 #
 # Usage (from repo root):
 #   ./scripts/build-with-proxy.sh
@@ -21,7 +21,6 @@ export GOTOOLCHAIN="${GOTOOLCHAIN:-auto}"
 export CGO_ENABLED=1
 
 cd "$ROOT"
-make embed-gui
 go build -o bin/trace ./cmd/trace
 go build -o bin/trace-mcp ./cmd/trace-mcp
 echo "build-with-proxy: OK → $ROOT/bin/trace $ROOT/bin/trace-mcp"
