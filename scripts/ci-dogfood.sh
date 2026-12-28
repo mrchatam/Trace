@@ -10,14 +10,9 @@
 #      export yields canonically identical JSON (list order in exports is
 #      not deterministic, so compare canonicalized, ignoring
 #      exported_at_commit).
-# Advisory (warns, never fails):
 #   4. `rules --core --check` against this repo's committed AGENTS.md,
-#      using the graph.json-imported store. This currently reports stale:
-#      graph.json carries legacy layer-0 decisions from the removed HTTP
-#      surface (and rendering now prefixes short ids), which the committed
-#      core-rules block does not list. Regenerating AGENTS.md from that
-#      graph is a curation decision, not a CI fix — once it is made, drop
-#      the `|| true` below and make this blocking.
+#      using the graph.json-imported store. Blocking since Phase 1
+#      dogfood cleanup purged the legacy Relay fixture decisions.
 set -euo pipefail
 
 TRACE="${1:-./bin/trace}"
@@ -56,11 +51,8 @@ if a != b:
 print("ci-dogfood: seed round-trip canonically identical")
 PY
 
-echo "ci-dogfood: rules --core --check against repo AGENTS.md (advisory)"
-if "$TRACE" -C "$TMP/a" rules --core --check --agents "$ROOT/AGENTS.md"; then
-  echo "ci-dogfood: repo AGENTS.md core rules are current"
-else
-  echo "::warning::AGENTS.md core-rules block is stale vs trace/graph.json (known legacy layer-0 decisions); curate/regenerate, then make this check blocking in scripts/ci-dogfood.sh"
-fi
+echo "ci-dogfood: rules --core --check against repo AGENTS.md (blocking)"
+"$TRACE" -C "$TMP/a" rules --core --check --agents "$ROOT/AGENTS.md"
+echo "ci-dogfood: repo AGENTS.md core rules are current"
 
 echo "ci-dogfood: OK"

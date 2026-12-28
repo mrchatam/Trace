@@ -9,6 +9,21 @@ import (
 	"time"
 )
 
+// assertNoInstallPollution fails if an install test wrote into the
+// package directory (cmd/trace/) instead of its temp project root.
+// Regression guard: cursor --write tests once ran without -C and
+// mutated tracked cmd/trace/AGENTS.md + cmd/trace/.cursor/ every run.
+func assertNoInstallPollution(t *testing.T) {
+	t.Helper()
+	for _, p := range []string{"AGENTS.md", ".cursor", ".trace"} {
+		if _, err := os.Stat(p); err == nil {
+			t.Fatalf("install test polluted package dir: %s exists in cmd/trace/", p)
+		} else if !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestInstallCursorPrintSnippet(t *testing.T) {
 	out := captureStdout(t, func() int {
 		return run([]string{"install", "cursor"})
@@ -108,7 +123,7 @@ func TestInstallCursorWriteMergeBackup(t *testing.T) {
 	}
 
 	stderr := captureStderr(t, func() int {
-		return run([]string{"install", "cursor", "--write", "--mcp-json", mcpPath, "--bin", "/tmp/trace-mcp"})
+		return run([]string{"-C", dir, "install", "cursor", "--write", "--mcp-json", mcpPath, "--bin", "/tmp/trace-mcp"})
 	})
 	if !strings.Contains(stderr, mcpPath+".bak.") {
 		t.Fatalf("stderr should mention backup path, got %q", stderr)
@@ -160,13 +175,14 @@ func TestInstallCursorWriteMergeBackup(t *testing.T) {
 	if _, err := time.Parse("20060102T150405Z", suffix); err != nil {
 		t.Fatalf("backup UTC suffix %q: %v", suffix, err)
 	}
+	assertNoInstallPollution(t)
 }
 
 func TestInstallCursorWriteCreateMissing(t *testing.T) {
 	dir := t.TempDir()
 	mcpPath := filepath.Join(dir, "nested", "mcp.json")
 	stderr := captureStderr(t, func() int {
-		return run([]string{"install", "cursor", "--write", "--mcp-json", mcpPath})
+		return run([]string{"-C", dir, "install", "cursor", "--write", "--mcp-json", mcpPath})
 	})
 	if !strings.Contains(stderr, "reload") {
 		t.Fatalf("new-file --write should still print DF-22 tip, got %q", stderr)
@@ -186,6 +202,7 @@ func TestInstallCursorWriteCreateMissing(t *testing.T) {
 	if len(matches) != 0 {
 		t.Fatalf("no backup for new file, got %v", matches)
 	}
+	assertNoInstallPollution(t)
 }
 
 func TestInstallCursorWriteInvalidJSON(t *testing.T) {
@@ -194,7 +211,7 @@ func TestInstallCursorWriteInvalidJSON(t *testing.T) {
 	if err := os.WriteFile(mcpPath, []byte("{not-json"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	code := run([]string{"install", "cursor", "--write", "--mcp-json", mcpPath})
+	code := run([]string{"-C", dir, "install", "cursor", "--write", "--mcp-json", mcpPath})
 	if code != exitFail {
 		t.Fatalf("want exitFail got %d", code)
 	}
