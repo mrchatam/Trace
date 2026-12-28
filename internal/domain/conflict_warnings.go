@@ -194,10 +194,13 @@ func (s *Service) AddDecisionRelation(ctx context.Context, fromRef, kind, toRef,
 			return &ErrAuthority{DecisionID: from.ID, Authority: store.AuthorityUser, Actor: actor,
 				Msg: fmt.Sprintf("relate: %s/%s touches a user-authority decision; actor %q may not record the relation", shortLabel(from), shortLabel(to), actor)}
 		}
-		if err := s.requireUserProof(UserAction{
-			Action: "relate", Actor: actor, Target: fromRef, Why: why,
-			Extra: kind + " " + toRef,
-		}, proofFrom(ctx, "")); err != nil {
+		action, err := s.userActionFor("relate", actor, from, why)
+		if err != nil {
+			return err
+		}
+		action.Authority = store.AuthorityUser
+		action.Extra = kind + " " + to.ID
+		if err := s.requireUserProof(ctx, action, proofFrom(ctx, "")); err != nil {
 			return err
 		}
 	}
@@ -253,10 +256,13 @@ func (s *Service) relationEndpoints(ctx context.Context, action, fromRef, extra,
 			return store.Decision{}, store.Decision{}, &ErrAuthority{DecisionID: from.ID, Authority: store.AuthorityUser, Actor: actor,
 				Msg: fmt.Sprintf("%s: %s/%s touches a user-authority decision; actor %q may not change the relation", action, shortLabel(from), shortLabel(to), actor)}
 		}
-		if err := s.requireUserProof(UserAction{
-			Action: action, Actor: actor, Target: fromRef, Why: why,
-			Extra: extra + " " + toRef,
-		}, proofFrom(ctx, "")); err != nil {
+		ua, err := s.userActionFor(action, actor, from, why)
+		if err != nil {
+			return store.Decision{}, store.Decision{}, err
+		}
+		ua.Authority = store.AuthorityUser
+		ua.Extra = extra + " " + to.ID
+		if err := s.requireUserProof(ctx, ua, proofFrom(ctx, "")); err != nil {
 			return store.Decision{}, store.Decision{}, err
 		}
 	}

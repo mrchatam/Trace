@@ -318,12 +318,14 @@ func (m *driverMerger) mergeRecord(coll, id string, base any, hasBase bool, ours
 }
 
 // governanceClash reports a supersede/retire-vs-edit clash: one side
-// changed lifecycle/superseded_by_id while the other side changed
-// anything else. Governance outcomes are never auto-picked.
+// changed lifecycle/superseded_by_id/change_authority while the
+// other side changed anything else. Governance outcomes — including
+// who may change a decision — are never auto-picked.
 func governanceClash(base, ours, theirs map[string]any) string {
 	gov := func(side map[string]any) bool {
 		return !reflect.DeepEqual(base["lifecycle"], side["lifecycle"]) ||
-			!reflect.DeepEqual(base["superseded_by_id"], side["superseded_by_id"])
+			!reflect.DeepEqual(base["superseded_by_id"], side["superseded_by_id"]) ||
+			!reflect.DeepEqual(base["change_authority"], side["change_authority"])
 	}
 	changed := func(side map[string]any) bool { return !reflect.DeepEqual(base, side) }
 	switch {
@@ -332,7 +334,7 @@ func governanceClash(base, ours, theirs map[string]any) string {
 	case gov(theirs) && changed(ours) && !gov(ours):
 		return "theirs superseded/retired this decision while ours edited it; governance change is never auto-merged"
 	case gov(ours) && gov(theirs):
-		return "both sides changed lifecycle/superseded_by_id differently"
+		return "both sides changed lifecycle/superseded_by_id/change_authority differently"
 	}
 	return ""
 }

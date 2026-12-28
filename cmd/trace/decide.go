@@ -73,11 +73,12 @@ func openGovernanceRead(root, cmd string) (*store.Store, *domain.Service, int) {
 	return st, domain.New(st), exitOK
 }
 
-// signUserAction transparently signs a user-authority action when a
-// user private key is available (TRACE_USER_KEY / config
-// user_key_path / ~/.config/trace/user.key). No key → empty proof;
-// the domain layer rejects unsigned user claims only when a public
-// key is configured.
+// signUserAction transparently signs a domain-constructed
+// user-authority action when a user private key is available
+// (TRACE_USER_KEY / config user_key_path / ~/.config/trace/user.key).
+// Used only where the domain hands the CLI a canonical action
+// (decision-files import); everywhere else userCtx lets the domain
+// sign its own resolved action. CLI-only: MCP never auto-signs.
 func signUserAction(root string, action domain.UserAction) string {
 	cfg, code := loadCaptureConfig(root, "auth")
 	if code != exitOK {
@@ -89,6 +90,18 @@ func signUserAction(root string, action domain.UserAction) string {
 		return ""
 	}
 	return proof
+}
+
+// userCtx marks a direct human CLI invocation: the domain may sign
+// user-authority actions transparently with the findable private
+// key. No key → unsigned; the domain rejects unsigned user claims
+// only when a public key is configured.
+func userCtx(root string) context.Context {
+	cfg, code := loadCaptureConfig(root, "auth")
+	if code != exitOK {
+		return context.Background()
+	}
+	return domain.WithTransparentUserSigning(context.Background(), cfg.UserKeyPath)
 }
 
 func printDecision(v domain.DecisionView, asJSON bool) int {
@@ -206,15 +219,12 @@ func cmdDecide(root string, args []string) int {
 	if in.SpawnedBy == "" {
 		in.SpawnedBy = ident.SpawnedBy
 	}
-	in.Proof = signUserAction(root, domain.UserAction{
-		Action: "decide", Actor: in.Actor, Title: in.Title, Rule: in.Rule, Why: in.Why,
-	})
 	st, svc, code := openGovernance(root, "decide")
 	if st == nil {
 		return code
 	}
 	defer st.Close()
-	v, err := svc.Decide(context.Background(), in)
+	v, err := svc.Decide(userCtx(root), in)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "decide: %v\n", err)
 		return exitFail
@@ -439,7 +449,7 @@ func cmdDecisionReconfirm(root string, args []string) int {
 		return code
 	}
 	defer st.Close()
-	v, err := svc.ReconfirmDecision(context.Background(), fs.Arg(0), *by)
+	v, err := svc.ReconfirmDecision(userCtx(root), fs.Arg(0), *by)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "decisions reconfirm: %v\n", err)
 		return exitFail
@@ -465,9 +475,7 @@ func cmdDecisionRetire(root string, args []string) int {
 		return code
 	}
 	defer st.Close()
-	ctx := domain.WithUserProof(context.Background(), signUserAction(root, domain.UserAction{
-		Action: "retire", Actor: *by, Target: fs.Arg(0), Why: *why,
-	}))
+	ctx := userCtx(root)
 	v, err := svc.RetireDecision(ctx, fs.Arg(0), *by, *why)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "decisions retire: %v\n", err)
@@ -496,10 +504,7 @@ func cmdDecisionRelayer(root string, args []string) int {
 		return code
 	}
 	defer st.Close()
-	ctx := domain.WithUserProof(context.Background(), signUserAction(root, domain.UserAction{
-		Action: "relayer", Actor: *by, Target: fs.Arg(0), Why: *why,
-		Extra: fmt.Sprintf("layer=%d parent=%s", *layer, *parent),
-	}))
+	ctx := userCtx(root)
 	v, err := svc.RelayerDecision(ctx, fs.Arg(0), *layer, *parent, *by, *why)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "decisions relayer: %v\n", err)
@@ -526,10 +531,7 @@ func cmdDecisionRelate(root string, args []string) int {
 		return code
 	}
 	defer st.Close()
-	ctx := domain.WithUserProof(context.Background(), signUserAction(root, domain.UserAction{
-		Action: "relate", Actor: *by, Target: fs.Arg(0), Why: *why,
-		Extra: fs.Arg(1) + " " + fs.Arg(2),
-	}))
+	ctx := userCtx(root)
 	if err := svc.AddDecisionRelation(ctx, fs.Arg(0), fs.Arg(1), fs.Arg(2), *by, *why); err != nil {
 		fmt.Fprintf(os.Stderr, "decisions relate: %v\n", err)
 		return exitFail
@@ -682,12 +684,6 @@ func cmdChange(root string, args []string, propose bool) int {
 			in.SpawnedBy = ident.SpawnedBy
 		}
 	}
-	if !propose {
-		in.Proof = signUserAction(root, domain.UserAction{
-			Action: "supersede", Actor: in.Actor, Target: in.DecisionID,
-			Title: in.Title, Rule: in.Rule, Why: in.Why,
-		})
-	}
 	st, svc, code := openGovernance(root, name)
 	if st == nil {
 		return code
@@ -698,7 +694,7 @@ func cmdChange(root string, args []string, propose bool) int {
 	if propose {
 		v, err = svc.ProposeChange(context.Background(), in)
 	} else {
-		v, err = svc.Supersede(context.Background(), in)
+		v, err = svc.Supersede(userCtx(root), in)
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
@@ -728,9 +724,7 @@ func cmdAcceptReject(root string, args []string, accept bool) int {
 		return code
 	}
 	defer st.Close()
-	ctx := domain.WithUserProof(context.Background(), signUserAction(root, domain.UserAction{
-		Action: name, Actor: *by, Target: fs.Arg(0), Why: *why,
-	}))
+	ctx := userCtx(root)
 	var v domain.DecisionView
 	var err error
 	if accept {
@@ -828,10 +822,7 @@ func cmdDecisionUnrelate(root string, args []string) int {
 		return code
 	}
 	defer st.Close()
-	ctx := domain.WithUserProof(context.Background(), signUserAction(root, domain.UserAction{
-		Action: "unrelate", Actor: *by, Target: fs.Arg(0), Why: *why,
-		Extra: fs.Arg(1) + " " + fs.Arg(2),
-	}))
+	ctx := userCtx(root)
 	if err := svc.RemoveDecisionRelation(ctx, fs.Arg(0), fs.Arg(1), fs.Arg(2), *by, *why); err != nil {
 		fmt.Fprintf(os.Stderr, "decisions unrelate: %v\n", err)
 		return exitFail
@@ -861,10 +852,7 @@ func cmdDecisionRetype(root string, args []string) int {
 		return code
 	}
 	defer st.Close()
-	ctx := domain.WithUserProof(context.Background(), signUserAction(root, domain.UserAction{
-		Action: "retype", Actor: *by, Target: fs.Arg(0), Why: *why,
-		Extra: fs.Arg(1) + "->" + fs.Arg(2) + " " + fs.Arg(3),
-	}))
+	ctx := userCtx(root)
 	if err := svc.RetypeDecisionRelation(ctx, fs.Arg(0), fs.Arg(1), fs.Arg(2), fs.Arg(3), *by, *why); err != nil {
 		fmt.Fprintf(os.Stderr, "decisions retype: %v\n", err)
 		return exitFail

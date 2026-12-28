@@ -20,8 +20,8 @@ type AddInput struct {
 	Kind       string  `json:"kind" jsonschema:"discovery|task|goal|decision|assumption|plan-change|claim|evidence"`
 	Title      string  `json:"title" jsonschema:"entity title (required)"`
 	Body       string  `json:"body,omitempty" jsonschema:"entity body"`
-	ID         string  `json:"id,omitempty" jsonschema:"optional UUID; must not already exist unless replace=true"`
-	Replace    bool    `json:"replace,omitempty" jsonschema:"allow overwriting an existing entity with the same id (default false; refuse rather than silently overwrite)"`
+	ID         string  `json:"id,omitempty" jsonschema:"optional UUID; must not already exist unless replace=true (decisions: never overwritten, replace does not apply)"`
+	Replace    bool    `json:"replace,omitempty" jsonschema:"allow overwriting an existing non-decision entity with the same id (default false; decisions are never overwritten in place)"`
 	SourceType string  `json:"source_type,omitempty" jsonschema:"provenance source_type"`
 	Confidence float64 `json:"confidence,omitempty" jsonschema:"provenance confidence"`
 	Status     string  `json:"status,omitempty" jsonschema:"provenance status"`
@@ -34,7 +34,7 @@ type AddInput struct {
 	Authority string   `json:"authority,omitempty" jsonschema:"user|agent|provisional (decision only)"`
 	AppliesTo []string `json:"applies_to,omitempty" jsonschema:"path globs this decision governs (decision only)"`
 	Actor     string   `json:"actor,omitempty" jsonschema:"claimed actor user[:name]|agent[:name] (decision only)"`
-	Proof     string   `json:"proof,omitempty" jsonschema:"base64 ed25519 user signature (decision only, when identity enforced)"`
+	Proof     string   `json:"proof,omitempty" jsonschema:"base64 ed25519 user signature (decision only, when identity enforced; MCP never auto-signs)"`
 }
 
 // LinkInput mirrors `trace link <rel> --from --to`.
@@ -106,6 +106,11 @@ func (s *Server) toolAdd(ctx context.Context, _ *sdkmcp.CallToolRequest, in AddI
 			return nil, nil, fmt.Errorf("trace_add: %w", err)
 		}
 		if exists {
+			if kind == domain.AddKindDecision {
+				return nil, nil, fmt.Errorf(
+					"trace_add: decision %q already exists; decisions are never overwritten in place (replace does not apply) — supersede it, propose a change, retire it, or relayer it via trace_decide",
+					entityID)
+			}
 			if !in.Replace {
 				return nil, nil, fmt.Errorf(
 					"trace_add: %s %q already exists; pass replace=true to overwrite it (or omit id to create a new entity)",
@@ -171,12 +176,8 @@ func (s *Server) toolAdd(ctx context.Context, _ *sdkmcp.CallToolRequest, in AddI
 			return nil, nil, fmt.Errorf("trace_add: %w", err)
 		}
 		in.Actor, in.Authority, in.AppliesTo = cfg.ApplyDecisionDefaults(in.Actor, in.Authority, in.AppliesTo)
+		// MCP never auto-signs (see toolDecide): caller proof only.
 		proof := in.Proof
-		if proof == "" {
-			proof, _ = domain.SignIfKeyAvailable(cfg.UserKeyPath, domain.UserAction{
-				Action: "decide", Actor: in.Actor, Title: in.Title, Rule: in.Rule, Why: rationale,
-			})
-		}
 		d, err := svc.Decide(ctx, domain.DecideInput{
 			ID: entityID, Title: in.Title, Rule: in.Rule, Why: rationale,
 			ParentID: in.ParentID, Layer: in.Layer, Authority: in.Authority,

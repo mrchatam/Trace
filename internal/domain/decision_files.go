@@ -657,7 +657,7 @@ func (s *Service) ImportDecisionFiles(ctx context.Context, files []DecisionFile,
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].Name < files[j].Name })
 
-	plans, err := s.planDecisionFileImport(files, opts)
+	plans, err := s.planDecisionFileImport(ctx, files, opts)
 	if err != nil {
 		summary.OK = false
 		return summary, err
@@ -777,7 +777,7 @@ func (s *Service) ImportDecisionFiles(ctx context.Context, files []DecisionFile,
 	return summary, nil
 }
 
-func (s *Service) planDecisionFileImport(files []DecisionFile, opts DecisionFileImportOptions) ([]*decisionFilePlan, error) {
+func (s *Service) planDecisionFileImport(ctx context.Context, files []DecisionFile, opts DecisionFileImportOptions) ([]*decisionFilePlan, error) {
 	existing, err := s.store.ListDecisions()
 	if err != nil {
 		return nil, err
@@ -1138,14 +1138,16 @@ func (s *Service) planDecisionFileImport(files []DecisionFile, opts DecisionFile
 			p.lifecycle != store.LifecycleProposed &&
 			IsUserActor(opts.Actor) {
 			action := UserAction{
-				Action: "decide", Actor: opts.Actor,
+				Action: "decide", Actor: opts.Actor, Target: p.id,
 				Title: f.Title, Rule: f.Rule, Why: f.Why,
+				Authority: p.authority, Layer: p.layer, ParentID: p.parentID,
+				AppliesTo: p.appliesTo,
 			}
 			proof := ""
 			if opts.Sign != nil {
 				proof = opts.Sign(action)
 			}
-			if err := s.requireUserProof(action, proof); err != nil {
+			if err := s.requireUserProof(ctx, action, proof); err != nil {
 				return nil, err
 			}
 		}

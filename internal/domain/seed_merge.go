@@ -3,6 +3,7 @@ package domain
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"sort"
 	"strings"
@@ -388,6 +389,9 @@ func (m *seedMerger) merge(ctx context.Context, doc SeedDocument) error {
 	if err := m.mergeRelations(doc.DecisionRelations); err != nil {
 		return err
 	}
+	if err := m.mergeObservedFiles(doc.DecisionObservedFiles); err != nil {
+		return err
+	}
 	for _, r := range doc.DecisionReconsiderations {
 		if err := m.mergeReconsideration(ctx, r); err != nil {
 			return err
@@ -460,7 +464,7 @@ func (m *seedMerger) mergeDecision(ctx context.Context, in SeedEntity) error {
 				return nil // conflicted decision untouched, applies_to included
 			}
 			m.skipped(EntityDecision)
-			return m.unionDecisionScopes(in.ID, in.AppliesTo)
+			return m.unionDecisionScopes(ctx, existing, in.AppliesTo)
 		} else if !isNotFoundErr(err) {
 			return err
 		}
@@ -476,7 +480,8 @@ func (m *seedMerger) mergeDecision(ctx context.Context, in SeedEntity) error {
 
 // unionDecisionScopes adds missing applies_to patterns without removing
 // stored ones (plain import replaces via SetDecisionScopes).
-func (m *seedMerger) unionDecisionScopes(decisionID string, patterns []string) error {
+func (m *seedMerger) unionDecisionScopes(ctx context.Context, existing store.Decision, patterns []string) error {
+	decisionID := existing.ID
 	if patterns == nil {
 		return nil
 	}
@@ -499,7 +504,72 @@ func (m *seedMerger) unionDecisionScopes(decisionID string, patterns []string) e
 	if len(union) == len(stored) {
 		return nil
 	}
+	// Widening an accepted user-authority decision's scope is an
+	// alteration: same identity rule as plain seed import.
+	if m.svc.IdentityEnforced() && existing.ChangeAuthority == store.AuthorityUser &&
+		existing.Lifecycle == store.LifecycleAccepted {
+		if err := m.svc.requireUserProof(ctx, UserAction{
+			Action: "seed-import", Actor: "user", Target: decisionID,
+			Title: existing.Title, Rule: existing.Rule, Why: existing.Body,
+			Authority: existing.ChangeAuthority, Layer: existing.Layer,
+			ParentID: existing.ParentID, AppliesTo: union,
+		}, proofFrom(ctx, "")); err != nil {
+			return &ErrAuthority{
+				DecisionID: decisionID, Authority: store.AuthorityUser,
+				Msg: fmt.Sprintf("seed import --merge: widening applies_to of accepted user-authority decision %q requires a verified user proof; unsigned merge may not alter it", decisionID),
+			}
+		}
+	}
 	return m.svc.store.SetDecisionScopes(decisionID, union)
+}
+
+// mergeObservedFiles unions decision_observed_files by
+// (decision_id, path): absent rows insert verbatim, identical rows
+// skip, differing rows conflict and stay untouched — the same rule
+// as every other merged record. (Plain import restores verbatim;
+// the git merge driver combines arithmetically.)
+func (m *seedMerger) mergeObservedFiles(rows []SeedDecisionObservedFile) error {
+	s := m.svc
+	stored, err := s.store.ListAllDecisionObservedFiles()
+	if err != nil {
+		return err
+	}
+	byKey := map[string]store.DecisionObservedFile{}
+	for _, o := range stored {
+		byKey[o.DecisionID+"\x00"+o.Path] = o
+	}
+	for _, o := range rows {
+		if o.DecisionID == "" || o.Path == "" {
+			return &ErrValidation{Msg: "seed decision_observed_files requires decision_id and path"}
+		}
+		key := o.DecisionID + "\x00" + o.Path
+		if existing, ok := byKey[key]; ok {
+			var d diffFields
+			d.str("first_seen_at", existing.FirstSeenAt, o.FirstSeenAt)
+			d.str("last_seen_at", existing.LastSeenAt, o.LastSeenAt)
+			d.num("touch_count", existing.TouchCount, o.TouchCount)
+			d.str("last_commit", existing.LastCommit, o.LastCommit)
+			d.str("last_source", existing.LastSource, o.LastSource)
+			if len(d) > 0 {
+				m.conflict("decision_observed_file", o.DecisionID, "", d)
+			} else {
+				m.skipped("decision_observed_file")
+			}
+			continue
+		}
+		row := store.DecisionObservedFile{
+			DecisionID: o.DecisionID, Path: o.Path, FirstSeenAt: o.FirstSeenAt,
+			LastSeenAt: o.LastSeenAt, TouchCount: o.TouchCount,
+			LastCommit: o.LastCommit, LastSource: o.LastSource,
+		}
+		if err := s.store.RestoreDecisionObservedFile(row); err != nil {
+			return err
+		}
+		byKey[key] = row
+		m.count("decision_observed_file", func(c *SeedMergeKindCounts) { c.Inserted++ })
+		m.summary.Created["decision_observed_file"] = append(m.summary.Created["decision_observed_file"], o.DecisionID+" "+o.Path)
+	}
+	return nil
 }
 
 func (m *seedMerger) mergeScope(ctx context.Context, in SeedScope) error {

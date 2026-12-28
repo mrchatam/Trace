@@ -311,6 +311,21 @@ func (s *Service) prepareDecision(in DecideInput, earlier map[string]*preparedDe
 	id := in.ID
 	if id == "" {
 		id = uuid.NewString()
+	} else {
+		// Decisions are never overwritten in place: an explicit id
+		// that already exists (in the store, or earlier in this
+		// batch) fails closed instead of upserting over the row —
+		// --replace/replace=true does not apply to decisions.
+		for _, prev := range earlier {
+			if prev.id == id {
+				return nil, &ErrValidation{Msg: fmt.Sprintf("decide: decision id %q is used twice in this batch; decisions are never overwritten in place", id)}
+			}
+		}
+		if existing, err := s.store.GetDecision(id); err == nil {
+			return nil, &ErrValidation{Msg: fmt.Sprintf("decide: decision %s (%q) already exists; decisions are never overwritten in place — supersede it, propose a change, retire it, or relayer it instead", shortLabel(existing), id)}
+		} else if !isNotFoundErr(err) {
+			return nil, err
+		}
 	}
 	return &preparedDecision{in: in, id: id, layer: layer, authority: authority, lifecycle: lifecycle}, nil
 }
@@ -363,6 +378,21 @@ func (s *Service) insertPrepared(stx *store.Store, p *preparedDecision) (store.D
 	return out, nil
 }
 
+// userActionFor builds the canonical signed action for a stored
+// decision (resolved UUID/authority/layer/parent/scopes).
+func (s *Service) userActionFor(action, actor string, d store.Decision, why string) (UserAction, error) {
+	scopes, err := s.store.DecisionScopesFor(d.ID)
+	if err != nil {
+		return UserAction{}, err
+	}
+	return UserAction{
+		Action: action, Actor: actor, Target: d.ID,
+		Title: d.Title, Rule: d.Rule, Why: why,
+		Authority: d.ChangeAuthority, Layer: d.Layer, ParentID: d.ParentID,
+		AppliesTo: scopes,
+	}, nil
+}
+
 // Decide records a decision. An agent actor recording a user-authority
 // decision gets a proposal, not a binding rule: agents cannot mint
 // user-locked rules.
@@ -372,8 +402,11 @@ func (s *Service) Decide(ctx context.Context, in DecideInput) (DecisionView, err
 		return DecisionView{}, err
 	}
 	if p.authority == store.AuthorityUser && p.lifecycle == store.LifecycleAccepted {
-		if err := s.requireUserProof(UserAction{
-			Action: "decide", Actor: in.Actor, Title: in.Title, Rule: in.Rule, Why: in.Why,
+		if err := s.requireUserProof(ctx, UserAction{
+			Action: "decide", Actor: in.Actor, Target: p.id,
+			Title: in.Title, Rule: in.Rule, Why: in.Why,
+			Authority: p.authority, Layer: p.layer, ParentID: p.in.ParentID,
+			AppliesTo: p.in.AppliesTo,
 		}, proofFrom(ctx, in.Proof)); err != nil {
 			return DecisionView{}, err
 		}
@@ -422,8 +455,11 @@ func (s *Service) DecideBatch(ctx context.Context, inputs []DecideInput, dryRun 
 	}
 	for _, p := range prepared {
 		if p.authority == store.AuthorityUser && p.lifecycle == store.LifecycleAccepted {
-			if err := s.requireUserProof(UserAction{
-				Action: "decide", Actor: p.in.Actor, Title: p.in.Title, Rule: p.in.Rule, Why: p.in.Why,
+			if err := s.requireUserProof(ctx, UserAction{
+				Action: "decide", Actor: p.in.Actor, Target: p.id,
+				Title: p.in.Title, Rule: p.in.Rule, Why: p.in.Why,
+				Authority: p.authority, Layer: p.layer, ParentID: p.in.ParentID,
+				AppliesTo: p.in.AppliesTo,
 			}, proofFrom(ctx, p.in.Proof)); err != nil {
 				return nil, err
 			}
@@ -509,7 +545,6 @@ func (s *Service) changeDecision(ctx context.Context, in ChangeInput, propose bo
 	if in.Confidence != nil && (*in.Confidence < 0 || *in.Confidence > 1) {
 		return DecisionView{}, &ErrValidation{Msg: "change: confidence must be between 0 and 1"}
 	}
-	targetRef := in.DecisionID
 	decisionID, err := s.resolve(EntityDecision, in.DecisionID)
 	if err != nil {
 		return DecisionView{}, err
@@ -551,10 +586,21 @@ func (s *Service) changeDecision(ctx context.Context, in ChangeInput, propose bo
 	if propose {
 		lifecycle = store.LifecycleProposed
 	}
+	if !propose && authority == store.AuthorityUser && old.ChangeAuthority != store.AuthorityUser && !IsUserActor(in.Actor) {
+		// Authority escalation: an agent may propose a user-locked
+		// successor, never mint one directly — even in claim mode,
+		// where no signature check would catch it.
+		return DecisionView{}, &ErrAuthority{
+			DecisionID: old.ID, Authority: store.AuthorityUser, Actor: in.Actor,
+			Msg: fmt.Sprintf("supersede: actor %q may not escalate decision %s from authority=%s to authority=user; propose the change instead and let the user accept it", in.Actor, shortLabel(old), old.ChangeAuthority),
+		}
+	}
 	if !propose && (old.ChangeAuthority == store.AuthorityUser || authority == store.AuthorityUser) {
-		if err := s.requireUserProof(UserAction{
-			Action: "supersede", Actor: in.Actor, Target: targetRef,
-			Title: in.Title, Rule: in.Rule, Why: in.Why,
+		if err := s.requireUserProof(ctx, UserAction{
+			Action: "supersede", Actor: in.Actor, Target: old.ID,
+			Title: title, Rule: rule, Why: in.Why,
+			Authority: authority, Layer: old.Layer, ParentID: old.ParentID,
+			AppliesTo: scopes,
 		}, proofFrom(ctx, in.Proof)); err != nil {
 			return DecisionView{}, err
 		}
@@ -666,7 +712,6 @@ func (s *Service) predecessorOf(proposalID string) (store.Decision, bool, error)
 // AcceptProposal accepts a proposed decision. If it supersedes a
 // user-authority decision, only a user actor may accept.
 func (s *Service) AcceptProposal(ctx context.Context, proposalID, actor, why string) (DecisionView, error) {
-	targetRef := proposalID
 	proposalID, err := s.resolve(EntityDecision, proposalID)
 	if err != nil {
 		return DecisionView{}, err
@@ -691,9 +736,11 @@ func (s *Service) AcceptProposal(ctx context.Context, proposalID, actor, why str
 		}
 	}
 	if needsUser {
-		if err := s.requireUserProof(UserAction{
-			Action: "accept", Actor: actor, Target: targetRef, Why: why,
-		}, proofFrom(ctx, "")); err != nil {
+		action, err := s.userActionFor("accept", actor, prop, why)
+		if err != nil {
+			return DecisionView{}, err
+		}
+		if err := s.requireUserProof(ctx, action, proofFrom(ctx, "")); err != nil {
 			return DecisionView{}, err
 		}
 	}
@@ -722,7 +769,6 @@ func (s *Service) AcceptProposal(ctx context.Context, proposalID, actor, why str
 // RejectProposal rejects a proposal; the current rule stands and the
 // rejection (with reason) is recorded.
 func (s *Service) RejectProposal(ctx context.Context, proposalID, actor, why string) (DecisionView, error) {
-	targetRef := proposalID
 	proposalID, err := s.resolve(EntityDecision, proposalID)
 	if err != nil {
 		return DecisionView{}, err
@@ -747,9 +793,11 @@ func (s *Service) RejectProposal(ctx context.Context, proposalID, actor, why str
 		}
 	}
 	if needsUser {
-		if err := s.requireUserProof(UserAction{
-			Action: "reject", Actor: actor, Target: targetRef, Why: why,
-		}, proofFrom(ctx, "")); err != nil {
+		action, err := s.userActionFor("reject", actor, prop, why)
+		if err != nil {
+			return DecisionView{}, err
+		}
+		if err := s.requireUserProof(ctx, action, proofFrom(ctx, "")); err != nil {
 			return DecisionView{}, err
 		}
 	}
@@ -773,9 +821,11 @@ func (s *Service) RejectProposal(ctx context.Context, proposalID, actor, why str
 }
 
 // ReconfirmDecision clears needs_review after re-checking a decision
-// against its (new) ancestors.
+// against its (new) ancestors. Only an accepted, needs_review
+// decision can be reconfirmed, and a user-authority one only by the
+// user (signed when identity is enforced): an agent must never
+// self-unblock a user-locked needs_review gate.
 func (s *Service) ReconfirmDecision(ctx context.Context, id, actor string) (DecisionView, error) {
-	_ = ctx
 	id, err := s.resolve(EntityDecision, id)
 	if err != nil {
 		return DecisionView{}, err
@@ -783,6 +833,22 @@ func (s *Service) ReconfirmDecision(ctx context.Context, id, actor string) (Deci
 	d, err := s.store.GetDecision(id)
 	if err != nil {
 		return DecisionView{}, err
+	}
+	if d.Lifecycle != store.LifecycleAccepted || !d.NeedsReview {
+		return DecisionView{}, &ErrValidation{Msg: fmt.Sprintf("reconfirm: decision %s is %s with needs_review=%v; only an accepted needs_review decision can be reconfirmed", shortLabel(d), d.Lifecycle, d.NeedsReview)}
+	}
+	if d.ChangeAuthority == store.AuthorityUser {
+		if !IsUserActor(actor) {
+			return DecisionView{}, &ErrAuthority{DecisionID: d.ID, Authority: d.ChangeAuthority, Actor: actor,
+				Msg: fmt.Sprintf("reconfirm: decision %s has change_authority=user and needs_review; actor %q may not reconfirm it — the user must re-check it (or accept a proposal that supersedes it)", shortLabel(d), actor)}
+		}
+		action, err := s.userActionFor("reconfirm", actor, d, "")
+		if err != nil {
+			return DecisionView{}, err
+		}
+		if err := s.requireUserProof(ctx, action, proofFrom(ctx, "")); err != nil {
+			return DecisionView{}, err
+		}
 	}
 	err = s.store.WithTx(func(stx *store.Store) error {
 		tx := s.withStore(stx)
@@ -811,7 +877,6 @@ func (s *Service) ReconfirmDecision(ctx context.Context, id, actor string) (Deci
 // rules match supersede: user-authority decisions retire only by the
 // user; --why is mandatory.
 func (s *Service) RetireDecision(ctx context.Context, id, actor, why string) (DecisionView, error) {
-	targetRef := id
 	if strings.TrimSpace(why) == "" {
 		return DecisionView{}, &ErrValidation{Msg: "retire: --why is required (agents must know why a decision stopped governing)"}
 	}
@@ -831,9 +896,11 @@ func (s *Service) RetireDecision(ctx context.Context, id, actor, why string) (De
 			Msg: fmt.Sprintf("retire: decision %s has change_authority=user; actor %q may not retire it — propose a change instead and keep following the current rule until the user acts", shortLabel(d), actor)}
 	}
 	if d.ChangeAuthority == store.AuthorityUser {
-		if err := s.requireUserProof(UserAction{
-			Action: "retire", Actor: actor, Target: targetRef, Why: why,
-		}, proofFrom(ctx, "")); err != nil {
+		action, err := s.userActionFor("retire", actor, d, why)
+		if err != nil {
+			return DecisionView{}, err
+		}
+		if err := s.requireUserProof(ctx, action, proofFrom(ctx, "")); err != nil {
 			return DecisionView{}, err
 		}
 	}
@@ -879,7 +946,6 @@ func (s *Service) RetireDecision(ctx context.Context, id, actor, why string) (De
 // supersede. Descendants keep their own layers — re-layering a parent
 // does not silently renumber the subtree.
 func (s *Service) RelayerDecision(ctx context.Context, id string, layer int, parentRef, actor, why string) (DecisionView, error) {
-	targetRef := id
 	if strings.TrimSpace(why) == "" {
 		return DecisionView{}, &ErrValidation{Msg: "relayer: --why is required (the move must be auditable)"}
 	}
@@ -926,10 +992,14 @@ func (s *Service) RelayerDecision(ctx context.Context, id string, layer int, par
 		newParent = pid
 	}
 	if d.ChangeAuthority == store.AuthorityUser {
-		if err := s.requireUserProof(UserAction{
-			Action: "relayer", Actor: actor, Target: targetRef, Why: why,
-			Extra: fmt.Sprintf("layer=%d parent=%s", layer, parentRef),
-		}, proofFrom(ctx, "")); err != nil {
+		action, err := s.userActionFor("relayer", actor, d, why)
+		if err != nil {
+			return DecisionView{}, err
+		}
+		action.Layer = layer
+		action.ParentID = newParent
+		action.Extra = fmt.Sprintf("layer=%d parent=%s", layer, newParent)
+		if err := s.requireUserProof(ctx, action, proofFrom(ctx, "")); err != nil {
 			return DecisionView{}, err
 		}
 	}

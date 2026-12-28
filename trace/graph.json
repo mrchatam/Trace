@@ -768,6 +768,24 @@
       "updated_at": "2026-12-28T05:48:46Z"
     },
     {
+      "id": "74103a37-97a7-4b8c-8c8c-76185c5a841b",
+      "short_id": "D38",
+      "title": "Refocus Phase 2: identity invariants fail closed",
+      "body": "Audit found active bypasses around the user-authority gate Phase 1 left in place; governance must fail closed, not rely on caller honesty",
+      "layer": 2,
+      "rule": "Decisions are never overwritten in place; reconfirm only accepted needs_review (user-authority only by signed user); agents cannot escalate authority to user; unsigned seed import/merge cannot create or alter accepted user-authority decisions when identity is enforced; trace-mcp never auto-signs (caller proof only, CLI signs transparently over resolved v2 payload); merge driver treats change_authority divergence as governance conflict; seed --merge unions decision_observed_files",
+      "decided_by": "agent:muse",
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "cmd/trace/**",
+        "internal/domain/**",
+        "internal/mcp/**"
+      ],
+      "created_at": "2026-12-28T06:05:49Z",
+      "updated_at": "2026-12-28T06:05:49Z"
+    },
+    {
       "id": "7a90df07-4763-467d-a235-c4bf146a9367",
       "short_id": "D20",
       "title": "Capture extraction proposes, never writes",
@@ -1345,6 +1363,18 @@
       "to_id": "a598a893-4b55-4996-810c-540aff8be760",
       "kind": "refines",
       "created_at": "2026-12-27T04:16:54Z"
+    },
+    {
+      "from_id": "74103a37-97a7-4b8c-8c8c-76185c5a841b",
+      "to_id": "a598a893-4b55-4996-810c-540aff8be760",
+      "kind": "refines",
+      "created_at": "2026-12-28T06:05:51Z"
+    },
+    {
+      "from_id": "74103a37-97a7-4b8c-8c8c-76185c5a841b",
+      "to_id": "4900fffc-0dbd-463a-8eaa-514e77217f1e",
+      "kind": "depends_on",
+      "created_at": "2026-12-28T06:05:52Z"
     }
   ],
   "decision_observed_files": [
@@ -3352,9 +3382,15 @@
       "spawned_by": "user:ali",
       "started_at": "2026-12-28T05:48:46Z",
       "summary": "Refocus Phase 1 hygiene and dogfood cleanup"
+    },
+    {
+      "id": "sess-0ea68ff8",
+      "actor": "agent:muse",
+      "model": "Muse Spark",
+      "started_at": "2026-12-28T06:05:49Z"
     }
   ],
-  "exported_at_commit": "e909f424eae170d27f8439902e01f1dabcd92ea5",
+  "exported_at_commit": "0682c73f85fedb27939e0fa1215fd8fa995344cf",
   "events": [
     {
       "id": "df9f8743-b6e7-45a9-8712-6dde6ff331af",
@@ -6802,6 +6838,82 @@
         ],
         "session_id": "sess-refocus-p1",
         "summary": "Phase 1 hygiene: test pollution fix, dead GUI leftovers deleted, Relay fixture junk purged from dogfood store (26 tasks, 26 discoveries, D8/D9/D10, G3, 32 links, 93 events)"
+      }
+    },
+    {
+      "id": "3c89bdde-faa3-4d53-a401-6a8c6671ab75",
+      "ts": "2026-12-28T06:05:49.339422111Z",
+      "type": "session.started",
+      "entity_type": "session",
+      "entity_id": "sess-0ea68ff8",
+      "payload": {
+        "actor": "agent:muse",
+        "model": "Muse Spark",
+        "parent_session_id": "",
+        "session_id": "sess-0ea68ff8",
+        "spawned_by": "",
+        "summary": ""
+      }
+    },
+    {
+      "id": "539a2aa2-de76-4ad1-9df5-09703742160d",
+      "ts": "2026-12-28T06:05:49.439557715Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "74103a37-97a7-4b8c-8c8c-76185c5a841b",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "rule": "Decisions are never overwritten in place; reconfirm only accepted needs_review (user-authority only by signed user); agents cannot escalate authority to user; unsigned seed import/merge cannot create or alter accepted user-authority decisions when identity is enforced; trace-mcp never auto-signs (caller proof only, CLI signs transparently over resolved v2 payload); merge driver treats change_authority divergence as governance conflict; seed --merge unions decision_observed_files",
+        "session_id": "",
+        "spawned_by": "",
+        "title": "Refocus Phase 2: identity invariants fail closed"
+      }
+    },
+    {
+      "id": "cd9ff814-4428-4d8d-bab2-dea35a24e997",
+      "ts": "2026-12-28T06:05:51.860041529Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "74103a37-97a7-4b8c-8c8c-76185c5a841b",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "decided_by_model": "",
+        "kind": "refines",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "",
+        "spawned_by": "",
+        "title": "Refocus Phase 2: identity invariants fail closed",
+        "to": "a598a893-4b55-4996-810c-540aff8be760",
+        "why": "Phase 2 hardens the identity model D17 introduced"
+      }
+    },
+    {
+      "id": "f40a7cfe-e071-4a4f-8c5a-48d3432938b6",
+      "ts": "2026-12-28T06:05:52.016429601Z",
+      "type": "decision.related",
+      "entity_type": "decision",
+      "entity_id": "74103a37-97a7-4b8c-8c8c-76185c5a841b",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "decided_by_model": "",
+        "kind": "depends_on",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "session_id": "",
+        "spawned_by": "",
+        "title": "Refocus Phase 2: identity invariants fail closed",
+        "to": "4900fffc-0dbd-463a-8eaa-514e77217f1e",
+        "why": "Phase 2 follows Phase 1 hygiene in the refocus plan"
       }
     }
   ]

@@ -43,10 +43,21 @@ func TestUserIdentityEnforcement(t *testing.T) {
 	}); err == nil {
 		t.Fatal("wrong-key proof must fail")
 	}
-	// Signed user decide accepted.
-	proof := SignUserAction(priv, UserAction{Action: "decide", Actor: "user:ali", Title: "Skeleton", Rule: "multi-page", Why: "w"})
-	root, err := svc.Decide(ctx, DecideInput{
-		Title: "Skeleton", Rule: "multi-page", Why: "w", Actor: "user:ali", Proof: proof,
+	// A v1-shaped proof (unresolved fields) is rejected under v2.
+	v1ish := SignUserAction(priv, UserAction{Action: "decide", Actor: "user:ali", Title: "Skeleton", Rule: "multi-page", Why: "w"})
+	if _, err := svc.Decide(ctx, DecideInput{
+		Title: "Skeleton", Rule: "multi-page", Why: "w", Actor: "user:ali", Proof: v1ish,
+	}); err == nil {
+		t.Fatal("proof not binding resolved v2 fields must fail")
+	}
+	// Transparent CLI signing (domain signs its resolved action).
+	keyPath := filepath.Join(t.TempDir(), "user.key")
+	if err := WriteUserKeyFile(keyPath, priv, false); err != nil {
+		t.Fatal(err)
+	}
+	cliCtx := WithTransparentUserSigning(ctx, keyPath)
+	root, err := svc.Decide(cliCtx, DecideInput{
+		Title: "Skeleton", Rule: "multi-page", Why: "w", Actor: "user:ali",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -76,7 +87,13 @@ func TestUserIdentityEnforcement(t *testing.T) {
 	if _, err := svc.AcceptProposal(ctx, prop.ID, "user:ali", "ok"); err == nil {
 		t.Fatal("unsigned user accept must fail when identity enforced")
 	}
-	acceptProof := SignUserAction(priv, UserAction{Action: "accept", Actor: "user:ali", Target: prop.ShortID, Why: "ok"})
+	// Explicit v2 proof binds resolved UUID/authority/layer/parent/scopes.
+	acceptProof := SignUserAction(priv, UserAction{
+		Action: "accept", Actor: "user:ali", Target: prop.ID,
+		Title: prop.Title, Rule: prop.Rule, Why: "ok",
+		Authority: prop.ChangeAuthority, Layer: prop.Layer, ParentID: prop.ParentID,
+		AppliesTo: prop.AppliesTo,
+	})
 	accepted, err := svc.AcceptProposal(WithUserProof(ctx, acceptProof), prop.ShortID, "user:ali", "ok")
 	if err != nil {
 		t.Fatal(err)
@@ -88,8 +105,7 @@ func TestUserIdentityEnforcement(t *testing.T) {
 	if _, err := svc.RetireDecision(ctx, accepted.ID, "user:ali", "done"); err == nil {
 		t.Fatal("unsigned user retire must fail")
 	}
-	retireProof := SignUserAction(priv, UserAction{Action: "retire", Actor: "user:ali", Target: accepted.ShortID, Why: "done"})
-	if _, err := svc.RetireDecision(WithUserProof(ctx, retireProof), accepted.ShortID, "user:ali", "done"); err != nil {
+	if _, err := svc.RetireDecision(cliCtx, accepted.ShortID, "user:ali", "done"); err != nil {
 		t.Fatal(err)
 	}
 }
