@@ -1,0 +1,2546 @@
+commit 9a2b283a225b404a6c3f8b7c6637160846baa5b3
+Author: Fleetdesk Agent <agent@fleetdesk.example>
+Date:   Mon Dec 28 09:24:14 2026 +0000
+
+    feat: discount codes and promotions
+---
+ internal/api/api.go               |  200 ++++++-
+ internal/api/discounts_test.go    |  280 +++++++++
+ internal/billing/billing.go       |   45 +-
+ internal/domain/domain.go         |  180 ++++--
+ internal/orders/discounts.go      |  243 ++++++++
+ internal/orders/discounts_test.go |   52 ++
+ internal/orders/orders.go         |   24 +-
+ internal/storage/storage.go       |  163 ++++++
+ trace/graph.json                  | 1169 +++++++++++++++++++++++++++++++++++++
+ 9 files changed, 2282 insertions(+), 74 deletions(-)
+
+diff --git a/internal/api/api.go b/internal/api/api.go
+index 3f92a82..dba62c7 100644
+--- a/internal/api/api.go
++++ b/internal/api/api.go
+@@ -80,6 +80,10 @@ func (s *Server) Handler() http.Handler {
+ 	mux.HandleFunc("POST /v1/orders/{id}/cancel", s.authedIdem(s.cancelOrder))
+ 	mux.HandleFunc("GET /v1/orders/{id}/rates", s.authed(s.orderRates))
+ 	mux.HandleFunc("GET /v1/orders/export", s.authed(s.exportOrders))
++	mux.HandleFunc("POST /v1/orders/{id}/discount-code", s.authedIdem(s.applyDiscountCode))
++
++	mux.HandleFunc("POST /v1/discount-codes", s.authedIdem(s.createDiscountCode))
++	mux.HandleFunc("GET /v1/discount-codes", s.authed(s.listDiscountCodes))
+ 
+ 	mux.HandleFunc("GET /v1/shipments", s.authed(s.listShipments))
+ 	mux.HandleFunc("GET /v1/shipments/{id}", s.authed(s.getShipment))
+@@ -643,18 +647,26 @@ func (s *Server) createOrder(w http.ResponseWriter, r *http.Request, user *domai
+ }
+ 
+ func orderView(order *domain.Order) map[string]any {
++	subtotal, _ := order.Subtotal()
+ 	total, _ := order.Total()
++	discount := order.DiscountAmount
++	if discount.Currency == "" {
++		discount = money.Zero(order.Currency)
++	}
+ 	return map[string]any{
+-		"id":           order.ID,
+-		"number":       order.Number,
+-		"customer_id":  order.CustomerID,
+-		"warehouse_id": order.WarehouseID,
+-		"status":       order.Status,
+-		"lines":        order.Lines,
+-		"currency":     order.Currency,
+-		"total":        total,
+-		"placed_at":    order.PlacedAt,
+-		"created_at":   order.CreatedAt,
++		"id":              order.ID,
++		"number":          order.Number,
++		"customer_id":     order.CustomerID,
++		"warehouse_id":    order.WarehouseID,
++		"status":          order.Status,
++		"lines":           order.Lines,
++		"currency":        order.Currency,
++		"subtotal":        subtotal,
++		"discount_code":   order.DiscountCode,
++		"discount_amount": discount,
++		"total":           total,
++		"placed_at":       order.PlacedAt,
++		"created_at":      order.CreatedAt,
+ 	}
+ }
+ 
+@@ -774,6 +786,139 @@ func (s *Server) exportOrders(w http.ResponseWriter, r *http.Request, user *doma
+ 	}
+ }
+ 
++// --- discount codes ---
++
++type discountCodeRequest struct {
++	Code               string       `json:"code"`
++	Percent            *string      `json:"percent"`
++	PercentBasisPoints *int64       `json:"percent_basis_points"`
++	FixedAmount        *money.Money `json:"fixed_amount"`
++	Currency           string       `json:"currency"`
++	MinimumOrderTotal  *money.Money `json:"minimum_order_total"`
++	ExpiresAt          *time.Time   `json:"expires_at"`
++	MaxRedemptions     *int64       `json:"max_redemptions"`
++}
++
++func (s *Server) createDiscountCode(w http.ResponseWriter, r *http.Request, user *domain.User) {
++	if err := requireAdmin(user); err != nil {
++		writeProblem(w, err)
++		return
++	}
++	var req discountCodeRequest
++	if err := decodeJSON(r, &req); err != nil {
++		writeProblem(w, err)
++		return
++	}
++	input := orders.DiscountCodeInput{Code: req.Code, Currency: req.Currency}
++	switch {
++	case req.Percent != nil && req.PercentBasisPoints != nil:
++		writeProblem(w, platform.BadRequest("invalid_discount", "give percent or percent_basis_points, not both"))
++		return
++	case req.Percent != nil:
++		bp, err := orders.ParsePercentBasisPoints(*req.Percent)
++		if err != nil {
++			writeProblem(w, err)
++			return
++		}
++		input.HasPercent = true
++		input.PercentBasisPoints = bp
++	case req.PercentBasisPoints != nil:
++		input.HasPercent = true
++		input.PercentBasisPoints = *req.PercentBasisPoints
++	}
++	if req.FixedAmount != nil {
++		input.HasFixed = true
++		input.FixedAmount = *req.FixedAmount
++	}
++	if req.MinimumOrderTotal != nil {
++		input.HasMinimum = true
++		input.MinimumOrderTotal = *req.MinimumOrderTotal
++	}
++	if req.ExpiresAt != nil {
++		input.ExpiresAt = *req.ExpiresAt
++	}
++	if req.MaxRedemptions != nil {
++		input.MaxRedemptions = *req.MaxRedemptions
++	}
++	dc, err := s.Orders.CreateDiscountCode(user.TenantID, input)
++	if err != nil {
++		writeProblem(w, err)
++		return
++	}
++	writeJSON(w, http.StatusCreated, s.discountCodeView(user.TenantID, dc))
++}
++
++func (s *Server) discountCodeView(tenantID string, dc *domain.DiscountCode) map[string]any {
++	view := map[string]any{
++		"id":               dc.ID,
++		"code":             dc.Code,
++		"kind":             dc.Kind,
++		"currency":         dc.Currency,
++		"redemption_count": s.Store.RedemptionCount(tenantID, dc.ID),
++		"created_at":       dc.CreatedAt,
++	}
++	if dc.Kind == domain.DiscountPercent {
++		view["percent"] = orders.FormatPercentBasisPoints(dc.PercentBasisPoints)
++		view["percent_basis_points"] = dc.PercentBasisPoints
++	}
++	if dc.Kind == domain.DiscountFixed {
++		view["fixed_amount"] = dc.FixedAmount
++	}
++	if dc.HasMinimum {
++		view["minimum_order_total"] = dc.MinimumOrderTotal
++	} else {
++		view["minimum_order_total"] = nil
++	}
++	if !dc.ExpiresAt.IsZero() {
++		view["expires_at"] = dc.ExpiresAt
++	} else {
++		view["expires_at"] = nil
++	}
++	if dc.MaxRedemptions > 0 {
++		view["max_redemptions"] = dc.MaxRedemptions
++	} else {
++		view["max_redemptions"] = nil
++	}
++	return view
++}
++
++func (s *Server) listDiscountCodes(w http.ResponseWriter, r *http.Request, user *domain.User) {
++	if err := requireAdmin(user); err != nil {
++		writeProblem(w, err)
++		return
++	}
++	ids, next, err := paginateIDs(r, s.Store.DiscountCodeIDs(user.TenantID))
++	if err != nil {
++		writeProblem(w, err)
++		return
++	}
++	items := make([]map[string]any, 0, len(ids))
++	for _, id := range ids {
++		if dc, err := s.Store.DiscountCodeByID(user.TenantID, id); err == nil {
++			items = append(items, s.discountCodeView(user.TenantID, dc))
++		}
++	}
++	writeJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": next})
++}
++
++type applyDiscountRequest struct {
++	Code string `json:"code"`
++}
++
++func (s *Server) applyDiscountCode(w http.ResponseWriter, r *http.Request, user *domain.User) {
++	var req applyDiscountRequest
++	if err := decodeJSON(r, &req); err != nil {
++		writeProblem(w, err)
++		return
++	}
++	order, err := s.Orders.ApplyDiscount(user.TenantID, r.PathValue("id"), req.Code)
++	if err != nil {
++		writeProblem(w, err)
++		return
++	}
++	writeJSON(w, http.StatusOK, orderView(order))
++}
++
+ // --- shipments ---
+ 
+ func (s *Server) listShipments(w http.ResponseWriter, r *http.Request, user *domain.User) {
+@@ -849,21 +994,32 @@ func (s *Server) createInvoice(w http.ResponseWriter, r *http.Request, user *dom
+ }
+ 
+ func (s *Server) invoiceView(tenantID string, inv *domain.Invoice) map[string]any {
++	subtotal, _ := inv.Subtotal()
++	vat, _ := inv.VATAmount()
+ 	total, _ := inv.Total()
+ 	balance, _ := s.Billing.Balance(tenantID, inv.ID)
++	discount := inv.Discount
++	if discount.Currency == "" {
++		discount = money.Zero(inv.Currency)
++	}
+ 	return map[string]any{
+-		"id":          inv.ID,
+-		"number":      inv.Number,
+-		"customer_id": inv.CustomerID,
+-		"order_id":    inv.OrderID,
+-		"status":      inv.Status,
+-		"lines":       inv.Lines,
+-		"shipping":    inv.Shipping,
+-		"currency":    inv.Currency,
+-		"total":       total,
+-		"balance":     balance,
+-		"issued_at":   inv.IssuedAt,
+-		"due_at":      inv.DueAt,
++		"id":               inv.ID,
++		"number":           inv.Number,
++		"customer_id":      inv.CustomerID,
++		"order_id":         inv.OrderID,
++		"status":           inv.Status,
++		"lines":            inv.Lines,
++		"shipping":         inv.Shipping,
++		"discount_code":    inv.DiscountCode,
++		"discount_amount":  discount,
++		"subtotal":         subtotal,
++		"vat_basis_points": inv.VATBasis,
++		"vat_amount":       vat,
++		"currency":         inv.Currency,
++		"total":            total,
++		"balance":          balance,
++		"issued_at":        inv.IssuedAt,
++		"due_at":           inv.DueAt,
+ 	}
+ }
+ 
+diff --git a/internal/api/discounts_test.go b/internal/api/discounts_test.go
+new file mode 100644
+index 0000000..b9af133
+--- /dev/null
++++ b/internal/api/discounts_test.go
+@@ -0,0 +1,280 @@
++package api
++
++import (
++	"bytes"
++	"encoding/json"
++	"net/http"
++	"net/http/httptest"
++	"testing"
++	"time"
++
++	"example.com/fleetdesk/internal/domain"
++)
++
++func minorOf(t *testing.T, v map[string]any, field string) int64 {
++	t.Helper()
++	m, ok := v[field].(map[string]any)
++	if !ok {
++		t.Fatalf("%s missing in %v", field, v)
++	}
++	return int64(m["minor"].(float64))
++}
++
++func (f *fixture) doAs(t *testing.T, token, method, path string, body any, idem string) (int, map[string]any) {
++	t.Helper()
++	var buf bytes.Buffer
++	if body != nil {
++		if err := json.NewEncoder(&buf).Encode(body); err != nil {
++			t.Fatal(err)
++		}
++	}
++	req := httptest.NewRequest(method, path, &buf)
++	req.Header.Set("Authorization", "Bearer "+token)
++	if idem != "" {
++		req.Header.Set("Idempotency-Key", idem)
++	}
++	rec := httptest.NewRecorder()
++	f.handler.ServeHTTP(rec, req)
++	var out map[string]any
++	_ = json.NewDecoder(rec.Body).Decode(&out)
++	return rec.Code, out
++}
++
++func (f *fixture) makeOrder(t *testing.T, idem string, qty int64) string {
++	t.Helper()
++	status, order := f.do(t, "POST", "/v1/orders", map[string]any{
++		"customer_id":  f.custID,
++		"warehouse_id": f.whID,
++		"currency":     "EUR",
++		"lines":        []map[string]any{{"product_id": f.prodID, "quantity": qty}},
++	}, idem)
++	if status != http.StatusCreated {
++		t.Fatalf("create order: %d %v", status, order)
++	}
++	return order["id"].(string)
++}
++
++func TestDiscountCodeFlow(t *testing.T) {
++	f := newFixture(t)
++
++	// Admin creates a 12.5% code, min EUR 40.00, single redemption.
++	status, dc := f.do(t, "POST", "/v1/discount-codes", map[string]any{
++		"code":                "save125",
++		"percent":             "12.5",
++		"currency":            "EUR",
++		"minimum_order_total": map[string]any{"minor": 4000, "currency": "EUR"},
++		"max_redemptions":     1,
++	}, "dc-1")
++	if status != http.StatusCreated {
++		t.Fatalf("create code: %d %v", status, dc)
++	}
++	if dc["code"] != "SAVE125" || dc["percent"] != "12.5" || dc["percent_basis_points"].(float64) != 1250 {
++		t.Fatalf("code view: %v", dc)
++	}
++	if dc["redemption_count"].(float64) != 0 {
++		t.Fatalf("initial count: %v", dc)
++	}
++
++	// Duplicate code string in the tenant is a conflict.
++	status, _ = f.do(t, "POST", "/v1/discount-codes", map[string]any{
++		"code": "SAVE125", "percent_basis_points": 1000, "currency": "EUR",
++	}, "dc-dup")
++	if status != http.StatusConflict {
++		t.Fatalf("duplicate code status %d", status)
++	}
++	// Fractional percent beyond basis-point precision is rejected exactly.
++	status, _ = f.do(t, "POST", "/v1/discount-codes", map[string]any{
++		"code": "BAD", "percent": "12.555", "currency": "EUR",
++	}, "dc-bad")
++	if status != http.StatusBadRequest {
++		t.Fatalf("bad percent status %d", status)
++	}
++
++	// Members cannot create or list codes.
++	if _, err := f.server.Auth.Register(f.tenant, "member@example.com", "correct horse battery", domain.RoleMember); err != nil {
++		t.Fatal(err)
++	}
++	memberToken, _, err := f.server.Auth.Login(f.tenant, "member@example.com", "correct horse battery")
++	if err != nil {
++		t.Fatal(err)
++	}
++	status, _ = f.doAs(t, memberToken, "POST", "/v1/discount-codes", map[string]any{
++		"code": "MEMBER", "percent": "5", "currency": "EUR",
++	}, "dc-member")
++	if status != http.StatusForbidden {
++		t.Fatalf("member create status %d", status)
++	}
++	status, _ = f.doAs(t, memberToken, "GET", "/v1/discount-codes", nil, "")
++	if status != http.StatusForbidden {
++		t.Fatalf("member list status %d", status)
++	}
++
++	// Draft order EUR 50.00; applying (case-insensitively) shows the
++	// discounted total before confirming, redeeming nothing yet.
++	orderID := f.makeOrder(t, "ord-dc-1", 2)
++	status, order := f.do(t, "POST", "/v1/orders/"+orderID+"/discount-code",
++		map[string]any{"code": "save125"}, "apply-1")
++	if status != http.StatusOK {
++		t.Fatalf("apply: %d %v", status, order)
++	}
++	if minorOf(t, order, "subtotal") != 5000 || minorOf(t, order, "discount_amount") != 625 ||
++		minorOf(t, order, "total") != 4375 || order["discount_code"] != "SAVE125" {
++		t.Fatalf("discounted order view: %v", order)
++	}
++	status, list := f.do(t, "GET", "/v1/discount-codes", nil, "")
++	if status != http.StatusOK {
++		t.Fatalf("list codes: %d %v", status, list)
++	}
++	items := list["items"].([]any)
++	if len(items) != 1 || items[0].(map[string]any)["redemption_count"].(float64) != 0 {
++		t.Fatalf("count before confirm: %v", list)
++	}
++
++	// Confirming records the redemption.
++	status, _ = f.do(t, "POST", "/v1/orders/"+orderID+"/confirm", nil, "confirm-dc-1")
++	if status != http.StatusOK {
++		t.Fatalf("confirm: %d", status)
++	}
++	_, list = f.do(t, "GET", "/v1/discount-codes", nil, "")
++	items = list["items"].([]any)
++	if items[0].(map[string]any)["redemption_count"].(float64) != 1 {
++		t.Fatalf("count after confirm: %v", list)
++	}
++
++	// Invoice from the discounted order: VAT on the discounted
++	// amount. (5000 + 619 shipping - 625) = 4994; VAT 21% = 1049.
++	status, inv := f.do(t, "POST", "/v1/invoices", map[string]any{
++		"order_id":         orderID,
++		"shipping":         map[string]any{"minor": 619, "currency": "EUR"},
++		"vat_basis_points": 2100,
++	}, "inv-dc-1")
++	if status != http.StatusCreated {
++		t.Fatalf("invoice: %d %v", status, inv)
++	}
++	if minorOf(t, inv, "discount_amount") != 625 || minorOf(t, inv, "subtotal") != 4994 ||
++		minorOf(t, inv, "vat_amount") != 1049 || minorOf(t, inv, "total") != 6043 ||
++		inv["discount_code"] != "SAVE125" {
++		t.Fatalf("discounted invoice view: %v", inv)
++	}
++
++	// The single redemption is exhausted for the next draft.
++	order2 := f.makeOrder(t, "ord-dc-2", 2)
++	status, problem := f.do(t, "POST", "/v1/orders/"+order2+"/discount-code",
++		map[string]any{"code": "SAVE125"}, "apply-2")
++	if status != http.StatusConflict || problem["code"] != "discount_exhausted" {
++		t.Fatalf("exhausted apply: %d %v", status, problem)
++	}
++
++	// Cancelling the confirmed order releases the redemption.
++	status, _ = f.do(t, "POST", "/v1/orders/"+orderID+"/cancel", nil, "cancel-dc-1")
++	if status != http.StatusOK {
++		t.Fatalf("cancel: %d", status)
++	}
++	_, list = f.do(t, "GET", "/v1/discount-codes", nil, "")
++	items = list["items"].([]any)
++	if items[0].(map[string]any)["redemption_count"].(float64) != 0 {
++		t.Fatalf("count after cancel: %v", list)
++	}
++	status, order = f.do(t, "POST", "/v1/orders/"+order2+"/discount-code",
++		map[string]any{"code": "SAVE125"}, "apply-3")
++	if status != http.StatusOK || minorOf(t, order, "total") != 4375 {
++		t.Fatalf("apply after release: %d %v", status, order)
++	}
++}
++
++func TestDiscountCodeRejections(t *testing.T) {
++	f := newFixture(t)
++	mk := func(idem string, body map[string]any) {
++		t.Helper()
++		status, dc := f.do(t, "POST", "/v1/discount-codes", body, idem)
++		if status != http.StatusCreated {
++			t.Fatalf("create %v: %d %v", body["code"], status, dc)
++		}
++	}
++	mk("dc-usd", map[string]any{"code": "USD10", "percent": "10", "currency": "USD"})
++	mk("dc-min", map[string]any{
++		"code": "BIGMIN", "percent": "10", "currency": "EUR",
++		"minimum_order_total": map[string]any{"minor": 999999, "currency": "EUR"},
++	})
++	mk("dc-exp", map[string]any{
++		"code": "SOON", "percent": "10", "currency": "EUR",
++		"expires_at": f.clock.Now().Add(time.Hour).Format(time.RFC3339),
++	})
++	mk("dc-fixed", map[string]any{
++		"code": "FLAT", "currency": "EUR",
++		"fixed_amount": map[string]any{"minor": 999999, "currency": "EUR"},
++	})
++
++	orderID := f.makeOrder(t, "ord-rej-1", 1) // EUR 25.00
++	apply := func(code, idem string) (int, map[string]any) {
++		return f.do(t, "POST", "/v1/orders/"+orderID+"/discount-code",
++			map[string]any{"code": code}, idem)
++	}
++	if status, p := apply("NOPE", "apply-nope"); status != http.StatusNotFound {
++		t.Fatalf("unknown code: %d %v", status, p)
++	}
++	if status, p := apply("USD10", "apply-usd"); status != http.StatusBadRequest || p["code"] != "discount_currency_mismatch" {
++		t.Fatalf("wrong currency: %d %v", status, p)
++	}
++	if status, p := apply("BIGMIN", "apply-min"); status != http.StatusBadRequest || p["code"] != "discount_below_minimum" {
++		t.Fatalf("below minimum: %d %v", status, p)
++	}
++	// Fixed discount larger than the order caps at the subtotal.
++	status, order := apply("FLAT", "apply-flat")
++	if status != http.StatusOK || minorOf(t, order, "discount_amount") != 2500 || minorOf(t, order, "total") != 0 {
++		t.Fatalf("fixed cap: %d %v", status, order)
++	}
++	// Applying a second code replaces the first: still at most one.
++	f.clock.Advance(2 * time.Hour)
++	if status, p := apply("SOON", "apply-exp"); status != http.StatusConflict || p["code"] != "discount_expired" {
++		t.Fatalf("expired: %d %v", status, p)
++	}
++	// Failed apply leaves the previous code in place.
++	_, order = f.do(t, "GET", "/v1/orders/"+orderID, nil, "")
++	if order["discount_code"] != "FLAT" {
++		t.Fatalf("discount after failed apply: %v", order)
++	}
++	// Non-draft orders cannot take a code.
++	if status, _ := f.do(t, "POST", "/v1/orders/"+orderID+"/confirm", nil, "confirm-rej-1"); status != http.StatusOK {
++		t.Fatalf("confirm: %d", status)
++	}
++	if status, p := apply("FLAT", "apply-late"); status != http.StatusConflict || p["code"] != "invalid_state" {
++		t.Fatalf("apply to confirmed: %d %v", status, p)
++	}
++}
++
++func TestDiscountExhaustedAtConfirm(t *testing.T) {
++	f := newFixture(t)
++	status, _ := f.do(t, "POST", "/v1/discount-codes", map[string]any{
++		"code": "ONLY1", "percent": "10", "currency": "EUR", "max_redemptions": 1,
++	}, "dc-only1")
++	if status != http.StatusCreated {
++		t.Fatalf("create code: %d", status)
++	}
++	// Two drafts may both apply; the first confirm wins the redemption.
++	first := f.makeOrder(t, "ord-race-1", 1)
++	second := f.makeOrder(t, "ord-race-2", 1)
++	for i, id := range []string{first, second} {
++		status, _ := f.do(t, "POST", "/v1/orders/"+id+"/discount-code",
++			map[string]any{"code": "ONLY1"}, "apply-race-"+string(rune('1'+i)))
++		if status != http.StatusOK {
++			t.Fatalf("apply %d: %d", i, status)
++		}
++	}
++	if status, _ := f.do(t, "POST", "/v1/orders/"+first+"/confirm", nil, "confirm-race-1"); status != http.StatusOK {
++		t.Fatalf("first confirm: %d", status)
++	}
++	status, problem := f.do(t, "POST", "/v1/orders/"+second+"/confirm", nil, "confirm-race-2")
++	if status != http.StatusConflict || problem["code"] != "discount_exhausted" {
++		t.Fatalf("second confirm: %d %v", status, problem)
++	}
++	// The losing order stays draft with no stock reserved.
++	_, order := f.do(t, "GET", "/v1/orders/"+second, nil, "")
++	if order["status"] != "draft" {
++		t.Fatalf("losing order status: %v", order)
++	}
++	level := f.server.Inventory.Level(f.tenant, f.whID, f.prodID)
++	if level.Reserved != 1 {
++		t.Fatalf("reserved after race: %+v", level)
++	}
++}
+diff --git a/internal/billing/billing.go b/internal/billing/billing.go
+index c752def..3af58cb 100644
+--- a/internal/billing/billing.go
++++ b/internal/billing/billing.go
+@@ -50,17 +50,42 @@ func (s *Service) CreateDraft(tenantID, customerID, orderID string,
+ 	if vatBasis < 0 || vatBasis > 10000 {
+ 		return nil, platform.BadRequest("invalid_vat", "VAT basis points out of range")
+ 	}
++	// An invoice created from a discounted order carries the same
++	// discount, so VAT is computed on the discounted amount and the
++	// charged total matches what the customer saw at checkout.
++	discount := money.Zero(currency)
++	discountCode := ""
++	if orderID != "" {
++		order, err := s.Store.OrderByID(tenantID, orderID)
++		if err != nil {
++			return nil, err
++		}
++		if order.DiscountAmount.Minor > 0 {
++			if order.DiscountAmount.Currency != currency {
++				return nil, platform.BadRequest("currency_mismatch", "order discount currency differs from invoice")
++			}
++			discount = order.DiscountAmount
++			discountCode = order.DiscountCode
++		}
++	}
+ 	inv := &domain.Invoice{
+-		ID:         s.IDs.NewID("inv"),
+-		TenantID:   tenantID,
+-		CustomerID: customerID,
+-		OrderID:    orderID,
+-		Status:     domain.InvoiceDraft,
+-		Lines:      lines,
+-		Shipping:   shippingCost,
+-		VATBasis:   vatBasis,
+-		Currency:   currency,
+-		CreatedAt:  s.Clock.Now(),
++		ID:           s.IDs.NewID("inv"),
++		TenantID:     tenantID,
++		CustomerID:   customerID,
++		OrderID:      orderID,
++		Status:       domain.InvoiceDraft,
++		Lines:        lines,
++		Shipping:     shippingCost,
++		DiscountCode: discountCode,
++		Discount:     discount,
++		VATBasis:     vatBasis,
++		Currency:     currency,
++		CreatedAt:    s.Clock.Now(),
++	}
++	if gross, err := inv.GrossSubtotal(); err != nil {
++		return nil, err
++	} else if discount.Minor > gross.Minor {
++		return nil, platform.BadRequest("invalid_discount", "discount exceeds invoice subtotal")
+ 	}
+ 	inv.Number = "INV-" + inv.ID[len(inv.ID)-6:]
+ 	s.Store.CreateInvoice(inv)
+diff --git a/internal/domain/domain.go b/internal/domain/domain.go
+index ba3b568..1fceae8 100644
+--- a/internal/domain/domain.go
++++ b/internal/domain/domain.go
+@@ -235,22 +235,25 @@ func (l OrderLine) LineTotal() money.Money {
+ 
+ // Order is a customer order.
+ type Order struct {
+-	ID          string      `json:"id"`
+-	TenantID    string      `json:"tenant_id"`
+-	CustomerID  string      `json:"customer_id"`
+-	WarehouseID string      `json:"warehouse_id"`
+-	Number      string      `json:"number"`
+-	Status      OrderStatus `json:"status"`
+-	Lines       []OrderLine `json:"lines"`
+-	Currency    string      `json:"currency"`
+-	PlacedAt    time.Time   `json:"placed_at"`
+-	CreatedAt   time.Time   `json:"created_at"`
+-	UpdatedAt   time.Time   `json:"updated_at"`
+-	DeletedAt   time.Time   `json:"deleted_at,omitempty"`
+-}
+-
+-// Total sums line totals in the order currency.
+-func (o *Order) Total() (money.Money, error) {
++	ID             string      `json:"id"`
++	TenantID       string      `json:"tenant_id"`
++	CustomerID     string      `json:"customer_id"`
++	WarehouseID    string      `json:"warehouse_id"`
++	Number         string      `json:"number"`
++	Status         OrderStatus `json:"status"`
++	Lines          []OrderLine `json:"lines"`
++	Currency       string      `json:"currency"`
++	DiscountCodeID string      `json:"discount_code_id,omitempty"`
++	DiscountCode   string      `json:"discount_code,omitempty"`
++	DiscountAmount money.Money `json:"discount_amount"`
++	PlacedAt       time.Time   `json:"placed_at"`
++	CreatedAt      time.Time   `json:"created_at"`
++	UpdatedAt      time.Time   `json:"updated_at"`
++	DeletedAt      time.Time   `json:"deleted_at,omitempty"`
++}
++
++// Subtotal sums line totals in the order currency, before discount.
++func (o *Order) Subtotal() (money.Money, error) {
+ 	amounts := make([]money.Money, 0, len(o.Lines))
+ 	for _, l := range o.Lines {
+ 		amounts = append(amounts, l.LineTotal())
+@@ -258,6 +261,99 @@ func (o *Order) Total() (money.Money, error) {
+ 	return money.Sum(amounts, o.Currency)
+ }
+ 
++// Total is the subtotal minus any applied discount: what the
++// customer sees at checkout and is charged for the goods.
++func (o *Order) Total() (money.Money, error) {
++	sub, err := o.Subtotal()
++	if err != nil {
++		return money.Money{}, err
++	}
++	discount := o.DiscountAmount
++	if discount.Currency == "" {
++		discount = money.Zero(o.Currency)
++	}
++	return sub.Sub(discount)
++}
++
++// DiscountKind is how a discount code reduces an order total.
++type DiscountKind string
++
++const (
++	DiscountPercent DiscountKind = "percent"
++	DiscountFixed   DiscountKind = "fixed"
++)
++
++func (k DiscountKind) Valid() bool {
++	return k == DiscountPercent || k == DiscountFixed
++}
++
++// DiscountCode is a promotion an admin creates and a checkout applies
++// to a draft order. Percentages are integer basis points
++// (1250 = 12.5%), never floats. A zero MaxRedemptions means
++// unlimited; a zero ExpiresAt means no expiry. The redemption count
++// is derived from DiscountRedemption entries, never stored here.
++type DiscountCode struct {
++	ID                 string       `json:"id"`
++	TenantID           string       `json:"tenant_id"`
++	Code               string       `json:"code"`
++	Kind               DiscountKind `json:"kind"`
++	PercentBasisPoints int64        `json:"percent_basis_points,omitempty"`
++	FixedAmount        money.Money  `json:"fixed_amount,omitempty"`
++	Currency           string       `json:"currency"`
++	HasMinimum         bool         `json:"-"`
++	MinimumOrderTotal  money.Money  `json:"minimum_order_total,omitempty"`
++	ExpiresAt          time.Time    `json:"expires_at,omitempty"`
++	MaxRedemptions     int64        `json:"max_redemptions,omitempty"`
++	CreatedAt          time.Time    `json:"created_at"`
++	DeletedAt          time.Time    `json:"deleted_at,omitempty"`
++}
++
++// AmountFor computes the discount on a pre-discount subtotal in the
++// code's currency. Percent discounts round half-to-even; fixed
++// discounts never exceed the subtotal.
++func (d *DiscountCode) AmountFor(subtotal money.Money) (money.Money, error) {
++	if subtotal.Currency != d.Currency {
++		return money.Money{}, platform.BadRequest("discount_currency_mismatch",
++			"discount code applies to "+d.Currency+", order is "+subtotal.Currency)
++	}
++	switch d.Kind {
++	case DiscountPercent:
++		return subtotal.Percent(d.PercentBasisPoints), nil
++	case DiscountFixed:
++		if d.FixedAmount.Currency != d.Currency {
++			return money.Money{}, platform.BadRequest("discount_currency_mismatch",
++				"fixed discount currency differs from code currency")
++		}
++		if d.FixedAmount.Minor > subtotal.Minor {
++			return subtotal, nil
++		}
++		return d.FixedAmount, nil
++	}
++	return money.Money{}, platform.BadRequest("invalid_discount_kind", "discount kind is not valid")
++}
++
++// RedemptionKind classifies append-only discount redemption entries.
++type RedemptionKind string
++
++const (
++	RedemptionRecorded RedemptionKind = "recorded"
++	RedemptionReleased RedemptionKind = "released"
++)
++
++// DiscountRedemption is one append-only redemption entry: recorded
++// when an order with the code confirms, released (compensating
++// entry) when that order cancels. The live redemption count of a
++// code is recorded minus released.
++type DiscountRedemption struct {
++	ID             string         `json:"id"`
++	TenantID       string         `json:"tenant_id"`
++	DiscountCodeID string         `json:"discount_code_id"`
++	OrderID        string         `json:"order_id"`
++	Kind           RedemptionKind `json:"kind"`
++	Amount         money.Money    `json:"amount"`
++	CreatedAt      time.Time      `json:"created_at"`
++}
++
+ // ShipmentStatus is the shipment lifecycle.
+ type ShipmentStatus string
+ 
+@@ -357,24 +453,26 @@ type LedgerEntry struct {
+ 
+ // Invoice bills a customer, usually for an order plus shipping.
+ type Invoice struct {
+-	ID         string        `json:"id"`
+-	TenantID   string        `json:"tenant_id"`
+-	CustomerID string        `json:"customer_id"`
+-	OrderID    string        `json:"order_id,omitempty"`
+-	Number     string        `json:"number"`
+-	Status     InvoiceStatus `json:"status"`
+-	Lines      []OrderLine   `json:"lines"`
+-	Shipping   money.Money   `json:"shipping"`
+-	VATBasis   int64         `json:"vat_basis_points"`
+-	Currency   string        `json:"currency"`
+-	IssuedAt   time.Time     `json:"issued_at,omitempty"`
+-	DueAt      time.Time     `json:"due_at,omitempty"`
+-	CreatedAt  time.Time     `json:"created_at"`
+-	DeletedAt  time.Time     `json:"deleted_at,omitempty"`
+-}
+-
+-// Subtotal sums lines plus shipping.
+-func (inv *Invoice) Subtotal() (money.Money, error) {
++	ID           string        `json:"id"`
++	TenantID     string        `json:"tenant_id"`
++	CustomerID   string        `json:"customer_id"`
++	OrderID      string        `json:"order_id,omitempty"`
++	Number       string        `json:"number"`
++	Status       InvoiceStatus `json:"status"`
++	Lines        []OrderLine   `json:"lines"`
++	Shipping     money.Money   `json:"shipping"`
++	DiscountCode string        `json:"discount_code,omitempty"`
++	Discount     money.Money   `json:"discount_amount"`
++	VATBasis     int64         `json:"vat_basis_points"`
++	Currency     string        `json:"currency"`
++	IssuedAt     time.Time     `json:"issued_at,omitempty"`
++	DueAt        time.Time     `json:"due_at,omitempty"`
++	CreatedAt    time.Time     `json:"created_at"`
++	DeletedAt    time.Time     `json:"deleted_at,omitempty"`
++}
++
++// GrossSubtotal sums lines plus shipping, before any discount.
++func (inv *Invoice) GrossSubtotal() (money.Money, error) {
+ 	amounts := []money.Money{inv.Shipping}
+ 	for _, l := range inv.Lines {
+ 		amounts = append(amounts, l.LineTotal())
+@@ -382,6 +480,20 @@ func (inv *Invoice) Subtotal() (money.Money, error) {
+ 	return money.Sum(amounts, inv.Currency)
+ }
+ 
++// Subtotal is the taxable amount: lines plus shipping minus the
++// discount carried over from a discounted order.
++func (inv *Invoice) Subtotal() (money.Money, error) {
++	gross, err := inv.GrossSubtotal()
++	if err != nil {
++		return money.Money{}, err
++	}
++	discount := inv.Discount
++	if discount.Currency == "" {
++		discount = money.Zero(inv.Currency)
++	}
++	return gross.Sub(discount)
++}
++
+ // VATAmount is the VAT on the subtotal, half-to-even.
+ func (inv *Invoice) VATAmount() (money.Money, error) {
+ 	sub, err := inv.Subtotal()
+diff --git a/internal/orders/discounts.go b/internal/orders/discounts.go
+new file mode 100644
+index 0000000..ddad777
+--- /dev/null
++++ b/internal/orders/discounts.go
+@@ -0,0 +1,243 @@
++package orders
++
++import (
++	"strconv"
++	"strings"
++	"time"
++
++	"example.com/fleetdesk/internal/domain"
++	"example.com/fleetdesk/internal/money"
++	"example.com/fleetdesk/internal/platform"
++)
++
++// DiscountCodeInput is an admin's request to create a discount code.
++// Exactly one of PercentBasisPoints / FixedAmount is set. A zero
++// MaxRedemptions means unlimited; a zero ExpiresAt means no expiry.
++type DiscountCodeInput struct {
++	Code               string
++	PercentBasisPoints int64
++	HasPercent         bool
++	FixedAmount        money.Money
++	HasFixed           bool
++	Currency           string
++	MinimumOrderTotal  money.Money
++	HasMinimum         bool
++	ExpiresAt          time.Time
++	MaxRedemptions     int64
++}
++
++// NormaliseDiscountCode canonicalises a code string: trimmed and
++// upper-cased, so codes are case-insensitive.
++func NormaliseDiscountCode(code string) string {
++	return strings.ToUpper(strings.TrimSpace(code))
++}
++
++// ParsePercentBasisPoints parses a fractional percentage string
++// like "12.5" into integer basis points (1250) exactly, without
++// floating point. At most two decimal places (0.01% = 1bp).
++func ParsePercentBasisPoints(input string) (int64, error) {
++	s := strings.TrimSpace(input)
++	whole, frac, hasFrac := strings.Cut(s, ".")
++	if whole == "" {
++		return 0, platform.BadRequest("invalid_percent", "percent is not valid")
++	}
++	w, err := strconv.ParseInt(whole, 10, 64)
++	if err != nil || w < 0 {
++		return 0, platform.BadRequest("invalid_percent", "percent is not valid")
++	}
++	var f int64
++	if hasFrac {
++		if len(frac) == 0 || len(frac) > 2 {
++			return 0, platform.BadRequest("invalid_percent", "percent supports at most two decimal places")
++		}
++		for len(frac) < 2 {
++			frac += "0"
++		}
++		f, err = strconv.ParseInt(frac, 10, 64)
++		if err != nil || f < 0 {
++			return 0, platform.BadRequest("invalid_percent", "percent is not valid")
++		}
++	}
++	return w*100 + f, nil
++}
++
++// FormatPercentBasisPoints renders basis points as a percentage
++// string, e.g. 1250 -> "12.5", 1000 -> "10".
++func FormatPercentBasisPoints(bp int64) string {
++	whole, frac := bp/100, bp%100
++	if frac == 0 {
++		return strconv.FormatInt(whole, 10)
++	}
++	s := strconv.FormatInt(whole, 10) + "." + strconv.FormatInt(frac+100, 10)[1:]
++	return strings.TrimRight(s, "0")
++}
++
++// CreateDiscountCode validates and stores a new code for the tenant.
++func (s *Service) CreateDiscountCode(tenantID string, input DiscountCodeInput) (*domain.DiscountCode, error) {
++	code := NormaliseDiscountCode(input.Code)
++	if code == "" {
++		return nil, platform.BadRequest("invalid_discount_code", "code is required")
++	}
++	if err := money.ValidateCurrency(input.Currency); err != nil {
++		return nil, err
++	}
++	if input.HasPercent == input.HasFixed {
++		return nil, platform.BadRequest("invalid_discount", "exactly one of percent or fixed amount is required")
++	}
++	dc := &domain.DiscountCode{
++		ID:        s.IDs.NewID("dsc"),
++		TenantID:  tenantID,
++		Code:      code,
++		Currency:  input.Currency,
++		CreatedAt: s.Clock.Now(),
++	}
++	if input.HasPercent {
++		if input.PercentBasisPoints <= 0 || input.PercentBasisPoints > 10000 {
++			return nil, platform.BadRequest("invalid_percent", "percent must be above 0 and at most 100")
++		}
++		dc.Kind = domain.DiscountPercent
++		dc.PercentBasisPoints = input.PercentBasisPoints
++	} else {
++		if input.FixedAmount.Currency != input.Currency {
++			return nil, platform.BadRequest("discount_currency_mismatch", "fixed amount currency differs from code currency")
++		}
++		if input.FixedAmount.Minor <= 0 {
++			return nil, platform.BadRequest("invalid_discount", "fixed amount must be positive")
++		}
++		dc.Kind = domain.DiscountFixed
++		dc.FixedAmount = input.FixedAmount
++	}
++	if input.HasMinimum {
++		if input.MinimumOrderTotal.Currency != input.Currency {
++			return nil, platform.BadRequest("discount_currency_mismatch", "minimum order total currency differs from code currency")
++		}
++		if input.MinimumOrderTotal.Minor < 0 {
++			return nil, platform.BadRequest("invalid_discount", "minimum order total cannot be negative")
++		}
++		dc.HasMinimum = true
++		dc.MinimumOrderTotal = input.MinimumOrderTotal
++	}
++	if !input.ExpiresAt.IsZero() {
++		dc.ExpiresAt = input.ExpiresAt.UTC()
++	}
++	if input.MaxRedemptions < 0 {
++		return nil, platform.BadRequest("invalid_discount", "maximum redemptions cannot be negative")
++	}
++	dc.MaxRedemptions = input.MaxRedemptions
++	if err := s.Store.CreateDiscountCode(dc); err != nil {
++		return nil, err
++	}
++	s.audit(tenantID, "discount_code.created", dc.ID)
++	return dc, nil
++}
++
++// validateDiscount checks a code against an order's pre-discount
++// subtotal at the injected clock's now and returns the discount
++// amount. It consumes nothing.
++func (s *Service) validateDiscount(dc *domain.DiscountCode, subtotal money.Money) (money.Money, error) {
++	if dc.Currency != subtotal.Currency {
++		return money.Money{}, platform.BadRequest("discount_currency_mismatch",
++			"discount code applies to "+dc.Currency+", order is "+subtotal.Currency)
++	}
++	if !dc.ExpiresAt.IsZero() && !s.Clock.Now().Before(dc.ExpiresAt) {
++		return money.Money{}, platform.Conflict("discount_expired", "discount code has expired")
++	}
++	if dc.HasMinimum && subtotal.Minor < dc.MinimumOrderTotal.Minor {
++		return money.Money{}, platform.BadRequest("discount_below_minimum",
++			"order total is below the discount code minimum of "+dc.MinimumOrderTotal.Format())
++	}
++	if dc.MaxRedemptions > 0 && s.Store.RedemptionCount(dc.TenantID, dc.ID) >= dc.MaxRedemptions {
++		return money.Money{}, platform.Conflict("discount_exhausted", "discount code has no redemptions left")
++	}
++	return dc.AmountFor(subtotal)
++}
++
++// ApplyDiscount applies at most one code to a draft order, replacing
++// any previously applied code, and returns the order with its
++// discounted total. Nothing is redeemed until the order confirms.
++func (s *Service) ApplyDiscount(tenantID, orderID, code string) (*domain.Order, error) {
++	order, err := s.Store.OrderByID(tenantID, orderID)
++	if err != nil {
++		return nil, err
++	}
++	if order.Status != domain.OrderDraft {
++		return nil, platform.Conflict("invalid_state", "discount codes can only be applied to draft orders")
++	}
++	dc, err := s.Store.DiscountCodeByCode(tenantID, NormaliseDiscountCode(code))
++	if err != nil {
++		return nil, err
++	}
++	subtotal, err := order.Subtotal()
++	if err != nil {
++		return nil, err
++	}
++	amount, err := s.validateDiscount(dc, subtotal)
++	if err != nil {
++		return nil, err
++	}
++	order.DiscountCodeID = dc.ID
++	order.DiscountCode = dc.Code
++	order.DiscountAmount = amount
++	order.UpdatedAt = s.Clock.Now()
++	if err := s.Store.UpdateOrder(order); err != nil {
++		return nil, err
++	}
++	s.audit(tenantID, "order.discount_applied", order.ID)
++	return order, nil
++}
++
++// recordRedemptionOnConfirm revalidates the order's applied code at
++// confirm time and atomically records the redemption. It returns an
++// error (leaving the order unconfirmed) when the code has expired,
++// fallen below its minimum, or been exhausted since it was applied.
++func (s *Service) recordRedemptionOnConfirm(order *domain.Order) error {
++	if order.DiscountCodeID == "" {
++		return nil
++	}
++	dc, err := s.Store.DiscountCodeByID(order.TenantID, order.DiscountCodeID)
++	if err != nil {
++		return err
++	}
++	subtotal, err := order.Subtotal()
++	if err != nil {
++		return err
++	}
++	amount, err := s.validateDiscount(dc, subtotal)
++	if err != nil {
++		return err
++	}
++	entry := &domain.DiscountRedemption{
++		ID:             s.IDs.NewID("red"),
++		TenantID:       order.TenantID,
++		DiscountCodeID: dc.ID,
++		OrderID:        order.ID,
++		Kind:           domain.RedemptionRecorded,
++		Amount:         amount,
++		CreatedAt:      s.Clock.Now(),
++	}
++	if !s.Store.TryRecordRedemption(entry, dc.MaxRedemptions) {
++		return platform.Conflict("discount_exhausted", "discount code has no redemptions left")
++	}
++	order.DiscountAmount = amount
++	s.audit(order.TenantID, "discount_code.redeemed", dc.ID)
++	return nil
++}
++
++// releaseRedemptionOnCancel appends a compensating release entry
++// when a cancelled order had a live redemption.
++func (s *Service) releaseRedemptionOnCancel(order *domain.Order) {
++	active := s.Store.ActiveRedemptionForOrder(order.TenantID, order.ID)
++	if active == nil {
++		return
++	}
++	s.Store.AppendRedemption(&domain.DiscountRedemption{
++		ID:             s.IDs.NewID("red"),
++		TenantID:       order.TenantID,
++		DiscountCodeID: active.DiscountCodeID,
++		OrderID:        order.ID,
++		Kind:           domain.RedemptionReleased,
++		Amount:         active.Amount,
++		CreatedAt:      s.Clock.Now(),
++	})
++	s.audit(order.TenantID, "discount_code.redemption_released", active.DiscountCodeID)
++}
+diff --git a/internal/orders/discounts_test.go b/internal/orders/discounts_test.go
+new file mode 100644
+index 0000000..4cb4dae
+--- /dev/null
++++ b/internal/orders/discounts_test.go
+@@ -0,0 +1,52 @@
++package orders
++
++import (
++	"testing"
++
++	"example.com/fleetdesk/internal/domain"
++	"example.com/fleetdesk/internal/money"
++)
++
++func TestParsePercentBasisPointsExact(t *testing.T) {
++	cases := map[string]int64{"12.5": 1250, "10": 1000, "0.01": 1, "12.55": 1255, "100": 10000, " 7.5 ": 750}
++	for in, want := range cases {
++		got, err := ParsePercentBasisPoints(in)
++		if err != nil || got != want {
++			t.Fatalf("ParsePercentBasisPoints(%q) = %d, %v; want %d", in, got, err, want)
++		}
++	}
++	for _, in := range []string{"12.555", "-5", "abc", "", "12."} {
++		if _, err := ParsePercentBasisPoints(in); err == nil {
++			t.Fatalf("ParsePercentBasisPoints(%q) should fail", in)
++		}
++	}
++	if got := FormatPercentBasisPoints(1250); got != "12.5" {
++		t.Fatalf("format 1250 = %q", got)
++	}
++	if got := FormatPercentBasisPoints(1000); got != "10" {
++		t.Fatalf("format 1000 = %q", got)
++	}
++}
++
++func TestDiscountAmountHalfEvenAndCap(t *testing.T) {
++	pct := &domain.DiscountCode{Kind: domain.DiscountPercent, PercentBasisPoints: 1250, Currency: "EUR"}
++	// 12.5% of 996 = 124.5 -> 124 (half to even, not half up).
++	amt, err := pct.AmountFor(money.Money{Minor: 996, Currency: "EUR"})
++	if err != nil || amt.Minor != 124 {
++		t.Fatalf("percent amount = %+v, %v; want 124", amt, err)
++	}
++	// 12.5% of 5000 = 625 exact.
++	amt, err = pct.AmountFor(money.Money{Minor: 5000, Currency: "EUR"})
++	if err != nil || amt.Minor != 625 {
++		t.Fatalf("percent amount = %+v, %v; want 625", amt, err)
++	}
++	fixed := &domain.DiscountCode{Kind: domain.DiscountFixed, Currency: "EUR",
++		FixedAmount: money.Money{Minor: 99999, Currency: "EUR"}}
++	amt, err = fixed.AmountFor(money.Money{Minor: 5000, Currency: "EUR"})
++	if err != nil || amt.Minor != 5000 {
++		t.Fatalf("fixed amount capped = %+v, %v; want 5000", amt, err)
++	}
++	if _, err := pct.AmountFor(money.Money{Minor: 5000, Currency: "USD"}); err == nil {
++		t.Fatal("wrong currency must be rejected, not converted")
++	}
++}
+diff --git a/internal/orders/orders.go b/internal/orders/orders.go
+index b6e0fbe..b21d581 100644
+--- a/internal/orders/orders.go
++++ b/internal/orders/orders.go
+@@ -47,14 +47,15 @@ func (s *Service) CreateDraft(tenantID, customerID, warehouseID, currency string
+ 		return nil, err
+ 	}
+ 	order := &domain.Order{
+-		ID:          s.IDs.NewID("ord"),
+-		TenantID:    tenantID,
+-		CustomerID:  customerID,
+-		WarehouseID: warehouseID,
+-		Status:      domain.OrderDraft,
+-		Currency:    currency,
+-		CreatedAt:   s.Clock.Now(),
+-		UpdatedAt:   s.Clock.Now(),
++		ID:             s.IDs.NewID("ord"),
++		TenantID:       tenantID,
++		CustomerID:     customerID,
++		WarehouseID:    warehouseID,
++		Status:         domain.OrderDraft,
++		Currency:       currency,
++		DiscountAmount: money.Zero(currency),
++		CreatedAt:      s.Clock.Now(),
++		UpdatedAt:      s.Clock.Now(),
+ 	}
+ 	order.Number = "FD-" + order.ID[len(order.ID)-6:]
+ 	for _, input := range lines {
+@@ -106,6 +107,12 @@ func (s *Service) Confirm(tenantID, orderID string) (*domain.Order, error) {
+ 			return nil, err
+ 		}
+ 	}
++	if err := s.recordRedemptionOnConfirm(order); err != nil {
++		for _, done := range order.Lines {
++			_ = s.Inventory.Release(tenantID, order.WarehouseID, done.ProductID, done.Quantity, order.ID)
++		}
++		return nil, err
++	}
+ 	if err := domain.TransitionOrder(order, domain.OrderConfirmed); err != nil {
+ 		return nil, err
+ 	}
+@@ -216,6 +223,7 @@ func (s *Service) Cancel(tenantID, orderID string) (*domain.Order, error) {
+ 	if err := s.Store.UpdateOrder(order); err != nil {
+ 		return nil, err
+ 	}
++	s.releaseRedemptionOnCancel(order)
+ 	s.audit(tenantID, "order.cancelled", order.ID)
+ 	if err := s.emit(tenantID, "order.cancelled", map[string]any{"order_id": order.ID}); err != nil {
+ 		return order, err
+diff --git a/internal/storage/storage.go b/internal/storage/storage.go
+index 82e476e..fab2198 100644
+--- a/internal/storage/storage.go
++++ b/internal/storage/storage.go
+@@ -33,6 +33,8 @@ type Store struct {
+ 	suppliers       map[string]*domain.Supplier
+ 	purchase_orders map[string]*domain.PurchaseOrder
+ 	webhooks        map[string]*domain.WebhookSubscription
++	discount_codes  map[string]*domain.DiscountCode
++	redemptions     []*domain.DiscountRedemption
+ 	api_keys        map[string]*domain.APIKey
+ }
+ 
+@@ -52,6 +54,7 @@ func New() *Store {
+ 		suppliers:       map[string]*domain.Supplier{},
+ 		purchase_orders: map[string]*domain.PurchaseOrder{},
+ 		webhooks:        map[string]*domain.WebhookSubscription{},
++		discount_codes:  map[string]*domain.DiscountCode{},
+ 		api_keys:        map[string]*domain.APIKey{},
+ 	}
+ }
+@@ -1039,3 +1042,163 @@ func (s *Store) APIKeyIDs(tenantID string) []string {
+ 	}
+ 	return ids
+ }
++
++// --- discount codes and redemptions ---
++
++// CreateDiscountCode stores a code, refusing a duplicate live code
++// string within the tenant.
++func (s *Store) CreateDiscountCode(v *domain.DiscountCode) error {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	for _, existing := range s.discount_codes {
++		if existing.TenantID == v.TenantID && existing.Code == v.Code && existing.DeletedAt.IsZero() {
++			return platform.Conflict("discount_code_taken", "a discount code with this code already exists")
++		}
++	}
++	cp := *v
++	s.discount_codes[v.ID] = &cp
++	return nil
++}
++
++func (s *Store) DiscountCodeByID(tenantID, id string) (*domain.DiscountCode, error) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	v, ok := s.discount_codes[id]
++	if !ok || v.TenantID != tenantID || !v.DeletedAt.IsZero() {
++		return nil, platform.NotFound("discount code")
++	}
++	cp := *v
++	return &cp, nil
++}
++
++// DiscountCodeByCode looks a code up by its (normalised) string,
++// scoped to the tenant: another tenant's code is indistinguishable
++// from a missing one.
++func (s *Store) DiscountCodeByCode(tenantID, code string) (*domain.DiscountCode, error) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	for _, v := range s.discount_codes {
++		if v.TenantID == tenantID && v.Code == code && v.DeletedAt.IsZero() {
++			cp := *v
++			return &cp, nil
++		}
++	}
++	return nil, platform.NotFound("discount code")
++}
++
++func (s *Store) ListDiscountCodes(tenantID string) []*domain.DiscountCode {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	var out []*domain.DiscountCode
++	for _, v := range s.discount_codes {
++		if v.TenantID == tenantID && v.DeletedAt.IsZero() {
++			cp := *v
++			out = append(out, &cp)
++		}
++	}
++	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
++	return out
++}
++
++// DiscountCodeIDs returns sorted live ids for cursor pagination.
++func (s *Store) DiscountCodeIDs(tenantID string) []string {
++	items := s.ListDiscountCodes(tenantID)
++	ids := make([]string, 0, len(items))
++	for _, v := range items {
++		ids = append(ids, v.ID)
++	}
++	return ids
++}
++
++// redemptionCountLocked derives the live count: recorded minus
++// released. Caller holds s.mu.
++func (s *Store) redemptionCountLocked(tenantID, discountCodeID string) int64 {
++	var n int64
++	for _, r := range s.redemptions {
++		if r.TenantID != tenantID || r.DiscountCodeID != discountCodeID {
++			continue
++		}
++		switch r.Kind {
++		case domain.RedemptionRecorded:
++			n++
++		case domain.RedemptionReleased:
++			n--
++		}
++	}
++	return n
++}
++
++// RedemptionCount derives the live redemption count of a code from
++// its append-only entries.
++func (s *Store) RedemptionCount(tenantID, discountCodeID string) int64 {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	return s.redemptionCountLocked(tenantID, discountCodeID)
++}
++
++// TryRecordRedemption appends a recorded entry only if the code is
++// below its cap (max <= 0 means unlimited) and the order has no live
++// redemption already. The check and the append happen under one
++// lock, so concurrent confirms cannot oversell a capped code.
++// Returns false when the cap is reached.
++func (s *Store) TryRecordRedemption(entry *domain.DiscountRedemption, maxRedemptions int64) bool {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	if s.activeRedemptionLocked(entry.TenantID, entry.OrderID) != nil {
++		return false
++	}
++	if maxRedemptions > 0 && s.redemptionCountLocked(entry.TenantID, entry.DiscountCodeID) >= maxRedemptions {
++		return false
++	}
++	cp := *entry
++	s.redemptions = append(s.redemptions, &cp)
++	return true
++}
++
++// activeRedemptionLocked returns the order's live recorded entry, if
++// any. Caller holds s.mu.
++func (s *Store) activeRedemptionLocked(tenantID, orderID string) *domain.DiscountRedemption {
++	var active *domain.DiscountRedemption
++	for _, r := range s.redemptions {
++		if r.TenantID != tenantID || r.OrderID != orderID {
++			continue
++		}
++		switch r.Kind {
++		case domain.RedemptionRecorded:
++			cp := *r
++			active = &cp
++		case domain.RedemptionReleased:
++			active = nil
++		}
++	}
++	return active
++}
++
++// ActiveRedemptionForOrder returns the order's live redemption, if any.
++func (s *Store) ActiveRedemptionForOrder(tenantID, orderID string) *domain.DiscountRedemption {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	return s.activeRedemptionLocked(tenantID, orderID)
++}
++
++// AppendRedemption appends a release (compensating) entry.
++func (s *Store) AppendRedemption(entry *domain.DiscountRedemption) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	cp := *entry
++	s.redemptions = append(s.redemptions, &cp)
++}
++
++// RedemptionsForCode lists a code's entries in append order.
++func (s *Store) RedemptionsForCode(tenantID, discountCodeID string) []*domain.DiscountRedemption {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	var out []*domain.DiscountRedemption
++	for _, r := range s.redemptions {
++		if r.TenantID == tenantID && r.DiscountCodeID == discountCodeID {
++			cp := *r
++			out = append(out, &cp)
++		}
++	}
++	return out
++}
+diff --git a/trace/graph.json b/trace/graph.json
+index 8ba1047..1c75e1b 100644
+--- a/trace/graph.json
++++ b/trace/graph.json
+@@ -490,6 +490,27 @@
+       ],
+       "created_at": "2026-12-28T09:20:38Z",
+       "updated_at": "2026-12-28T09:20:38Z"
++    },
++    {
++      "id": "a41f2c31-957d-40ec-be62-0f173b430911",
++      "short_id": "D26",
++      "title": "Discount codes: basis points, one per draft order, redemption on confirm",
++      "body": "Fractional percentages like 12.5% tempt float arithmetic; basis points keep money exact and reproducible. Consuming only at confirm matches checkout semantics (drafts abandon freely) while atomic record-at-confirm prevents overselling a capped code; append-only redemption entries keep the count auditable and release-on-cancel a compensating entry.",
++      "layer": 2,
++      "rule": "Discount percentages are integer basis points (1250 = 12.5%), parsed exactly from a decimal string or percent_basis_points, never float; discount amount is Money.Percent half-to-even on the order line subtotal, fixed discounts cap at the subtotal, and code/minimum/fixed currencies must equal the order currency or the code is rejected, never converted. At most one code per draft order (applying another replaces it); applying validates expiry, remaining redemptions, currency and minimum against the pre-discount subtotal but does not consume a redemption. Confirming revalidates and atomically records an append-only redemption entry (exhaustion at confirm rejects and leaves the order draft); cancelling appends a release entry; redemption counts are derived from recorded-minus-released entries, never a mutable counter. Invoices from a discounted order carry the same discount amount and compute VAT on lines+shipping-discount.",
++      "decided_by": "agent:fleetdesk-session",
++      "session_id": "sess-9e843a1f",
++      "change_authority": "agent",
++      "lifecycle": "accepted",
++      "applies_to": [
++        "internal/api/**",
++        "internal/billing/**",
++        "internal/domain/**",
++        "internal/orders/**",
++        "internal/storage/**"
++      ],
++      "created_at": "2026-12-28T09:22:38Z",
++      "updated_at": "2026-12-28T09:22:38Z"
+     }
+   ],
+   "assumptions": [],
+@@ -530,8 +551,914 @@
+       "to_id": "52c94117-a7d5-4948-b85e-6f7af83a1f9e",
+       "kind": "supersedes",
+       "created_at": "2026-12-28T09:20:38Z"
++    },
++    {
++      "from_id": "a41f2c31-957d-40ec-be62-0f173b430911",
++      "to_id": "44e24201-6a72-4cd1-8e17-2779ffcb5fba",
++      "kind": "depends_on",
++      "created_at": "2026-12-28T09:22:39Z"
++    },
++    {
++      "from_id": "a41f2c31-957d-40ec-be62-0f173b430911",
++      "to_id": "563290ad-7f53-4686-839b-a7008445c092",
++      "kind": "depends_on",
++      "created_at": "2026-12-28T09:22:39Z"
++    },
++    {
++      "from_id": "a41f2c31-957d-40ec-be62-0f173b430911",
++      "to_id": "a05a21e1-03b2-4344-a101-8905bfa1384f",
++      "kind": "depends_on",
++      "created_at": "2026-12-28T09:22:39Z"
++    },
++    {
++      "from_id": "a41f2c31-957d-40ec-be62-0f173b430911",
++      "to_id": "773ea48a-1b43-49d0-b2e2-7cc13aa59d60",
++      "kind": "depends_on",
++      "created_at": "2026-12-28T09:24:03Z"
++    }
++  ],
++  "decision_observed_files": [
++    {
++      "decision_id": "04fcd583-d7c6-4ba7-8833-9f428c5080bb",
++      "path": "internal/api/api.go",
++      "first_seen_at": "2026-12-28T09:22:43.921142579Z",
++      "last_seen_at": "2026-12-28T09:23:58.665587234Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "04fcd583-d7c6-4ba7-8833-9f428c5080bb",
++      "path": "internal/api/discounts_test.go",
++      "first_seen_at": "2026-12-28T09:22:44.343821174Z",
++      "last_seen_at": "2026-12-28T09:23:59.383499464Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "04fcd583-d7c6-4ba7-8833-9f428c5080bb",
++      "path": "internal/domain/domain.go",
++      "first_seen_at": "2026-12-28T09:22:42.73167935Z",
++      "last_seen_at": "2026-12-28T09:23:55.667398793Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "0829adce-d5d0-4efe-97e4-157edc5e72c7",
++      "path": "internal/api/api.go",
++      "first_seen_at": "2026-12-28T09:22:43.946209484Z",
++      "last_seen_at": "2026-12-28T09:23:58.691248163Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "0829adce-d5d0-4efe-97e4-157edc5e72c7",
++      "path": "internal/api/discounts_test.go",
++      "first_seen_at": "2026-12-28T09:22:44.369829005Z",
++      "last_seen_at": "2026-12-28T09:23:59.411374774Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "152af80d-28ac-47eb-ad59-398b72217437",
++      "path": "internal/api/api.go",
++      "first_seen_at": "2026-12-28T09:22:43.958886453Z",
++      "last_seen_at": "2026-12-28T09:23:58.704089869Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "152af80d-28ac-47eb-ad59-398b72217437",
++      "path": "internal/api/discounts_test.go",
++      "first_seen_at": "2026-12-28T09:22:44.382685063Z",
++      "last_seen_at": "2026-12-28T09:23:59.424997595Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "152af80d-28ac-47eb-ad59-398b72217437",
++      "path": "internal/orders/discounts.go",
++      "first_seen_at": "2026-12-28T09:23:01.995020588Z",
++      "last_seen_at": "2026-12-28T09:23:57.079672169Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "152af80d-28ac-47eb-ad59-398b72217437",
++      "path": "internal/orders/discounts_test.go",
++      "first_seen_at": "2026-12-28T09:22:44.720921772Z",
++      "last_seen_at": "2026-12-28T09:23:57.605975425Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "152af80d-28ac-47eb-ad59-398b72217437",
++      "path": "internal/orders/orders.go",
++      "first_seen_at": "2026-12-28T09:22:43.343148992Z",
++      "last_seen_at": "2026-12-28T09:23:56.593736153Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "25ecd410-cfa8-4590-ab9e-859b29de5a90",
++      "path": "internal/api/api.go",
++      "first_seen_at": "2026-12-28T09:22:44.056832051Z",
++      "last_seen_at": "2026-12-28T09:23:58.796583606Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "25ecd410-cfa8-4590-ab9e-859b29de5a90",
++      "path": "internal/api/discounts_test.go",
++      "first_seen_at": "2026-12-28T09:22:44.474430875Z",
++      "last_seen_at": "2026-12-28T09:23:59.523945471Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "25ecd410-cfa8-4590-ab9e-859b29de5a90",
++      "path": "internal/domain/domain.go",
++      "first_seen_at": "2026-12-28T09:22:42.82374258Z",
++      "last_seen_at": "2026-12-28T09:23:55.773231064Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "25ecd410-cfa8-4590-ab9e-859b29de5a90",
++      "path": "internal/storage/storage.go",
++      "first_seen_at": "2026-12-28T09:22:43.112774476Z",
++      "last_seen_at": "2026-12-28T09:23:56.16639238Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "28c57245-61b3-4b5e-8abc-8ed007b8b29c",
++      "path": "internal/api/api.go",
++      "first_seen_at": "2026-12-28T09:22:43.849391833Z",
++      "last_seen_at": "2026-12-28T09:23:58.599928141Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "28c57245-61b3-4b5e-8abc-8ed007b8b29c",
++      "path": "internal/api/discounts_test.go",
++      "first_seen_at": "2026-12-28T09:22:44.269288694Z",
++      "last_seen_at": "2026-12-28T09:23:59.313328064Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "28c57245-61b3-4b5e-8abc-8ed007b8b29c",
++      "path": "internal/billing/billing.go",
++      "first_seen_at": "2026-12-28T09:22:43.59512559Z",
++      "last_seen_at": "2026-12-28T09:23:58.028479798Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "28c57245-61b3-4b5e-8abc-8ed007b8b29c",
++      "path": "internal/orders/discounts.go",
++      "first_seen_at": "2026-12-28T09:23:01.967500793Z",
++      "last_seen_at": "2026-12-28T09:23:57.048760412Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "28c57245-61b3-4b5e-8abc-8ed007b8b29c",
++      "path": "internal/orders/discounts_test.go",
++      "first_seen_at": "2026-12-28T09:22:44.695809098Z",
++      "last_seen_at": "2026-12-28T09:23:57.578098713Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "28c57245-61b3-4b5e-8abc-8ed007b8b29c",
++      "path": "internal/orders/orders.go",
++      "first_seen_at": "2026-12-28T09:22:43.317756757Z",
++      "last_seen_at": "2026-12-28T09:23:56.565783407Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "2a9660b6-7d6a-4863-98a2-0ec14da92032",
++      "path": "internal/billing/billing.go",
++      "first_seen_at": "2026-12-28T09:22:43.607681246Z",
++      "last_seen_at": "2026-12-28T09:23:58.041811672Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "2a9660b6-7d6a-4863-98a2-0ec14da92032",
++      "path": "internal/domain/domain.go",
++      "first_seen_at": "2026-12-28T09:22:42.718317912Z",
++      "last_seen_at": "2026-12-28T09:23:55.65136774Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "2a9660b6-7d6a-4863-98a2-0ec14da92032",
++      "path": "internal/storage/storage.go",
++      "first_seen_at": "2026-12-28T09:22:43.050082657Z",
++      "last_seen_at": "2026-12-28T09:23:56.093146045Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "3e75363b-2e3f-4c20-988f-766a61e0a99d",
++      "path": "internal/billing/billing.go",
++      "first_seen_at": "2026-12-28T09:22:43.58212168Z",
++      "last_seen_at": "2026-12-28T09:23:58.015654016Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "3e75363b-2e3f-4c20-988f-766a61e0a99d",
++      "path": "internal/orders/discounts.go",
++      "first_seen_at": "2026-12-28T09:23:01.952184184Z",
++      "last_seen_at": "2026-12-28T09:23:57.032879885Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "3e75363b-2e3f-4c20-988f-766a61e0a99d",
++      "path": "internal/orders/discounts_test.go",
++      "first_seen_at": "2026-12-28T09:22:44.682592859Z",
++      "last_seen_at": "2026-12-28T09:23:57.563097128Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "3e75363b-2e3f-4c20-988f-766a61e0a99d",
++      "path": "internal/orders/orders.go",
++      "first_seen_at": "2026-12-28T09:22:43.304304032Z",
++      "last_seen_at": "2026-12-28T09:23:56.552177041Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "44e24201-6a72-4cd1-8e17-2779ffcb5fba",
++      "path": "internal/api/api.go",
++      "first_seen_at": "2026-12-28T09:22:43.98897424Z",
++      "last_seen_at": "2026-12-28T09:23:58.729777418Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "44e24201-6a72-4cd1-8e17-2779ffcb5fba",
++      "path": "internal/api/discounts_test.go",
++      "first_seen_at": "2026-12-28T09:22:44.40938841Z",
++      "last_seen_at": "2026-12-28T09:23:59.452930391Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "44e24201-6a72-4cd1-8e17-2779ffcb5fba",
++      "path": "internal/billing/billing.go",
++      "first_seen_at": "2026-12-28T09:22:43.647505099Z",
++      "last_seen_at": "2026-12-28T09:23:58.087420386Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "44e24201-6a72-4cd1-8e17-2779ffcb5fba",
++      "path": "internal/domain/domain.go",
++      "first_seen_at": "2026-12-28T09:22:42.771324343Z",
++      "last_seen_at": "2026-12-28T09:23:55.711304766Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "44e24201-6a72-4cd1-8e17-2779ffcb5fba",
++      "path": "internal/orders/discounts.go",
++      "first_seen_at": "2026-12-28T09:23:02.027248354Z",
++      "last_seen_at": "2026-12-28T09:23:57.106913405Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "44e24201-6a72-4cd1-8e17-2779ffcb5fba",
++      "path": "internal/orders/discounts_test.go",
++      "first_seen_at": "2026-12-28T09:22:44.745913795Z",
++      "last_seen_at": "2026-12-28T09:23:57.632388545Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "44e24201-6a72-4cd1-8e17-2779ffcb5fba",
++      "path": "internal/orders/orders.go",
++      "first_seen_at": "2026-12-28T09:22:43.368265441Z",
++      "last_seen_at": "2026-12-28T09:23:56.620826272Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "44e24201-6a72-4cd1-8e17-2779ffcb5fba",
++      "path": "internal/storage/storage.go",
++      "first_seen_at": "2026-12-28T09:22:43.087546729Z",
++      "last_seen_at": "2026-12-28T09:23:56.137865881Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "4b1f1f97-98b8-477b-b54f-e26905ad6ee6",
++      "path": "internal/api/api.go",
++      "first_seen_at": "2026-12-28T09:22:44.041692548Z",
++      "last_seen_at": "2026-12-28T09:23:58.783280125Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "4b1f1f97-98b8-477b-b54f-e26905ad6ee6",
++      "path": "internal/api/discounts_test.go",
++      "first_seen_at": "2026-12-28T09:22:44.461641608Z",
++      "last_seen_at": "2026-12-28T09:23:59.508601541Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "50c0c20b-4ead-49c6-9db6-94634ab4dd66",
++      "path": "internal/api/api.go",
++      "first_seen_at": "2026-12-28T09:22:43.869237965Z",
++      "last_seen_at": "2026-12-28T09:23:58.612689706Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "50c0c20b-4ead-49c6-9db6-94634ab4dd66",
++      "path": "internal/api/discounts_test.go",
++      "first_seen_at": "2026-12-28T09:22:44.291374615Z",
++      "last_seen_at": "2026-12-28T09:23:59.327342624Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "563290ad-7f53-4686-839b-a7008445c092",
++      "path": "internal/api/api.go",
++      "first_seen_at": "2026-12-28T09:22:44.015848224Z",
++      "last_seen_at": "2026-12-28T09:23:58.755883276Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "563290ad-7f53-4686-839b-a7008445c092",
++      "path": "internal/api/discounts_test.go",
++      "first_seen_at": "2026-12-28T09:22:44.435661719Z",
++      "last_seen_at": "2026-12-28T09:23:59.4807454Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "563290ad-7f53-4686-839b-a7008445c092",
++      "path": "internal/domain/domain.go",
++      "first_seen_at": "2026-12-28T09:22:42.797676572Z",
++      "last_seen_at": "2026-12-28T09:23:55.741481016Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "563290ad-7f53-4686-839b-a7008445c092",
++      "path": "internal/orders/discounts.go",
++      "first_seen_at": "2026-12-28T09:23:02.05284772Z",
++      "last_seen_at": "2026-12-28T09:23:57.139569225Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "563290ad-7f53-4686-839b-a7008445c092",
++      "path": "internal/orders/discounts_test.go",
++      "first_seen_at": "2026-12-28T09:22:44.771774224Z",
++      "last_seen_at": "2026-12-28T09:23:57.659282068Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "563290ad-7f53-4686-839b-a7008445c092",
++      "path": "internal/orders/orders.go",
++      "first_seen_at": "2026-12-28T09:22:43.394147493Z",
++      "last_seen_at": "2026-12-28T09:23:56.649155193Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "66e670d1-afb5-41d7-84dc-9b84caf3f55f",
++      "path": "internal/api/api.go",
++      "first_seen_at": "2026-12-28T09:22:44.028774016Z",
++      "last_seen_at": "2026-12-28T09:23:58.768761867Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "66e670d1-afb5-41d7-84dc-9b84caf3f55f",
++      "path": "internal/api/discounts_test.go",
++      "first_seen_at": "2026-12-28T09:22:44.448476265Z",
++      "last_seen_at": "2026-12-28T09:23:59.495020152Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "66e670d1-afb5-41d7-84dc-9b84caf3f55f",
++      "path": "internal/domain/domain.go",
++      "first_seen_at": "2026-12-28T09:22:42.810764569Z",
++      "last_seen_at": "2026-12-28T09:23:55.755332802Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "757e7fcc-7b1f-45f7-8821-87cb5adf5597",
++      "path": "internal/api/api.go",
++      "first_seen_at": "2026-12-28T09:22:43.909058452Z",
++      "last_seen_at": "2026-12-28T09:23:58.653025879Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "757e7fcc-7b1f-45f7-8821-87cb5adf5597",
++      "path": "internal/api/discounts_test.go",
++      "first_seen_at": "2026-12-28T09:22:44.330591975Z",
++      "last_seen_at": "2026-12-28T09:23:59.369605245Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "757e7fcc-7b1f-45f7-8821-87cb5adf5597",
++      "path": "internal/storage/storage.go",
++      "first_seen_at": "2026-12-28T09:22:43.062308476Z",
++      "last_seen_at": "2026-12-28T09:23:56.109600565Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "773ea48a-1b43-49d0-b2e2-7cc13aa59d60",
++      "path": "internal/billing/billing.go",
++      "first_seen_at": "2026-12-28T09:22:43.634190451Z",
++      "last_seen_at": "2026-12-28T09:23:58.06814999Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "773ea48a-1b43-49d0-b2e2-7cc13aa59d60",
++      "path": "internal/orders/discounts.go",
++      "first_seen_at": "2026-12-28T09:23:02.014148329Z",
++      "last_seen_at": "2026-12-28T09:23:57.093376112Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "773ea48a-1b43-49d0-b2e2-7cc13aa59d60",
++      "path": "internal/orders/discounts_test.go",
++      "first_seen_at": "2026-12-28T09:22:44.733402446Z",
++      "last_seen_at": "2026-12-28T09:23:57.619130022Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "773ea48a-1b43-49d0-b2e2-7cc13aa59d60",
++      "path": "internal/orders/orders.go",
++      "first_seen_at": "2026-12-28T09:22:43.355558768Z",
++      "last_seen_at": "2026-12-28T09:23:56.607882041Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "7a3877ae-7172-48bc-ad64-d8187d0c29f1",
++      "path": "internal/api/api.go",
++      "first_seen_at": "2026-12-28T09:22:43.793184317Z",
++      "last_seen_at": "2026-12-28T09:23:58.560023927Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "7a3877ae-7172-48bc-ad64-d8187d0c29f1",
++      "path": "internal/api/discounts_test.go",
++      "first_seen_at": "2026-12-28T09:22:44.208067376Z",
++      "last_seen_at": "2026-12-28T09:23:59.271387658Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "7a3877ae-7172-48bc-ad64-d8187d0c29f1",
++      "path": "internal/billing/billing.go",
++      "first_seen_at": "2026-12-28T09:22:43.513237215Z",
++      "last_seen_at": "2026-12-28T09:23:57.976038998Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "7a3877ae-7172-48bc-ad64-d8187d0c29f1",
++      "path": "internal/domain/domain.go",
++      "first_seen_at": "2026-12-28T09:22:42.685941993Z",
++      "last_seen_at": "2026-12-28T09:23:55.637121741Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "7a3877ae-7172-48bc-ad64-d8187d0c29f1",
++      "path": "internal/orders/discounts.go",
++      "first_seen_at": "2026-12-28T09:23:01.877448929Z",
++      "last_seen_at": "2026-12-28T09:23:56.993503416Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "7a3877ae-7172-48bc-ad64-d8187d0c29f1",
++      "path": "internal/orders/discounts_test.go",
++      "first_seen_at": "2026-12-28T09:22:44.613208372Z",
++      "last_seen_at": "2026-12-28T09:23:57.521685177Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "7a3877ae-7172-48bc-ad64-d8187d0c29f1",
++      "path": "internal/orders/orders.go",
++      "first_seen_at": "2026-12-28T09:22:43.227996992Z",
++      "last_seen_at": "2026-12-28T09:23:56.508811691Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "7f0f3a8b-64ee-4b2a-b0ea-4549ec59ff2a",
++      "path": "internal/api/api.go",
++      "first_seen_at": "2026-12-28T09:22:43.896743528Z",
++      "last_seen_at": "2026-12-28T09:23:58.639834377Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "7f0f3a8b-64ee-4b2a-b0ea-4549ec59ff2a",
++      "path": "internal/api/discounts_test.go",
++      "first_seen_at": "2026-12-28T09:22:44.31656762Z",
++      "last_seen_at": "2026-12-28T09:23:59.355586398Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "912b2ef4-efb3-470b-ab24-defc886ba6a9",
++      "path": "internal/api/api.go",
++      "first_seen_at": "2026-12-28T09:22:43.836731039Z",
++      "last_seen_at": "2026-12-28T09:23:58.587455409Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "912b2ef4-efb3-470b-ab24-defc886ba6a9",
++      "path": "internal/api/discounts_test.go",
++      "first_seen_at": "2026-12-28T09:22:44.255755798Z",
++      "last_seen_at": "2026-12-28T09:23:59.299800716Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "912b2ef4-efb3-470b-ab24-defc886ba6a9",
++      "path": "internal/billing/billing.go",
++      "first_seen_at": "2026-12-28T09:22:43.569123639Z",
++      "last_seen_at": "2026-12-28T09:23:58.002182953Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "912b2ef4-efb3-470b-ab24-defc886ba6a9",
++      "path": "internal/orders/discounts.go",
++      "first_seen_at": "2026-12-28T09:23:01.938688895Z",
++      "last_seen_at": "2026-12-28T09:23:57.020015565Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "912b2ef4-efb3-470b-ab24-defc886ba6a9",
++      "path": "internal/orders/discounts_test.go",
++      "first_seen_at": "2026-12-28T09:22:44.669194345Z",
++      "last_seen_at": "2026-12-28T09:23:57.549525564Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "912b2ef4-efb3-470b-ab24-defc886ba6a9",
++      "path": "internal/orders/orders.go",
++      "first_seen_at": "2026-12-28T09:22:43.291308654Z",
++      "last_seen_at": "2026-12-28T09:23:56.538031553Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "970814ff-5cc6-4c30-b854-53369272c06c",
++      "path": "internal/api/api.go",
++      "first_seen_at": "2026-12-28T09:22:43.884008733Z",
++      "last_seen_at": "2026-12-28T09:23:58.625963322Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "970814ff-5cc6-4c30-b854-53369272c06c",
++      "path": "internal/api/discounts_test.go",
++      "first_seen_at": "2026-12-28T09:22:44.304140498Z",
++      "last_seen_at": "2026-12-28T09:23:59.341334621Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "970814ff-5cc6-4c30-b854-53369272c06c",
++      "path": "internal/storage/storage.go",
++      "first_seen_at": "2026-12-28T09:22:43.037262783Z",
++      "last_seen_at": "2026-12-28T09:23:56.078988339Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "99573b2e-b005-4bff-8adb-fa9d8a710869",
++      "path": "internal/api/api.go",
++      "first_seen_at": "2026-12-28T09:22:43.82404081Z",
++      "last_seen_at": "2026-12-28T09:23:58.573784816Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "99573b2e-b005-4bff-8adb-fa9d8a710869",
++      "path": "internal/api/discounts_test.go",
++      "first_seen_at": "2026-12-28T09:22:44.242677436Z",
++      "last_seen_at": "2026-12-28T09:23:59.285917824Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "99573b2e-b005-4bff-8adb-fa9d8a710869",
++      "path": "internal/billing/billing.go",
++      "first_seen_at": "2026-12-28T09:22:43.555578604Z",
++      "last_seen_at": "2026-12-28T09:23:57.988962417Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "99573b2e-b005-4bff-8adb-fa9d8a710869",
++      "path": "internal/orders/discounts.go",
++      "first_seen_at": "2026-12-28T09:23:01.923107437Z",
++      "last_seen_at": "2026-12-28T09:23:57.006618934Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "99573b2e-b005-4bff-8adb-fa9d8a710869",
++      "path": "internal/orders/discounts_test.go",
++      "first_seen_at": "2026-12-28T09:22:44.645586905Z",
++      "last_seen_at": "2026-12-28T09:23:57.535474559Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "99573b2e-b005-4bff-8adb-fa9d8a710869",
++      "path": "internal/orders/orders.go",
++      "first_seen_at": "2026-12-28T09:22:43.277578742Z",
++      "last_seen_at": "2026-12-28T09:23:56.523467797Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "99573b2e-b005-4bff-8adb-fa9d8a710869",
++      "path": "internal/storage/storage.go",
++      "first_seen_at": "2026-12-28T09:22:43.005315328Z",
++      "last_seen_at": "2026-12-28T09:23:56.064353756Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "a05a21e1-03b2-4344-a101-8905bfa1384f",
++      "path": "internal/api/api.go",
++      "first_seen_at": "2026-12-28T09:22:44.070507371Z",
++      "last_seen_at": "2026-12-28T09:23:58.811004308Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "a05a21e1-03b2-4344-a101-8905bfa1384f",
++      "path": "internal/api/discounts_test.go",
++      "first_seen_at": "2026-12-28T09:22:44.486933752Z",
++      "last_seen_at": "2026-12-28T09:23:59.537745348Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "a41f2c31-957d-40ec-be62-0f173b430911",
++      "path": "internal/api/api.go",
++      "first_seen_at": "2026-12-28T09:22:44.084034819Z",
++      "last_seen_at": "2026-12-28T09:23:58.825475795Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "a41f2c31-957d-40ec-be62-0f173b430911",
++      "path": "internal/api/discounts_test.go",
++      "first_seen_at": "2026-12-28T09:22:44.499941288Z",
++      "last_seen_at": "2026-12-28T09:23:59.551883154Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "a41f2c31-957d-40ec-be62-0f173b430911",
++      "path": "internal/billing/billing.go",
++      "first_seen_at": "2026-12-28T09:22:43.672590331Z",
++      "last_seen_at": "2026-12-28T09:23:58.11729308Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "a41f2c31-957d-40ec-be62-0f173b430911",
++      "path": "internal/domain/domain.go",
++      "first_seen_at": "2026-12-28T09:22:42.889171096Z",
++      "last_seen_at": "2026-12-28T09:23:55.787831947Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "a41f2c31-957d-40ec-be62-0f173b430911",
++      "path": "internal/orders/discounts.go",
++      "first_seen_at": "2026-12-28T09:23:02.06603757Z",
++      "last_seen_at": "2026-12-28T09:23:57.155540239Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "a41f2c31-957d-40ec-be62-0f173b430911",
++      "path": "internal/orders/discounts_test.go",
++      "first_seen_at": "2026-12-28T09:22:44.784648028Z",
++      "last_seen_at": "2026-12-28T09:23:57.672680812Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "a41f2c31-957d-40ec-be62-0f173b430911",
++      "path": "internal/orders/orders.go",
++      "first_seen_at": "2026-12-28T09:22:43.406964041Z",
++      "last_seen_at": "2026-12-28T09:23:56.663892671Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "a41f2c31-957d-40ec-be62-0f173b430911",
++      "path": "internal/storage/storage.go",
++      "first_seen_at": "2026-12-28T09:22:43.125192365Z",
++      "last_seen_at": "2026-12-28T09:23:56.180124155Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "afb4d58c-5a26-4d06-ba16-b7c614e47677",
++      "path": "internal/api/api.go",
++      "first_seen_at": "2026-12-28T09:22:43.933537043Z",
++      "last_seen_at": "2026-12-28T09:23:58.678293366Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "afb4d58c-5a26-4d06-ba16-b7c614e47677",
++      "path": "internal/api/discounts_test.go",
++      "first_seen_at": "2026-12-28T09:22:44.356627237Z",
++      "last_seen_at": "2026-12-28T09:23:59.397310739Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "afb4d58c-5a26-4d06-ba16-b7c614e47677",
++      "path": "internal/billing/billing.go",
++      "first_seen_at": "2026-12-28T09:22:43.620961773Z",
++      "last_seen_at": "2026-12-28T09:23:58.055070716Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "afb4d58c-5a26-4d06-ba16-b7c614e47677",
++      "path": "internal/domain/domain.go",
++      "first_seen_at": "2026-12-28T09:22:42.745138535Z",
++      "last_seen_at": "2026-12-28T09:23:55.681375487Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "afb4d58c-5a26-4d06-ba16-b7c614e47677",
++      "path": "internal/orders/discounts.go",
++      "first_seen_at": "2026-12-28T09:23:01.981444236Z",
++      "last_seen_at": "2026-12-28T09:23:57.063375937Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "afb4d58c-5a26-4d06-ba16-b7c614e47677",
++      "path": "internal/orders/discounts_test.go",
++      "first_seen_at": "2026-12-28T09:22:44.708648641Z",
++      "last_seen_at": "2026-12-28T09:23:57.5920577Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "afb4d58c-5a26-4d06-ba16-b7c614e47677",
++      "path": "internal/orders/orders.go",
++      "first_seen_at": "2026-12-28T09:22:43.33065604Z",
++      "last_seen_at": "2026-12-28T09:23:56.580059591Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "afb4d58c-5a26-4d06-ba16-b7c614e47677",
++      "path": "internal/storage/storage.go",
++      "first_seen_at": "2026-12-28T09:22:43.074932465Z",
++      "last_seen_at": "2026-12-28T09:23:56.124086304Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "b074fc61-bf58-4a04-bb10-f511a5631967",
++      "path": "internal/api/api.go",
++      "first_seen_at": "2026-12-28T09:22:44.002553686Z",
++      "last_seen_at": "2026-12-28T09:23:58.743184895Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "b074fc61-bf58-4a04-bb10-f511a5631967",
++      "path": "internal/api/discounts_test.go",
++      "first_seen_at": "2026-12-28T09:22:44.422335655Z",
++      "last_seen_at": "2026-12-28T09:23:59.467400978Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "b074fc61-bf58-4a04-bb10-f511a5631967",
++      "path": "internal/billing/billing.go",
++      "first_seen_at": "2026-12-28T09:22:43.660184921Z",
++      "last_seen_at": "2026-12-28T09:23:58.10250115Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "b074fc61-bf58-4a04-bb10-f511a5631967",
++      "path": "internal/domain/domain.go",
++      "first_seen_at": "2026-12-28T09:22:42.784541384Z",
++      "last_seen_at": "2026-12-28T09:23:55.727446356Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "b074fc61-bf58-4a04-bb10-f511a5631967",
++      "path": "internal/orders/discounts.go",
++      "first_seen_at": "2026-12-28T09:23:02.040041608Z",
++      "last_seen_at": "2026-12-28T09:23:57.125365971Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "b074fc61-bf58-4a04-bb10-f511a5631967",
++      "path": "internal/orders/discounts_test.go",
++      "first_seen_at": "2026-12-28T09:22:44.758629732Z",
++      "last_seen_at": "2026-12-28T09:23:57.645927851Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "b074fc61-bf58-4a04-bb10-f511a5631967",
++      "path": "internal/orders/orders.go",
++      "first_seen_at": "2026-12-28T09:22:43.38068968Z",
++      "last_seen_at": "2026-12-28T09:23:56.635614566Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "b074fc61-bf58-4a04-bb10-f511a5631967",
++      "path": "internal/storage/storage.go",
++      "first_seen_at": "2026-12-28T09:22:43.100031559Z",
++      "last_seen_at": "2026-12-28T09:23:56.152126372Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "d5316a6a-ded7-49d0-9a12-19a385bb9f24",
++      "path": "internal/api/api.go",
++      "first_seen_at": "2026-12-28T09:22:43.972748884Z",
++      "last_seen_at": "2026-12-28T09:23:58.717142983Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "d5316a6a-ded7-49d0-9a12-19a385bb9f24",
++      "path": "internal/api/discounts_test.go",
++      "first_seen_at": "2026-12-28T09:22:44.396099441Z",
++      "last_seen_at": "2026-12-28T09:23:59.43894166Z",
++      "touch_count": 3,
++      "last_source": "hook"
++    },
++    {
++      "decision_id": "d5316a6a-ded7-49d0-9a12-19a385bb9f24",
++      "path": "internal/domain/domain.go",
++      "first_seen_at": "2026-12-28T09:22:42.758987757Z",
++      "last_seen_at": "2026-12-28T09:23:55.69733962Z",
++      "touch_count": 3,
++      "last_source": "hook"
+     }
+   ],
++  "sessions": [
++    {
++      "id": "sess-9e843a1f",
++      "actor": "agent:fleetdesk-session",
++      "started_at": "2026-12-28T09:22:04Z"
++    }
++  ],
++  "exported_at_commit": "7920cae7f796cab2abb2763747cec42736f0e279",
+   "events": [
+     {
+       "id": "c0d239d0-00c0-4998-b2c5-dffb396768f0",
+@@ -1031,6 +1958,248 @@
+         "trigger": "",
+         "why": "Offset pagination skips/duplicates rows under concurrent inserts and unbounded lists have taken the API down before. Supersedes the offset-pagination decision (D1), which is historical only."
+       }
++    },
++    {
++      "id": "46a4efa3-d062-475a-951d-45a2e7184137",
++      "ts": "2026-12-28T09:22:04.580026778Z",
++      "type": "session.started",
++      "entity_type": "session",
++      "entity_id": "sess-9e843a1f",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "model": "",
++        "parent_session_id": "",
++        "session_id": "sess-9e843a1f",
++        "spawned_by": "",
++        "summary": ""
++      }
++    },
++    {
++      "id": "5266156f-4fb0-4368-a5d7-36b4080be9cd",
++      "ts": "2026-12-28T09:22:38.222881248Z",
++      "type": "decision.accepted",
++      "entity_type": "decision",
++      "entity_id": "a41f2c31-957d-40ec-be62-0f173b430911",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "authority": "agent",
++        "decided_by_model": "",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "rule": "Discount percentages are integer basis points (1250 = 12.5%), parsed exactly from a decimal string or percent_basis_points, never float; discount amount is Money.Percent half-to-even on the order line subtotal, fixed discounts cap at the subtotal, and code/minimum/fixed currencies must equal the order currency or the code is rejected, never converted. At most one code per draft order (applying another replaces it); applying validates expiry, remaining redemptions, currency and minimum against the pre-discount subtotal but does not consume a redemption. Confirming revalidates and atomically records an append-only redemption entry (exhaustion at confirm rejects and leaves the order draft); cancelling appends a release entry; redemption counts are derived from recorded-minus-released entries, never a mutable counter. Invoices from a discounted order carry the same discount amount and compute VAT on lines+shipping-discount.",
++        "session_id": "sess-9e843a1f",
++        "spawned_by": "",
++        "title": "Discount codes: basis points, one per draft order, redemption on confirm"
++      }
++    },
++    {
++      "id": "cad93f6c-e288-4d16-963a-7a3298cdcdfb",
++      "ts": "2026-12-28T09:22:39.734321269Z",
++      "type": "decision.related",
++      "entity_type": "decision",
++      "entity_id": "a41f2c31-957d-40ec-be62-0f173b430911",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "authority": "agent",
++        "decided_by_model": "",
++        "kind": "depends_on",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "session_id": "sess-9e843a1f",
++        "spawned_by": "",
++        "title": "Discount codes: basis points, one per draft order, redemption on confirm",
++        "to": "44e24201-6a72-4cd1-8e17-2779ffcb5fba",
++        "why": ""
++      }
++    },
++    {
++      "id": "e69f9450-2d94-44a6-a49a-e90ccd48f1a9",
++      "ts": "2026-12-28T09:22:39.816257666Z",
++      "type": "decision.related",
++      "entity_type": "decision",
++      "entity_id": "a41f2c31-957d-40ec-be62-0f173b430911",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "authority": "agent",
++        "decided_by_model": "",
++        "kind": "depends_on",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "session_id": "sess-9e843a1f",
++        "spawned_by": "",
++        "title": "Discount codes: basis points, one per draft order, redemption on confirm",
++        "to": "563290ad-7f53-4686-839b-a7008445c092",
++        "why": ""
++      }
++    },
++    {
++      "id": "66bc24de-eba0-416b-a7f1-c28ece664935",
++      "ts": "2026-12-28T09:22:39.874978903Z",
++      "type": "decision.related",
++      "entity_type": "decision",
++      "entity_id": "a41f2c31-957d-40ec-be62-0f173b430911",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "authority": "agent",
++        "decided_by_model": "",
++        "kind": "depends_on",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "session_id": "sess-9e843a1f",
++        "spawned_by": "",
++        "title": "Discount codes: basis points, one per draft order, redemption on confirm",
++        "to": "a05a21e1-03b2-4344-a101-8905bfa1384f",
++        "why": ""
++      }
++    },
++    {
++      "id": "91d20a9a-c2ff-4f89-afb1-600a277a594b",
++      "ts": "2026-12-28T09:23:55.459671313Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-9e843a1f",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "path": "internal/domain/domain.go",
++        "session_id": "sess-9e843a1f",
++        "source": "hook",
++        "summary": "edited internal/domain/domain.go"
++      }
++    },
++    {
++      "id": "95cbaf35-cdb2-420c-bb14-ad6682117530",
++      "ts": "2026-12-28T09:23:55.920057298Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-9e843a1f",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "path": "internal/storage/storage.go",
++        "session_id": "sess-9e843a1f",
++        "source": "hook",
++        "summary": "edited internal/storage/storage.go"
++      }
++    },
++    {
++      "id": "e783ad2b-9fef-4a0e-a025-636cf3314506",
++      "ts": "2026-12-28T09:23:56.310429178Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-9e843a1f",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "path": "internal/orders/orders.go",
++        "session_id": "sess-9e843a1f",
++        "source": "hook",
++        "summary": "edited internal/orders/orders.go"
++      }
++    },
++    {
++      "id": "cce84276-26c7-4102-9179-e7291cb404a3",
++      "ts": "2026-12-28T09:23:56.800507405Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-9e843a1f",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "path": "internal/orders/discounts.go",
++        "session_id": "sess-9e843a1f",
++        "source": "hook",
++        "summary": "edited internal/orders/discounts.go"
++      }
++    },
++    {
++      "id": "99769185-65ce-43c4-acc1-455d62e54454",
++      "ts": "2026-12-28T09:23:57.291331634Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-9e843a1f",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "path": "internal/orders/discounts_test.go",
++        "session_id": "sess-9e843a1f",
++        "source": "hook",
++        "summary": "edited internal/orders/discounts_test.go"
++      }
++    },
++    {
++      "id": "74de70e5-53f3-4b3e-ae6b-3dd0b486f032",
++      "ts": "2026-12-28T09:23:57.803634941Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-9e843a1f",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "path": "internal/billing/billing.go",
++        "session_id": "sess-9e843a1f",
++        "source": "hook",
++        "summary": "edited internal/billing/billing.go"
++      }
++    },
++    {
++      "id": "b802fd13-705c-4412-941c-56be30313937",
++      "ts": "2026-12-28T09:23:58.247009186Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-9e843a1f",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "path": "internal/api/api.go",
++        "session_id": "sess-9e843a1f",
++        "source": "hook",
++        "summary": "edited internal/api/api.go"
++      }
++    },
++    {
++      "id": "e8f196ee-87bb-4621-abea-424791b2dea2",
++      "ts": "2026-12-28T09:23:58.950976311Z",
++      "type": "file.edited",
++      "entity_type": "session",
++      "entity_id": "sess-9e843a1f",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "path": "internal/api/discounts_test.go",
++        "session_id": "sess-9e843a1f",
++        "source": "hook",
++        "summary": "edited internal/api/discounts_test.go"
++      }
++    },
++    {
++      "id": "8f05ef6e-91c0-4d7e-a529-4fedebbc2c6d",
++      "ts": "2026-12-28T09:24:01.574958307Z",
++      "type": "command.run",
++      "entity_type": "session",
++      "entity_id": "sess-9e843a1f",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "session_id": "sess-9e843a1f",
++        "summary": "go vet + go test ./... -count=1 all pass"
++      }
++    },
++    {
++      "id": "9368f9f9-3ea5-4576-8332-9a414506ff6b",
++      "ts": "2026-12-28T09:24:03.408768801Z",
++      "type": "decision.related",
++      "entity_type": "decision",
++      "entity_id": "a41f2c31-957d-40ec-be62-0f173b430911",
++      "payload": {
++        "actor": "agent:fleetdesk-session",
++        "authority": "agent",
++        "decided_by_model": "",
++        "kind": "depends_on",
++        "layer": 2,
++        "lifecycle": "accepted",
++        "parent_session_id": "",
++        "session_id": "sess-9e843a1f",
++        "spawned_by": "",
++        "title": "Discount codes: basis points, one per draft order, redemption on confirm",
++        "to": "773ea48a-1b43-49d0-b2e2-7cc13aa59d60",
++        "why": ""
++      }
+     }
+   ]
+ }

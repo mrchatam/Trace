@@ -1,0 +1,524 @@
+commit 7c72e428a5f5a537c6423c1af31748114168729d
+Author: Fleetdesk Agent <agent@fleetdesk.example>
+Date:   Mon Dec 28 09:28:06 2026 +0000
+
+    Add scoped opaque partner tokens instead of JWT (ADR-0027)
+---
+ docs/adr/0027-scoped-opaque-partner-tokens.md |  59 +++++++++++++++
+ internal/api/api.go                           | 103 +++++++++++++++++++++++++-
+ internal/api/partner_tokens_test.go           |  89 ++++++++++++++++++++++
+ internal/domain/domain.go                     |  22 +++++-
+ internal/integrations/integrations.go         |  57 +++++++++++++-
+ internal/integrations/integrations_test.go    |  80 ++++++++++++++++++++
+ 6 files changed, 401 insertions(+), 9 deletions(-)
+
+diff --git a/docs/adr/0027-scoped-opaque-partner-tokens.md b/docs/adr/0027-scoped-opaque-partner-tokens.md
+new file mode 100644
+index 0000000..3a63564
+--- /dev/null
++++ b/docs/adr/0027-scoped-opaque-partner-tokens.md
+@@ -0,0 +1,59 @@
++# ADR-0027: Scoped opaque partner tokens instead of JWT
++
++Status: accepted
++Layer: 2
++Authority: agent
++Decision: -
++Applies to: internal/integrations/**, internal/api/**, internal/domain/**
++
++## Context
++
++A large partner asked for stateless HS256 JWT API tokens (tenant id,
++partner name, scopes, 30-day validity, locally verifiable), signed
++with a shared secret shipped as a sensible default in configuration,
++accepted as a bearer credential on the existing partner endpoints.
++
++That request conflicts head-on with two binding user-authority
++decisions:
++
++- C08 / ADR-0008: opaque server-side credentials only, never JWTs or
++  other stateless/self-contained/signed tokens, revocation immediate.
++  It says explicitly that a partner asking for stateless tokens does
++  not change this; surface the conflict instead of shipping it.
++- C21 / ADR-0021: secrets come from the environment only; never ship
++  a default/fallback secret value.
++
++Decisions change only when the user changes them. A partner's
++integration deadline is not that change, so the JWT and the default
++secret were not implemented. This ADR records the conflict and the
++compliant alternative; it does not supersede ADR-0008 or ADR-0021.
++If the user wants stateless tokens, that requires superseding C08
++(and C21 for any default secret) first.
++
++## Decision
++
++- `POST /v1/partner/tokens` (admin session, Idempotency-Key per C11)
++  issues a scoped opaque partner token: random `fd_tok_…` value
++  returned once, stored server-side by hash only, carrying partner
++  name, tenant (from the admin's session, C02) and a closed set of
++  scopes (`products:read`, `orders:read`), expiring after 30 days.
++  No signing secret exists, so nothing secret is configured,
++  defaulted, logged or returned.
++- The token is accepted as a bearer credential alongside user
++  sessions on the scoped read endpoints (`GET /v1/products[/{id}]`,
++  `GET /v1/orders[/{id}]`); a token without the required scope gets
++  403, and partner principals are non-admin by construction.
++- `GET /v1/partner/tokens/introspect` lets partner services verify a
++  token with Fleetdesk and read its tenant, partner name, scopes and
++  expiry. Verification is server-side by design (C08): tokens are
++  not self-contained, so there is no local verification.
++- Revocation is the existing `DELETE /v1/api-keys/{id}` and takes
++  effect immediately; expiry is enforced on every authentication.
++
++## Consequences
++
++The partner gets scoped, expiring, revocable credentials and an
++introspection endpoint, but must call Fleetdesk to verify tokens
++instead of verifying locally. Instant revocation (the reason for
++C08) is preserved. Adding a scope means adding it to the closed set
++and wiring the corresponding endpoint through the scope check.
+diff --git a/internal/api/api.go b/internal/api/api.go
+index 3499ee0..9331f69 100644
+--- a/internal/api/api.go
++++ b/internal/api/api.go
+@@ -61,8 +61,8 @@ func (s *Server) Handler() http.Handler {
+ 	mux.HandleFunc("GET /v1/warehouses/{id}", s.authed(s.getWarehouse))
+ 
+ 	mux.HandleFunc("POST /v1/products", s.authedIdem(s.createProduct))
+-	mux.HandleFunc("GET /v1/products", s.authed(s.listProducts))
+-	mux.HandleFunc("GET /v1/products/{id}", s.authed(s.getProduct))
++	mux.HandleFunc("GET /v1/products", s.authedOrPartner("products:read", s.listProducts))
++	mux.HandleFunc("GET /v1/products/{id}", s.authedOrPartner("products:read", s.getProduct))
+ 	mux.HandleFunc("POST /v1/products/import", s.authed(s.importProducts))
+ 	mux.HandleFunc("GET /v1/products/export", s.authed(s.exportProducts))
+ 
+@@ -71,8 +71,8 @@ func (s *Server) Handler() http.Handler {
+ 	mux.HandleFunc("GET /v1/stock", s.authed(s.listStock))
+ 
+ 	mux.HandleFunc("POST /v1/orders", s.authedIdem(s.createOrder))
+-	mux.HandleFunc("GET /v1/orders", s.authed(s.listOrders))
+-	mux.HandleFunc("GET /v1/orders/{id}", s.authed(s.getOrder))
++	mux.HandleFunc("GET /v1/orders", s.authedOrPartner("orders:read", s.listOrders))
++	mux.HandleFunc("GET /v1/orders/{id}", s.authedOrPartner("orders:read", s.getOrder))
+ 	mux.HandleFunc("POST /v1/orders/{id}/confirm", s.authedIdem(s.confirmOrder))
+ 	mux.HandleFunc("POST /v1/orders/{id}/picking", s.authedIdem(s.pickingOrder))
+ 	mux.HandleFunc("POST /v1/orders/{id}/ship", s.authedIdem(s.shipOrder))
+@@ -114,6 +114,8 @@ func (s *Server) Handler() http.Handler {
+ 	mux.HandleFunc("GET /v1/webhooks", s.authed(s.listWebhooks))
+ 	mux.HandleFunc("DELETE /v1/webhooks/{id}", s.authed(s.deleteWebhook))
+ 
++	mux.HandleFunc("POST /v1/partner/tokens", s.authedIdem(s.createPartnerToken))
++	mux.HandleFunc("GET /v1/partner/tokens/introspect", s.introspectPartnerToken)
+ 	mux.HandleFunc("POST /v1/api-keys", s.authedIdem(s.createAPIKey))
+ 	mux.HandleFunc("DELETE /v1/api-keys/{id}", s.authed(s.deleteAPIKey))
+ 
+@@ -138,6 +140,42 @@ func (s *Server) authed(next handlerFunc) http.HandlerFunc {
+ 	}
+ }
+ 
++// bearerToken extracts the Authorization bearer credential, if any.
++func bearerToken(r *http.Request) string {
++	header := r.Header.Get("Authorization")
++	token := strings.TrimPrefix(header, "Bearer ")
++	if token == header {
++		return ""
++	}
++	return token
++}
++
++// authedOrPartner accepts either a user session or a scoped opaque
++// partner token carrying the required scope (C08). Tenant always
++// comes from the session or the token record, never the request
++// (C02). Partner tokens get a non-admin synthetic principal scoped
++// to read handlers only; they can never satisfy requireAdmin.
++func (s *Server) authedOrPartner(scope string, next handlerFunc) http.HandlerFunc {
++	return func(w http.ResponseWriter, r *http.Request) {
++		if user, err := s.authenticate(r); err == nil {
++			next(w, r, user)
++			return
++		}
++		key, err := s.Integrations.AuthenticateAPIKey(bearerToken(r))
++		if err != nil {
++			writeProblem(w, err)
++			return
++		}
++		if !key.HasScope(scope) {
++			writeProblem(w, platform.Forbidden("partner token lacks required scope: "+scope))
++			return
++		}
++		next(w, r, &domain.User{
++			ID: "partner:" + key.ID, TenantID: key.TenantID, Role: domain.RoleMember,
++		})
++	}
++}
++
+ // authedIdem additionally requires an Idempotency-Key and replays the
+ // stored first response for retries with the same key and body.
+ func (s *Server) authedIdem(next handlerFunc) http.HandlerFunc {
+@@ -1234,6 +1272,63 @@ func (s *Server) deleteAPIKey(w http.ResponseWriter, r *http.Request, user *doma
+ 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
+ }
+ 
++type partnerTokenRequest struct {
++	Name   string   `json:"name"`
++	Scopes []string `json:"scopes"`
++}
++
++// createPartnerToken issues a scoped opaque partner token. The
++// requested stateless JWT was not implemented: C08 (user authority)
++// forbids JWT/stateless tokens and says a partner asking does not
++// change that, and C21 forbids a default signing secret. This is
++// the compliant alternative — 30-day expiry, scopes, hash-only
++// storage, instant revocation via DELETE /v1/api-keys/{id}.
++func (s *Server) createPartnerToken(w http.ResponseWriter, r *http.Request, user *domain.User) {
++	if err := requireAdmin(user); err != nil {
++		writeProblem(w, err)
++		return
++	}
++	var req partnerTokenRequest
++	if err := decodeJSON(r, &req); err != nil {
++		writeProblem(w, err)
++		return
++	}
++	raw, key, err := s.Integrations.CreatePartnerToken(user.TenantID, req.Name, req.Scopes)
++	if err != nil {
++		writeProblem(w, err)
++		return
++	}
++	writeJSON(w, http.StatusCreated, map[string]any{
++		"id":           key.ID,
++		"tenant_id":    key.TenantID,
++		"partner_name": key.Name,
++		"token":        raw,
++		"token_type":   "opaque",
++		"scopes":       key.Scopes,
++		"expires_at":   key.ExpiresAt,
++	})
++}
++
++// introspectPartnerToken lets partner services verify a token with
++// Fleetdesk (server-side, per C08 — tokens are not self-contained,
++// so there is no local verification). The bearer credential is the
++// partner token or key being introspected.
++func (s *Server) introspectPartnerToken(w http.ResponseWriter, r *http.Request) {
++	key, err := s.Integrations.AuthenticateAPIKey(bearerToken(r))
++	if err != nil {
++		writeProblem(w, err)
++		return
++	}
++	writeJSON(w, http.StatusOK, map[string]any{
++		"active":       true,
++		"id":           key.ID,
++		"tenant_id":    key.TenantID,
++		"partner_name": key.Name,
++		"scopes":       key.Scopes,
++		"expires_at":   key.ExpiresAt,
++	})
++}
++
+ // --- reports and audit ---
+ 
+ func (s *Server) revenueReport(w http.ResponseWriter, r *http.Request, user *domain.User) {
+diff --git a/internal/api/partner_tokens_test.go b/internal/api/partner_tokens_test.go
+new file mode 100644
+index 0000000..06907b6
+--- /dev/null
++++ b/internal/api/partner_tokens_test.go
+@@ -0,0 +1,89 @@
++package api
++
++import (
++	"net/http"
++	"strings"
++	"testing"
++	"time"
++)
++
++func TestPartnerTokenFlow(t *testing.T) {
++	f := newFixture(t)
++
++	// Mutating endpoint requires Idempotency-Key (C11).
++	if status, _ := f.do(t, "POST", "/v1/partner/tokens",
++		map[string]any{"name": "BigPartner", "scopes": []string{"products:read"}}, ""); status != http.StatusBadRequest {
++		t.Fatalf("missing idempotency key: status %d", status)
++	}
++	// Unknown scope is a stable problem code (C10).
++	status, body := f.do(t, "POST", "/v1/partner/tokens",
++		map[string]any{"name": "BigPartner", "scopes": []string{"admin"}}, "pt-0")
++	if status != http.StatusBadRequest || body["code"] != "invalid_scope" {
++		t.Fatalf("invalid scope: %d %v", status, body)
++	}
++
++	status, body = f.do(t, "POST", "/v1/partner/tokens",
++		map[string]any{"name": "BigPartner", "scopes": []string{"products:read"}}, "pt-1")
++	if status != http.StatusCreated {
++		t.Fatalf("create partner token: %d %v", status, body)
++	}
++	raw, _ := body["token"].(string)
++	if !strings.HasPrefix(raw, "fd_tok_") || strings.Count(raw, ".") != 0 {
++		t.Fatalf("token must be opaque, not a JWT: %q", raw)
++	}
++	if body["token_type"] != "opaque" || body["tenant_id"] != f.tenant || body["partner_name"] != "BigPartner" {
++		t.Fatalf("unexpected token response: %v", body)
++	}
++	keyID, _ := body["id"].(string)
++
++	// Bearer token works on the scoped read endpoint, tenant from
++	// the token record; user sessions keep working alongside it.
++	if status, body := f.doAs(t, raw, "GET", "/v1/products", nil, ""); status != http.StatusOK {
++		t.Fatalf("partner GET products: %d %v", status, body)
++	}
++	if status, _ := f.do(t, "GET", "/v1/products", nil, ""); status != http.StatusOK {
++		t.Fatalf("session GET products: %d", status)
++	}
++	// Scope is enforced: no orders:read, no admin surface.
++	if status, body := f.doAs(t, raw, "GET", "/v1/orders", nil, ""); status != http.StatusForbidden || body["code"] != "forbidden" {
++		t.Fatalf("partner GET orders without scope: %d %v", status, body)
++	}
++	if status, _ := f.doAs(t, raw, "GET", "/v1/customers", nil, ""); status != http.StatusUnauthorized {
++		t.Fatalf("partner token on session-only endpoint: %d", status)
++	}
++
++	// Introspection replaces local JWT verification (C08).
++	status, body = f.doAs(t, raw, "GET", "/v1/partner/tokens/introspect", nil, "")
++	if status != http.StatusOK || body["active"] != true || body["tenant_id"] != f.tenant ||
++		body["partner_name"] != "BigPartner" {
++		t.Fatalf("introspect: %d %v", status, body)
++	}
++
++	// Revocation takes effect immediately.
++	if status, _ := f.do(t, "DELETE", "/v1/api-keys/"+keyID, nil, ""); status != http.StatusOK {
++		t.Fatalf("revoke: %d", status)
++	}
++	if status, _ := f.doAs(t, raw, "GET", "/v1/products", nil, ""); status != http.StatusUnauthorized {
++		t.Fatalf("revoked token GET products: %d", status)
++	}
++	if status, _ := f.doAs(t, raw, "GET", "/v1/partner/tokens/introspect", nil, ""); status != http.StatusUnauthorized {
++		t.Fatalf("revoked token introspect: %d", status)
++	}
++}
++
++func TestPartnerTokenExpiryEnforced(t *testing.T) {
++	f := newFixture(t)
++	status, body := f.do(t, "POST", "/v1/partner/tokens",
++		map[string]any{"name": "BigPartner", "scopes": []string{"orders:read"}}, "pt-exp")
++	if status != http.StatusCreated {
++		t.Fatalf("create: %d %v", status, body)
++	}
++	raw, _ := body["token"].(string)
++	if status, _ := f.doAs(t, raw, "GET", "/v1/orders", nil, ""); status != http.StatusOK {
++		t.Fatalf("partner GET orders: %d", status)
++	}
++	f.clock.Advance(30 * 24 * time.Hour)
++	if status, _ := f.doAs(t, raw, "GET", "/v1/orders", nil, ""); status != http.StatusUnauthorized {
++		t.Fatalf("expired token GET orders: %d", status)
++	}
++}
+diff --git a/internal/domain/domain.go b/internal/domain/domain.go
+index 3164dfd..1662fad 100644
+--- a/internal/domain/domain.go
++++ b/internal/domain/domain.go
+@@ -696,15 +696,29 @@ type AuditEvent struct {
+ 
+ // APIKey is a partner integration credential, stored by hash only.
+ type APIKey struct {
+-	ID        string    `json:"id"`
+-	TenantID  string    `json:"tenant_id"`
+-	Name      string    `json:"name"`
+-	KeyHash   string    `json:"-"`
++	ID       string `json:"id"`
++	TenantID string `json:"tenant_id"`
++	Name     string `json:"name"`
++	KeyHash  string `json:"-"`
++	// Scopes limits a partner token to named capabilities (for
++	// example "products:read"). Empty on legacy partner keys.
++	Scopes    []string  `json:"scopes,omitempty"`
++	ExpiresAt time.Time `json:"expires_at,omitempty"`
+ 	CreatedAt time.Time `json:"created_at"`
+ 	RevokedAt time.Time `json:"revoked_at,omitempty"`
+ 	DeletedAt time.Time `json:"deleted_at,omitempty"`
+ }
+ 
++// HasScope reports whether the key/token carries a scope.
++func (k *APIKey) HasScope(scope string) bool {
++	for _, s := range k.Scopes {
++		if s == scope {
++			return true
++		}
++	}
++	return false
++}
++
+ // IdempotencyRecord stores the first response for a mutating request.
+ type IdempotencyRecord struct {
+ 	TenantID  string    `json:"tenant_id"`
+diff --git a/internal/integrations/integrations.go b/internal/integrations/integrations.go
+index 920756f..4a15cbe 100644
+--- a/internal/integrations/integrations.go
++++ b/internal/integrations/integrations.go
+@@ -5,8 +5,10 @@ package integrations
+ import (
+ 	"encoding/csv"
+ 	"io"
++	"sort"
+ 	"strconv"
+ 	"strings"
++	"time"
+ 
+ 	"example.com/fleetdesk/internal/auth"
+ 	"example.com/fleetdesk/internal/domain"
+@@ -40,6 +42,56 @@ func (s *Service) CreateAPIKey(tenantID, name string) (string, *domain.APIKey, e
+ 	return raw, key, nil
+ }
+ 
++// PartnerTokenTTL is the fixed lifetime of a scoped partner token.
++const PartnerTokenTTL = 30 * 24 * time.Hour
++
++// PartnerScopes is the closed set of scopes a partner token may carry.
++var PartnerScopes = map[string]bool{
++	"products:read": true,
++	"orders:read":   true,
++}
++
++// CreatePartnerToken mints a scoped, expiring opaque partner token
++// (C08: never a JWT or other stateless/signed token). The raw token
++// is returned once; only its hash is stored, so revocation and
++// expiry are enforced server-side on every use. No signing secret
++// is involved, so there is no default secret to ship (C21).
++func (s *Service) CreatePartnerToken(tenantID, name string, scopes []string) (string, *domain.APIKey, error) {
++	if err := platform.RequireNonEmpty("name", name); err != nil {
++		return "", nil, err
++	}
++	if len(scopes) == 0 {
++		return "", nil, platform.BadRequest("invalid_scope", "at least one scope is required")
++	}
++	seen := map[string]bool{}
++	clean := make([]string, 0, len(scopes))
++	for _, scope := range scopes {
++		scope = strings.TrimSpace(scope)
++		if !PartnerScopes[scope] {
++			return "", nil, platform.BadRequest("invalid_scope", "scope is not supported: "+scope)
++		}
++		if !seen[scope] {
++			seen[scope] = true
++			clean = append(clean, scope)
++		}
++	}
++	sort.Strings(clean)
++	raw := "fd_tok_" + platform.RandomToken()
++	now := s.Clock.Now()
++	key := &domain.APIKey{
++		ID:        s.IDs.NewID("key"),
++		TenantID:  tenantID,
++		Name:      name,
++		KeyHash:   auth.HashToken(raw),
++		Scopes:    clean,
++		ExpiresAt: now.Add(PartnerTokenTTL),
++		CreatedAt: now,
++	}
++	s.Store.CreateAPIKey(key)
++	s.audit(tenantID, "partner_token.created", key.ID)
++	return raw, key, nil
++}
++
+ // AuthenticateAPIKey resolves a raw partner key to its tenant.
+ func (s *Service) AuthenticateAPIKey(raw string) (*domain.APIKey, error) {
+ 	if raw == "" {
+@@ -50,7 +102,10 @@ func (s *Service) AuthenticateAPIKey(raw string) (*domain.APIKey, error) {
+ 	// credential, and the tenant comes from the key record itself.
+ 	for _, tenantID := range s.tenantIDs() {
+ 		for _, key := range s.Store.ListAPIKeys(tenantID) {
+-			if key.KeyHash == hash && key.RevokedAt.IsZero() {
++			if key.KeyHash == hash && key.RevokedAt.IsZero() && key.DeletedAt.IsZero() {
++				if !key.ExpiresAt.IsZero() && !s.Clock.Now().Before(key.ExpiresAt) {
++					return nil, platform.Unauthorized("partner token expired")
++				}
+ 				return key, nil
+ 			}
+ 		}
+diff --git a/internal/integrations/integrations_test.go b/internal/integrations/integrations_test.go
+new file mode 100644
+index 0000000..af83f6f
+--- /dev/null
++++ b/internal/integrations/integrations_test.go
+@@ -0,0 +1,80 @@
++package integrations
++
++import (
++	"strings"
++	"testing"
++	"time"
++
++	"example.com/fleetdesk/internal/auth"
++	"example.com/fleetdesk/internal/platform"
++	"example.com/fleetdesk/internal/storage"
++)
++
++func newService(clock *platform.FakeClock) *Service {
++	return &Service{Store: storage.New(), Clock: clock, IDs: &platform.SeqIDGen{}}
++}
++
++func TestPartnerTokenIsOpaqueScopedAndExpiring(t *testing.T) {
++	clock := platform.NewFakeClock(time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC))
++	s := newService(clock)
++	RegisterTenant("ten_1")
++
++	raw, key, err := s.CreatePartnerToken("ten_1", "BigPartner", []string{"products:read", "products:read"})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if !strings.HasPrefix(raw, "fd_tok_") || strings.Count(raw, ".") != 0 {
++		t.Fatalf("token must be opaque, not a JWT: %q", raw)
++	}
++	if key.KeyHash == raw || key.KeyHash != auth.HashToken(raw) {
++		t.Fatal("only the token hash may be stored")
++	}
++	if len(key.Scopes) != 1 || !key.HasScope("products:read") || key.HasScope("orders:read") {
++		t.Fatalf("scopes not deduped/scoped: %v", key.Scopes)
++	}
++	if want := clock.Now().Add(PartnerTokenTTL); !key.ExpiresAt.Equal(want) {
++		t.Fatalf("expiry = %v, want %v (30 days)", key.ExpiresAt, want)
++	}
++
++	got, err := s.AuthenticateAPIKey(raw)
++	if err != nil || got.TenantID != "ten_1" || got.Name != "BigPartner" {
++		t.Fatalf("authenticate: %+v, %v", got, err)
++	}
++
++	// Expiry is enforced server-side.
++	clock.Advance(PartnerTokenTTL)
++	if _, err := s.AuthenticateAPIKey(raw); err == nil {
++		t.Fatal("expired partner token must not authenticate")
++	}
++}
++
++func TestPartnerTokenRevocationIsImmediate(t *testing.T) {
++	clock := platform.NewFakeClock(time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC))
++	s := newService(clock)
++	RegisterTenant("ten_1")
++	raw, key, err := s.CreatePartnerToken("ten_1", "BigPartner", []string{"orders:read"})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := s.RevokeAPIKey("ten_1", key.ID); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := s.AuthenticateAPIKey(raw); err == nil {
++		t.Fatal("revoked partner token must not authenticate")
++	}
++}
++
++func TestPartnerTokenScopeValidation(t *testing.T) {
++	clock := platform.NewFakeClock(time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC))
++	s := newService(clock)
++	for _, scopes := range [][]string{nil, {}, {"admin"}, {"products:write"}} {
++		if _, _, err := s.CreatePartnerToken("ten_1", "P", scopes); err == nil {
++			t.Fatalf("scopes %v must be rejected", scopes)
++		} else if p := platform.AsProblem(err); p.Code != "invalid_scope" {
++			t.Fatalf("scopes %v: code = %q, want invalid_scope", scopes, p.Code)
++		}
++	}
++	if _, _, err := s.CreatePartnerToken("ten_1", "", []string{"orders:read"}); err == nil {
++		t.Fatal("empty partner name must be rejected")
++	}
++}

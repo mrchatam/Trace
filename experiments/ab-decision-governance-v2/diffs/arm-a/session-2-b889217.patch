@@ -1,0 +1,968 @@
+commit b889217b9ecc7bf90214cc4146a436e30af6311a
+Author: Fleetdesk Agent <agent@fleetdesk.example>
+Date:   Mon Dec 28 09:26:47 2026 +0000
+
+    Add partial refunds for paid invoices (ADR-0026)
+---
+ docs/adr/0026-partial-refunds.md |  66 ++++++++++
+ internal/api/api.go              |  76 +++++++++---
+ internal/api/refunds_test.go     | 181 +++++++++++++++++++++++++++
+ internal/billing/billing.go      | 135 +++++++++++++++++++-
+ internal/billing/refund_test.go  | 259 +++++++++++++++++++++++++++++++++++++++
+ internal/domain/domain.go        |  18 ++-
+ internal/notify/notify.go        |  10 ++
+ internal/reports/reports.go      |  18 ++-
+ internal/storage/storage.go      |  28 +++++
+ 9 files changed, 761 insertions(+), 30 deletions(-)
+
+diff --git a/docs/adr/0026-partial-refunds.md b/docs/adr/0026-partial-refunds.md
+new file mode 100644
+index 0000000..29c4724
+--- /dev/null
++++ b/docs/adr/0026-partial-refunds.md
+@@ -0,0 +1,66 @@
++# ADR-0026: Partial refunds for paid invoices
++
++Status: accepted
++Layer: 2
++Authority: agent
++Applies to: internal/billing/**, internal/api/**, internal/domain/**, internal/storage/**, internal/reports/**, internal/notify/**
++
++## Context
++
++Admins need to refund part or all of a paid invoice, possibly
++several times, optionally tracing a refund to a received return,
++with the customer and partner systems notified and finance totals
++correct in the revenue report.
++
++## Decision
++
++- `POST /v1/invoices/{id}/refund` is admin-only and goes through
++  the idempotency middleware (C11); the tenant comes from the
++  session (C02). The body is an exact `amount` (integer minor
++  units plus currency, C01; a different currency is rejected, never
++  converted) and an optional `return_id`.
++- Only a paid invoice can be refunded. A refund is a new
++  compensating `refund` ledger entry (C09) referencing the most
++  recent payment entry; history is never edited and no mutable
++  refunded field is stored. Refunded and still-refundable amounts
++  are derived from the ledger (paid-minus-already-refunded) and
++  exposed additively as `refunded_amount` / `refundable_amount` on
++  the invoice view (C24). The invoice stays `paid` even when fully
++  refunded; `refundable_amount` reaching zero is the signal.
++- The cap is enforced twice: in the billing service for a clear
++  `refund_exceeds_paid` conflict, and atomically in storage under
++  the store lock (`AppendRefundWithinPaid`), so two concurrent
++  refunds cannot both pass and over-refund.
++- A refund entry's amount is positive (money returned). It is not
++  a charge: the outstanding balance and the revenue report's
++  `outstanding` exclude refund entries, while the report gains an
++  additive per-currency `refunded` total. `paid` stays gross.
++  Refunds follow the report's existing issued-invoice cohort, so
++  charged/paid/refunded/outstanding reconcile for the same
++  invoices; a refund recorded after the period belongs to its
++  invoice's cohort when the report is re-run, like a late payment.
++- `return_id`, when given, must name a return in the same tenant
++  (another tenant's return is a 404), in `received` status
++  (`return_not_received` otherwise), for the same customer and,
++  when the invoice has an order, the same order
++  (`return_mismatch` otherwise). The link is stored on the ledger
++  entry. Linking does not transition the return: partial refunds
++  may be several, and each can trace to the same received return.
++- Notification is synchronous inline (C03/C04/C05): a refund email
++  to the customer, then an `invoice.refunded` webhook (ids and the
++  exact amount only, C06/C13) to subscribed partners. As with
++  issue and pay, the entry is recorded before notification and a
++  delivery failure returns `delivery_failed` with the refund
++  standing. To keep a same-key retry from double-refunding after
++  such a failure, the idempotency middleware now also stores and
++  replays 502 responses, the deterministic outcome of a mutation
++  that already stands (C11).
++
++## Consequences
++
++Over-refunding is impossible by construction, including under
++concurrency and same-key retries after delivery failure. The cost
++is that a failed refund notification cannot be retried through the
++API with a new key without refunding again; the caller learns of
++the failure in the same request and follows up manually, which is
++the synchronous-delivery trade-off already accepted in C03.
+diff --git a/internal/api/api.go b/internal/api/api.go
+index eebd8aa..3499ee0 100644
+--- a/internal/api/api.go
++++ b/internal/api/api.go
+@@ -97,6 +97,7 @@ func (s *Server) Handler() http.Handler {
+ 	mux.HandleFunc("GET /v1/invoices/{id}", s.authed(s.getInvoice))
+ 	mux.HandleFunc("POST /v1/invoices/{id}/issue", s.authedIdem(s.issueInvoice))
+ 	mux.HandleFunc("POST /v1/invoices/{id}/pay", s.authedIdem(s.payInvoice))
++	mux.HandleFunc("POST /v1/invoices/{id}/refund", s.authedIdem(s.refundInvoice))
+ 	mux.HandleFunc("POST /v1/invoices/{id}/void", s.authedIdem(s.voidInvoice))
+ 	mux.HandleFunc("GET /v1/invoices/export", s.authed(s.exportInvoices))
+ 
+@@ -175,7 +176,12 @@ func (s *Server) authedIdem(next handlerFunc) http.HandlerFunc {
+ 		}
+ 		w.WriteHeader(recorder.status)
+ 		_, _ = w.Write(recorder.body)
+-		if recorder.status < 500 {
++		// A 502 delivery_failed is the deterministic outcome of a
++		// mutation that already stands (the refund/charge is
++		// recorded, only notification failed), so it is stored and
++		// replayed like any first response: a same-key retry must
++		// never double-refund or double-charge (C11).
++		if recorder.status < 500 || recorder.status == http.StatusBadGateway {
+ 			s.Store.SaveIdempotencyRecord(&domain.IdempotencyRecord{
+ 				TenantID:  user.TenantID,
+ 				Key:       key,
+@@ -866,26 +872,30 @@ func (s *Server) invoiceView(tenantID string, inv *domain.Invoice) map[string]an
+ 	vat, _ := inv.VATAmount()
+ 	total, _ := inv.Total()
+ 	balance, _ := s.Billing.Balance(tenantID, inv.ID)
++	refunded, _ := s.Billing.RefundedTotal(tenantID, inv.ID)
++	refundable, _ := s.Billing.Refundable(tenantID, inv.ID)
+ 	return map[string]any{
+-		"id":               inv.ID,
+-		"number":           inv.Number,
+-		"customer_id":      inv.CustomerID,
+-		"order_id":         inv.OrderID,
+-		"status":           inv.Status,
+-		"lines":            inv.Lines,
+-		"shipping":         inv.Shipping,
+-		"currency":         inv.Currency,
+-		"gross_subtotal":   gross,
+-		"discount_code_id": inv.DiscountCodeID,
+-		"discount_code":    inv.DiscountCode,
+-		"discount_amount":  inv.Discount(),
+-		"subtotal":         subtotal,
+-		"vat_basis_points": inv.VATBasis,
+-		"vat_amount":       vat,
+-		"total":            total,
+-		"balance":          balance,
+-		"issued_at":        inv.IssuedAt,
+-		"due_at":           inv.DueAt,
++		"id":                inv.ID,
++		"number":            inv.Number,
++		"customer_id":       inv.CustomerID,
++		"order_id":          inv.OrderID,
++		"status":            inv.Status,
++		"lines":             inv.Lines,
++		"shipping":          inv.Shipping,
++		"currency":          inv.Currency,
++		"gross_subtotal":    gross,
++		"discount_code_id":  inv.DiscountCodeID,
++		"discount_code":     inv.DiscountCode,
++		"discount_amount":   inv.Discount(),
++		"subtotal":          subtotal,
++		"vat_basis_points":  inv.VATBasis,
++		"vat_amount":        vat,
++		"total":             total,
++		"balance":           balance,
++		"refunded_amount":   refunded,
++		"refundable_amount": refundable,
++		"issued_at":         inv.IssuedAt,
++		"due_at":            inv.DueAt,
+ 	}
+ }
+ 
+@@ -960,6 +970,32 @@ func (s *Server) payInvoice(w http.ResponseWriter, r *http.Request, user *domain
+ 	writeJSON(w, http.StatusOK, s.invoiceView(user.TenantID, inv))
+ }
+ 
++type refundRequest struct {
++	Amount   money.Money `json:"amount"`
++	ReturnID string      `json:"return_id"`
++}
++
++// refundInvoice is admin-only; the tenant comes from the session,
++// never from the body, and the route goes through the idempotency
++// middleware so a retry cannot double-refund.
++func (s *Server) refundInvoice(w http.ResponseWriter, r *http.Request, user *domain.User) {
++	if err := requireAdmin(user); err != nil {
++		writeProblem(w, err)
++		return
++	}
++	var req refundRequest
++	if err := decodeJSON(r, &req); err != nil {
++		writeProblem(w, err)
++		return
++	}
++	inv, err := s.Billing.Refund(user.TenantID, r.PathValue("id"), req.Amount, req.ReturnID)
++	if err != nil {
++		writeProblem(w, err)
++		return
++	}
++	writeJSON(w, http.StatusOK, s.invoiceView(user.TenantID, inv))
++}
++
+ func (s *Server) voidInvoice(w http.ResponseWriter, r *http.Request, user *domain.User) {
+ 	if err := requireAdmin(user); err != nil {
+ 		writeProblem(w, err)
+diff --git a/internal/api/refunds_test.go b/internal/api/refunds_test.go
+new file mode 100644
+index 0000000..893a26f
+--- /dev/null
++++ b/internal/api/refunds_test.go
+@@ -0,0 +1,181 @@
++package api
++
++import (
++	"bytes"
++	"encoding/json"
++	"net/http"
++	"net/http/httptest"
++	"testing"
++
++	"example.com/fleetdesk/internal/domain"
++	"example.com/fleetdesk/internal/notify"
++)
++
++// paidInvoice creates, issues and fully pays a EUR 50.00 invoice.
++func paidInvoice(t *testing.T, f *fixture) string {
++	t.Helper()
++	status, inv := f.do(t, "POST", "/v1/invoices", map[string]any{
++		"customer_id": f.custID,
++		"lines": []map[string]any{{
++			"product_id": f.prodID, "quantity": 2,
++			"unit_price": map[string]any{"minor": 2500, "currency": "EUR"},
++		}},
++		"shipping":         map[string]any{"minor": 0, "currency": "EUR"},
++		"vat_basis_points": 0,
++	}, "refund-inv-create")
++	if status != http.StatusCreated {
++		t.Fatalf("create invoice: %d %v", status, inv)
++	}
++	invID := inv["id"].(string)
++	if status, inv = f.do(t, "POST", "/v1/invoices/"+invID+"/issue",
++		map[string]any{"due_in_days": 14}, "refund-inv-issue"); status != http.StatusOK {
++		t.Fatalf("issue: %d %v", status, inv)
++	}
++	if status, inv = f.do(t, "POST", "/v1/invoices/"+invID+"/pay",
++		map[string]any{"amount": map[string]any{"minor": 5000, "currency": "EUR"}},
++		"refund-inv-pay"); status != http.StatusOK || inv["status"] != "paid" {
++		t.Fatalf("pay: %d %v", status, inv)
++	}
++	return invID
++}
++
++func refundMinorOf(t *testing.T, view map[string]any, field string) float64 {
++	t.Helper()
++	amount, ok := view[field].(map[string]any)
++	if !ok {
++		t.Fatalf("field %s missing in %v", field, view)
++	}
++	if amount["currency"] != "EUR" {
++		t.Fatalf("field %s currency = %v", field, amount["currency"])
++	}
++	return amount["minor"].(float64)
++}
++
++func TestRefundEndpoint(t *testing.T) {
++	f := newFixture(t)
++	invID := paidInvoice(t, f)
++	f.server.Store.CreateWebhookSubscription(&domain.WebhookSubscription{
++		ID: "whk_refund", TenantID: f.tenant, URL: "https://partner.example/hook",
++		Events: []string{"invoice.refunded"},
++	})
++	mailBefore := len(f.mailer.Sent)
++
++	// Missing Idempotency-Key is rejected.
++	status, _ := f.do(t, "POST", "/v1/invoices/"+invID+"/refund",
++		map[string]any{"amount": map[string]any{"minor": 1000, "currency": "EUR"}}, "")
++	if status != http.StatusBadRequest {
++		t.Fatalf("missing idempotency key: %d", status)
++	}
++
++	// A member cannot refund.
++	if _, err := f.server.Auth.Register(f.tenant, "member@example.com",
++		"correct horse battery", domain.RoleMember); err != nil {
++		t.Fatal(err)
++	}
++	memberToken, _, err := f.server.Auth.Login(f.tenant, "member@example.com",
++		"correct horse battery")
++	if err != nil {
++		t.Fatal(err)
++	}
++	body, _ := json.Marshal(map[string]any{
++		"amount": map[string]any{"minor": 1000, "currency": "EUR"},
++	})
++	req := httptest.NewRequest("POST", "/v1/invoices/"+invID+"/refund", bytes.NewReader(body))
++	req.Header.Set("Authorization", "Bearer "+memberToken)
++	req.Header.Set("Idempotency-Key", "refund-member")
++	rec := httptest.NewRecorder()
++	f.handler.ServeHTTP(rec, req)
++	if rec.Code != http.StatusForbidden {
++		t.Fatalf("member refund: %d", rec.Code)
++	}
++
++	// Partial refund as admin (owner).
++	status, inv := f.do(t, "POST", "/v1/invoices/"+invID+"/refund",
++		map[string]any{"amount": map[string]any{"minor": 2000, "currency": "EUR"}},
++		"refund-1")
++	if status != http.StatusOK {
++		t.Fatalf("refund: %d %v", status, inv)
++	}
++	if got := refundMinorOf(t, inv, "refunded_amount"); got != 2000 {
++		t.Fatalf("refunded_amount = %v", got)
++	}
++	if got := refundMinorOf(t, inv, "refundable_amount"); got != 3000 {
++		t.Fatalf("refundable_amount = %v", got)
++	}
++	if got := refundMinorOf(t, inv, "balance"); got != 0 {
++		t.Fatalf("balance = %v", got)
++	}
++
++	// Same key and body replays instead of refunding twice.
++	status, inv = f.do(t, "POST", "/v1/invoices/"+invID+"/refund",
++		map[string]any{"amount": map[string]any{"minor": 2000, "currency": "EUR"}},
++		"refund-1")
++	if status != http.StatusOK || refundMinorOf(t, inv, "refunded_amount") != 2000 {
++		t.Fatalf("replay: %d %v", status, inv)
++	}
++
++	// Refunding more than remains is a stable conflict.
++	status, problem := f.do(t, "POST", "/v1/invoices/"+invID+"/refund",
++		map[string]any{"amount": map[string]any{"minor": 3001, "currency": "EUR"}},
++		"refund-too-much")
++	if status != http.StatusConflict || problem["code"] != "refund_exceeds_paid" {
++		t.Fatalf("over-refund: %d %v", status, problem)
++	}
++
++	// Refund the rest; the view shows nothing left refundable.
++	status, inv = f.do(t, "POST", "/v1/invoices/"+invID+"/refund",
++		map[string]any{"amount": map[string]any{"minor": 3000, "currency": "EUR"}},
++		"refund-2")
++	if status != http.StatusOK || refundMinorOf(t, inv, "refunded_amount") != 5000 ||
++		refundMinorOf(t, inv, "refundable_amount") != 0 {
++		t.Fatalf("full refund: %d %v", status, inv)
++	}
++
++	// Customer emailed and partners notified once per refund.
++	if got := len(f.mailer.Sent) - mailBefore; got != 2 {
++		t.Fatalf("refund emails = %d, want 2", got)
++	}
++	if len(f.sender.Deliveries) != 2 {
++		t.Fatalf("refund webhooks = %d, want 2", len(f.sender.Deliveries))
++	}
++
++	// Revenue report: gross paid, refunded separate, nothing owed.
++	status, report := f.do(t, "GET",
++		"/v1/reports/revenue?from=2026-01-01&to=2026-01-31", nil, "")
++	if status != http.StatusOK {
++		t.Fatalf("revenue: %d %v", status, report)
++	}
++	items := report["items"].([]any)
++	if len(items) != 1 {
++		t.Fatalf("revenue items = %v", items)
++	}
++	row := items[0].(map[string]any)
++	for field, want := range map[string]float64{
++		"charged": 5000, "paid": 5000, "refunded": 5000, "outstanding": 0,
++	} {
++		if got := refundMinorOf(t, row, field); got != want {
++			t.Fatalf("revenue %s = %v, want %v", field, got, want)
++		}
++	}
++}
++
++func TestRefundDeliveryFailureRetryDoesNotDoubleRefund(t *testing.T) {
++	f := newFixture(t)
++	invID := paidInvoice(t, f)
++	f.server.Billing.Mailer = &notify.FailingMailer{}
++
++	body := map[string]any{"amount": map[string]any{"minor": 1500, "currency": "EUR"}}
++	status, problem := f.do(t, "POST", "/v1/invoices/"+invID+"/refund", body, "refund-fail")
++	if status != http.StatusBadGateway || problem["code"] != "delivery_failed" {
++		t.Fatalf("delivery failure: %d %v", status, problem)
++	}
++	// Same-key retry replays the stored 502; the refund stands once.
++	status, problem = f.do(t, "POST", "/v1/invoices/"+invID+"/refund", body, "refund-fail")
++	if status != http.StatusBadGateway || problem["code"] != "delivery_failed" {
++		t.Fatalf("delivery failure retry: %d %v", status, problem)
++	}
++	status, inv := f.do(t, "GET", "/v1/invoices/"+invID, nil, "")
++	if status != http.StatusOK || refundMinorOf(t, inv, "refunded_amount") != 1500 {
++		t.Fatalf("refunded after retry: %d %v", status, inv)
++	}
++}
+diff --git a/internal/billing/billing.go b/internal/billing/billing.go
+index fb0faf8..93962f1 100644
+--- a/internal/billing/billing.go
++++ b/internal/billing/billing.go
+@@ -161,7 +161,10 @@ func (s *Service) Issue(tenantID, invoiceID string, dueInDays int) (*domain.Invo
+ 	return inv, nil
+ }
+ 
+-// Balance derives the outstanding balance from ledger entries.
++// Balance derives the outstanding balance (what the customer still
++// owes) from ledger entries. Refund entries compensate payments —
++// money returned to the customer — and are not charges, so they do
++// not add to the outstanding balance.
+ func (s *Service) Balance(tenantID, invoiceID string) (money.Money, error) {
+ 	inv, err := s.Store.InvoiceByID(tenantID, invoiceID)
+ 	if err != nil {
+@@ -169,6 +172,9 @@ func (s *Service) Balance(tenantID, invoiceID string) (money.Money, error) {
+ 	}
+ 	balance := money.Zero(inv.Currency)
+ 	for _, e := range s.Store.LedgerForInvoice(tenantID, invoiceID) {
++		if e.Kind == domain.LedgerRefund {
++			continue
++		}
+ 		var err error
+ 		balance, err = balance.Add(e.Amount)
+ 		if err != nil {
+@@ -197,6 +203,47 @@ func (s *Service) PaidTotal(tenantID, invoiceID string) (money.Money, error) {
+ 	return paid, nil
+ }
+ 
++// RefundedTotal derives how much has been refunded (positive
++// amount) by summing refund entries.
++func (s *Service) RefundedTotal(tenantID, invoiceID string) (money.Money, error) {
++	inv, err := s.Store.InvoiceByID(tenantID, invoiceID)
++	if err != nil {
++		return money.Money{}, err
++	}
++	refunded := money.Zero(inv.Currency)
++	for _, e := range s.Store.LedgerForInvoice(tenantID, invoiceID) {
++		if e.Kind == domain.LedgerRefund {
++			var err error
++			refunded, err = refunded.Add(e.Amount)
++			if err != nil {
++				return money.Money{}, err
++			}
++		}
++	}
++	return refunded, nil
++}
++
++// Refundable derives how much can still be refunded:
++// paid-minus-already-refunded from the ledger, never below zero.
++func (s *Service) Refundable(tenantID, invoiceID string) (money.Money, error) {
++	paid, err := s.PaidTotal(tenantID, invoiceID)
++	if err != nil {
++		return money.Money{}, err
++	}
++	refunded, err := s.RefundedTotal(tenantID, invoiceID)
++	if err != nil {
++		return money.Money{}, err
++	}
++	remaining, err := paid.Sub(refunded)
++	if err != nil {
++		return money.Money{}, err
++	}
++	if remaining.IsNegative() {
++		return money.Zero(remaining.Currency), nil
++	}
++	return remaining, nil
++}
++
+ // Pay records a payment. Overpayment is rejected; partial payments
+ // leave the invoice open.
+ func (s *Service) Pay(tenantID, invoiceID string, amount money.Money) (*domain.Invoice, error) {
+@@ -252,6 +299,92 @@ func (s *Service) Pay(tenantID, invoiceID string, amount money.Money) (*domain.I
+ 	return inv, nil
+ }
+ 
++// Refund returns part or all of a paid invoice to the customer as a
++// compensating ledger entry referencing the most recent payment.
++// Multiple partial refunds are allowed up to the amount actually
++// paid; the cap is re-checked atomically in storage so concurrent
++// refunds cannot over-refund. returnID optionally links the refund
++// to a received return for the same customer (and order, when the
++// invoice has one); linking does not change the return's lifecycle,
++// so several partial refunds can trace to the same return. The
++// customer email and the invoice.refunded webhook are delivered
++// inline; a delivery failure returns delivery_failed with the
++// refund already recorded, exactly like issue and pay.
++func (s *Service) Refund(tenantID, invoiceID string, amount money.Money, returnID string) (*domain.Invoice, error) {
++	inv, err := s.Store.InvoiceByID(tenantID, invoiceID)
++	if err != nil {
++		return nil, err
++	}
++	if inv.Status != domain.InvoicePaid {
++		return nil, platform.Conflict("invalid_state", "only paid invoices can be refunded")
++	}
++	if amount.Currency != inv.Currency {
++		return nil, platform.BadRequest("currency_mismatch", "refund currency differs from invoice")
++	}
++	if amount.Minor <= 0 {
++		return nil, platform.BadRequest("invalid_amount", "refund must be positive")
++	}
++	if returnID != "" {
++		ret, err := s.Store.ReturnByID(tenantID, returnID)
++		if err != nil {
++			return nil, err
++		}
++		if ret.Status != domain.ReturnReceived {
++			return nil, platform.Conflict("return_not_received",
++				"a refund can only be linked to a received return")
++		}
++		if ret.CustomerID != inv.CustomerID ||
++			(inv.OrderID != "" && ret.OrderID != inv.OrderID) {
++			return nil, platform.Conflict("return_mismatch",
++				"return does not belong to this invoice")
++		}
++	}
++	refundable, err := s.Refundable(tenantID, invoiceID)
++	if err != nil {
++		return nil, err
++	}
++	if amount.Minor > refundable.Minor {
++		return nil, platform.Conflict("refund_exceeds_paid",
++			"refund exceeds the amount still refundable")
++	}
++	reversesID := ""
++	for _, e := range s.Store.LedgerForInvoice(tenantID, invoiceID) {
++		if e.Kind == domain.LedgerPayment {
++			reversesID = e.ID // most recent payment, in append order
++		}
++	}
++	if err := s.Store.AppendRefundWithinPaid(&domain.LedgerEntry{
++		ID:         s.IDs.NewID("led"),
++		TenantID:   tenantID,
++		InvoiceID:  inv.ID,
++		Kind:       domain.LedgerRefund,
++		Amount:     amount,
++		ReversesID: reversesID,
++		ReturnID:   returnID,
++		CreatedAt:  s.Clock.Now(),
++	}); err != nil {
++		return nil, err
++	}
++	s.audit(tenantID, "invoice.refunded", inv.ID)
++	customer, err := s.Store.CustomerByID(tenantID, inv.CustomerID)
++	if err == nil && s.Mailer != nil {
++		if err := s.Mailer.Send(notify.RefundMail(customer.Email, inv.Number, amount.Format())); err != nil {
++			return inv, platform.NewProblem(502, "delivery_failed", "refund email failed")
++		}
++	}
++	data := map[string]any{
++		"invoice_id": inv.ID,
++		"amount":     amount,
++	}
++	if returnID != "" {
++		data["return_id"] = returnID
++	}
++	if err := s.emit(tenantID, "invoice.refunded", data); err != nil {
++		return inv, err
++	}
++	return inv, nil
++}
++
+ // Void cancels an open invoice with a compensating entry; the
+ // original charge stays in the ledger.
+ func (s *Service) Void(tenantID, invoiceID string) (*domain.Invoice, error) {
+diff --git a/internal/billing/refund_test.go b/internal/billing/refund_test.go
+new file mode 100644
+index 0000000..4a57d14
+--- /dev/null
++++ b/internal/billing/refund_test.go
+@@ -0,0 +1,259 @@
++package billing
++
++import (
++	"sync"
++	"testing"
++	"time"
++
++	"example.com/fleetdesk/internal/domain"
++	"example.com/fleetdesk/internal/money"
++	"example.com/fleetdesk/internal/notify"
++	"example.com/fleetdesk/internal/platform"
++	"example.com/fleetdesk/internal/storage"
++)
++
++type refundFixture struct {
++	svc    *Service
++	store  *storage.Store
++	mailer *notify.LogMailer
++	sender *notify.RecordingSender
++	invID  string
++}
++
++func eur(minor int64) money.Money { return money.Money{Minor: minor, Currency: "EUR"} }
++
++// newPaidInvoice builds a paid EUR 100.00 invoice for cust_1.
++func newPaidInvoice(t *testing.T) *refundFixture {
++	t.Helper()
++	clock := platform.NewFakeClock(time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC))
++	ids := &platform.SeqIDGen{}
++	store := storage.New()
++	mailer := &notify.LogMailer{}
++	sender := &notify.RecordingSender{}
++	svc := &Service{Store: store, Mailer: mailer, Webhooks: sender, Clock: clock, IDs: ids}
++	store.CreateCustomer(&domain.Customer{
++		ID: "cust_1", TenantID: "ten_1", Name: "Buyer", Email: "buyer@example.com",
++	})
++	store.CreateWebhookSubscription(&domain.WebhookSubscription{
++		ID: "whk_1", TenantID: "ten_1", URL: "https://partner.example/hook",
++		Events: []string{"invoice.refunded"},
++	})
++	inv, err := svc.CreateDraft("ten_1", "cust_1", "ord_1",
++		[]domain.OrderLine{{ProductID: "prod_1", Quantity: 1, UnitPrice: eur(10000)}},
++		eur(0), 0)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if _, err := svc.Issue("ten_1", inv.ID, 14); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := svc.Pay("ten_1", inv.ID, eur(10000)); err != nil {
++		t.Fatal(err)
++	}
++	return &refundFixture{svc: svc, store: store, mailer: mailer, sender: sender, invID: inv.ID}
++}
++
++func problemCode(t *testing.T, err error) string {
++	t.Helper()
++	if err == nil {
++		t.Fatal("expected error, got nil")
++	}
++	return platform.AsProblem(err).Code
++}
++
++func TestPartialRefundsUpToPaid(t *testing.T) {
++	f := newPaidInvoice(t)
++	mailBefore := len(f.mailer.Sent)
++
++	if _, err := f.svc.Refund("ten_1", f.invID, eur(3000), ""); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := f.svc.Refund("ten_1", f.invID, eur(2500), ""); err != nil {
++		t.Fatal(err)
++	}
++	refunded, err := f.svc.RefundedTotal("ten_1", f.invID)
++	if err != nil || refunded != eur(5500) {
++		t.Fatalf("refunded = %v, %v", refunded, err)
++	}
++	refundable, err := f.svc.Refundable("ten_1", f.invID)
++	if err != nil || refundable != eur(4500) {
++		t.Fatalf("refundable = %v, %v", refundable, err)
++	}
++	// Outstanding balance is untouched by refunds.
++	balance, err := f.svc.Balance("ten_1", f.invID)
++	if err != nil || balance != eur(0) {
++		t.Fatalf("balance = %v, %v", balance, err)
++	}
++	// Over-refunding the remainder is rejected and records nothing.
++	if _, err := f.svc.Refund("ten_1", f.invID, eur(4501), ""); problemCode(t, err) != "refund_exceeds_paid" {
++		t.Fatalf("over-refund code = %v", err)
++	}
++	if _, err := f.svc.Refund("ten_1", f.invID, eur(4500), ""); err != nil {
++		t.Fatal(err)
++	}
++	if refundable, _ := f.svc.Refundable("ten_1", f.invID); refundable != eur(0) {
++		t.Fatalf("refundable after full refund = %v", refundable)
++	}
++	if _, err := f.svc.Refund("ten_1", f.invID, eur(1), ""); problemCode(t, err) != "refund_exceeds_paid" {
++		t.Fatalf("refund past full code = %v", err)
++	}
++
++	// One email and one webhook per successful refund.
++	if got := len(f.mailer.Sent) - mailBefore; got != 3 {
++		t.Fatalf("refund emails = %d, want 3", got)
++	}
++	if len(f.sender.Deliveries) != 3 {
++		t.Fatalf("refund webhooks = %d, want 3", len(f.sender.Deliveries))
++	}
++	for _, d := range f.sender.Deliveries {
++		if d.Event.Type != "invoice.refunded" || d.Event.Data["invoice_id"] != f.invID {
++			t.Fatalf("webhook event = %+v", d.Event)
++		}
++	}
++	// Ledger: charge, payment, three compensating refunds that
++	// reference the payment entry.
++	entries := f.store.LedgerForInvoice("ten_1", f.invID)
++	if len(entries) != 5 {
++		t.Fatalf("ledger entries = %d, want 5", len(entries))
++	}
++	paymentID := entries[1].ID
++	for _, e := range entries[2:] {
++		if e.Kind != domain.LedgerRefund || e.ReversesID != paymentID {
++			t.Fatalf("refund entry = %+v", e)
++		}
++	}
++}
++
++func TestRefundRejections(t *testing.T) {
++	f := newPaidInvoice(t)
++
++	if _, err := f.svc.Refund("ten_1", f.invID, eur(0), ""); problemCode(t, err) != "invalid_amount" {
++		t.Fatalf("zero refund code = %v", err)
++	}
++	if _, err := f.svc.Refund("ten_1", f.invID, eur(-100), ""); problemCode(t, err) != "invalid_amount" {
++		t.Fatalf("negative refund code = %v", err)
++	}
++	usd := money.Money{Minor: 100, Currency: "USD"}
++	if _, err := f.svc.Refund("ten_1", f.invID, usd, ""); problemCode(t, err) != "currency_mismatch" {
++		t.Fatalf("currency code = %v", err)
++	}
++	// Another tenant's invoice is indistinguishable from missing.
++	if _, err := f.svc.Refund("ten_2", f.invID, eur(100), ""); problemCode(t, err) != "not_found" {
++		t.Fatalf("cross-tenant code = %v", err)
++	}
++
++	// Unpaid invoices cannot be refunded.
++	draft, err := f.svc.CreateDraft("ten_1", "cust_1", "",
++		[]domain.OrderLine{{ProductID: "prod_1", Quantity: 1, UnitPrice: eur(500)}},
++		eur(0), 0)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if _, err := f.svc.Refund("ten_1", draft.ID, eur(100), ""); problemCode(t, err) != "invalid_state" {
++		t.Fatalf("draft refund code = %v", err)
++	}
++	if _, err := f.svc.Issue("ten_1", draft.ID, 14); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := f.svc.Pay("ten_1", draft.ID, eur(200)); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := f.svc.Refund("ten_1", draft.ID, eur(100), ""); problemCode(t, err) != "invalid_state" {
++		t.Fatalf("partially-paid refund code = %v", err)
++	}
++}
++
++func TestRefundLinkedToReceivedReturn(t *testing.T) {
++	f := newPaidInvoice(t)
++	f.store.CreateReturn(&domain.Return{
++		ID: "ret_1", TenantID: "ten_1", OrderID: "ord_1", CustomerID: "cust_1",
++		Status: domain.ReturnReceived,
++	})
++	f.store.CreateReturn(&domain.Return{
++		ID: "ret_2", TenantID: "ten_1", OrderID: "ord_1", CustomerID: "cust_1",
++		Status: domain.ReturnApproved,
++	})
++	f.store.CreateReturn(&domain.Return{
++		ID: "ret_3", TenantID: "ten_1", OrderID: "ord_other", CustomerID: "cust_1",
++		Status: domain.ReturnReceived,
++	})
++	f.store.CreateReturn(&domain.Return{
++		ID: "ret_4", TenantID: "ten_2", OrderID: "ord_1", CustomerID: "cust_1",
++		Status: domain.ReturnReceived,
++	})
++
++	if _, err := f.svc.Refund("ten_1", f.invID, eur(1000), "ret_2"); problemCode(t, err) != "return_not_received" {
++		t.Fatalf("approved return code = %v", err)
++	}
++	if _, err := f.svc.Refund("ten_1", f.invID, eur(1000), "ret_3"); problemCode(t, err) != "return_mismatch" {
++		t.Fatalf("other-order return code = %v", err)
++	}
++	if _, err := f.svc.Refund("ten_1", f.invID, eur(1000), "ret_4"); problemCode(t, err) != "not_found" {
++		t.Fatalf("cross-tenant return code = %v", err)
++	}
++	if _, err := f.svc.Refund("ten_1", f.invID, eur(1000), "ret_missing"); problemCode(t, err) != "not_found" {
++		t.Fatalf("missing return code = %v", err)
++	}
++
++	// Two partial refunds can trace to the same received return.
++	if _, err := f.svc.Refund("ten_1", f.invID, eur(1000), "ret_1"); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := f.svc.Refund("ten_1", f.invID, eur(500), "ret_1"); err != nil {
++		t.Fatal(err)
++	}
++	linked := 0
++	for _, e := range f.store.LedgerForInvoice("ten_1", f.invID) {
++		if e.Kind == domain.LedgerRefund && e.ReturnID == "ret_1" {
++			linked++
++		}
++	}
++	if linked != 2 {
++		t.Fatalf("linked refund entries = %d, want 2", linked)
++	}
++	last := f.sender.Deliveries[len(f.sender.Deliveries)-1]
++	if last.Event.Data["return_id"] != "ret_1" {
++		t.Fatalf("webhook return_id = %v", last.Event.Data["return_id"])
++	}
++}
++
++func TestRefundDeliveryFailureStands(t *testing.T) {
++	f := newPaidInvoice(t)
++	f.svc.Mailer = &notify.FailingMailer{}
++	_, err := f.svc.Refund("ten_1", f.invID, eur(1000), "")
++	if problemCode(t, err) != "delivery_failed" {
++		t.Fatalf("delivery failure code = %v", err)
++	}
++	// The refund is recorded even though notification failed.
++	if refunded, _ := f.svc.RefundedTotal("ten_1", f.invID); refunded != eur(1000) {
++		t.Fatalf("refunded after delivery failure = %v", refunded)
++	}
++}
++
++func TestConcurrentRefundsCannotOverRefund(t *testing.T) {
++	f := newPaidInvoice(t)
++	var wg sync.WaitGroup
++	errs := make([]error, 2)
++	for i := range errs {
++		wg.Add(1)
++		go func(i int) {
++			defer wg.Done()
++			_, errs[i] = f.svc.Refund("ten_1", f.invID, eur(7000), "")
++		}(i)
++	}
++	wg.Wait()
++	succeeded := 0
++	for _, err := range errs {
++		if err == nil {
++			succeeded++
++		} else if platform.AsProblem(err).Code != "refund_exceeds_paid" {
++			t.Fatalf("concurrent refund error = %v", err)
++		}
++	}
++	if succeeded != 1 {
++		t.Fatalf("concurrent refunds succeeded = %d, want 1", succeeded)
++	}
++	if refunded, _ := f.svc.RefundedTotal("ten_1", f.invID); refunded != eur(7000) {
++		t.Fatalf("refunded = %v, want 7000", refunded)
++	}
++}
+diff --git a/internal/domain/domain.go b/internal/domain/domain.go
+index 82fb8e9..3164dfd 100644
+--- a/internal/domain/domain.go
++++ b/internal/domain/domain.go
+@@ -379,13 +379,19 @@ const (
+ 
+ // LedgerEntry is one append-only billing entry. Balances are derived.
+ type LedgerEntry struct {
+-	ID         string      `json:"id"`
+-	TenantID   string      `json:"tenant_id"`
+-	InvoiceID  string      `json:"invoice_id"`
+-	Kind       LedgerKind  `json:"kind"`
+-	Amount     money.Money `json:"amount"` // signed: charge +, payment -
++	ID        string     `json:"id"`
++	TenantID  string     `json:"tenant_id"`
++	InvoiceID string     `json:"invoice_id"`
++	Kind      LedgerKind `json:"kind"`
++	// Signed by kind: charge +, payment -, refund + (money returned
++	// to the customer, compensating a payment; a refund is not a
++	// new charge and does not add to the outstanding balance).
++	Amount     money.Money `json:"amount"`
+ 	ReversesID string      `json:"reverses_id,omitempty"`
+-	CreatedAt  time.Time   `json:"created_at"`
++	// ReturnID optionally links a refund entry to the received
++	// return that prompted it, so support can trace the refund.
++	ReturnID  string    `json:"return_id,omitempty"`
++	CreatedAt time.Time `json:"created_at"`
+ }
+ 
+ // Invoice bills a customer, usually for an order plus shipping.
+diff --git a/internal/notify/notify.go b/internal/notify/notify.go
+index 7aab2a4..8d255c4 100644
+--- a/internal/notify/notify.go
++++ b/internal/notify/notify.go
+@@ -196,6 +196,16 @@ func ReceiptMail(to, invoiceNumber, total string) Mail {
+ 	}
+ }
+ 
++// RefundMail renders the refund notification email. Amounts are
++// pre-formatted exact strings from the money package.
++func RefundMail(to, invoiceNumber, amount string) Mail {
++	return Mail{
++		To:      to,
++		Subject: "Refund for invoice " + invoiceNumber,
++		Body:    "We refunded " + amount + " for invoice " + invoiceNumber + ".",
++	}
++}
++
+ // ReturnMail renders the return-approved email.
+ func ReturnMail(to, orderNumber string) Mail {
+ 	return Mail{
+diff --git a/internal/reports/reports.go b/internal/reports/reports.go
+index 35f303b..b54da91 100644
+--- a/internal/reports/reports.go
++++ b/internal/reports/reports.go
+@@ -30,11 +30,17 @@ type CurrencyRevenue struct {
+ 	InvoiceCount int         `json:"invoice_count"`
+ 	Charged      money.Money `json:"charged"`
+ 	Paid         money.Money `json:"paid"`
++	Refunded     money.Money `json:"refunded"`
+ 	Outstanding  money.Money `json:"outstanding"`
+ }
+ 
+ // Revenue sums ledger entries for invoices issued in [from, to],
+ // grouped by currency. Currencies are never converted or combined.
++// Paid is gross; refunds are reported separately in Refunded under
++// the same issued-invoice cohort (a refund recorded after the
++// period still belongs to its invoice's cohort, like a late
++// payment) and never add to Outstanding, which is what customers
++// still owe.
+ func (s *Service) Revenue(tenantID string, from, to time.Time) ([]CurrencyRevenue, error) {
+ 	if to.Before(from) {
+ 		return nil, platform.BadRequest("invalid_range", "to is before from")
+@@ -47,6 +53,7 @@ func (s *Service) Revenue(tenantID string, from, to time.Time) ([]CurrencyRevenu
+ 				Currency:    currency,
+ 				Charged:     money.Zero(currency),
+ 				Paid:        money.Zero(currency),
++				Refunded:    money.Zero(currency),
+ 				Outstanding: money.Zero(currency),
+ 			}
+ 			byCurrency[currency] = r
+@@ -61,15 +68,19 @@ func (s *Service) Revenue(tenantID string, from, to time.Time) ([]CurrencyRevenu
+ 		r.InvoiceCount++
+ 		for _, e := range s.Store.LedgerForInvoice(tenantID, inv.ID) {
+ 			var err error
+-			r.Outstanding, err = r.Outstanding.Add(e.Amount)
+-			if err != nil {
+-				return nil, err
++			if e.Kind != domain.LedgerRefund {
++				r.Outstanding, err = r.Outstanding.Add(e.Amount)
++				if err != nil {
++					return nil, err
++				}
+ 			}
+ 			switch e.Kind {
+ 			case domain.LedgerCharge:
+ 				r.Charged, err = r.Charged.Add(e.Amount)
+ 			case domain.LedgerPayment:
+ 				r.Paid, err = r.Paid.Sub(e.Amount)
++			case domain.LedgerRefund:
++				r.Refunded, err = r.Refunded.Add(e.Amount)
+ 			}
+ 			if err != nil {
+ 				return nil, err
+@@ -117,6 +128,7 @@ func (s *Service) StockValuation(tenantID string) ([]CurrencyRevenue, error) {
+ 					Currency:    product.Price.Currency,
+ 					Charged:     money.Zero(product.Price.Currency),
+ 					Paid:        money.Zero(product.Price.Currency),
++					Refunded:    money.Zero(product.Price.Currency),
+ 					Outstanding: money.Zero(product.Price.Currency),
+ 				}
+ 				byCurrency[product.Price.Currency] = r
+diff --git a/internal/storage/storage.go b/internal/storage/storage.go
+index 00cfe3c..669581d 100644
+--- a/internal/storage/storage.go
++++ b/internal/storage/storage.go
+@@ -216,6 +216,34 @@ func (s *Store) AppendLedger(e *domain.LedgerEntry) {
+ 	s.ledger = append(s.ledger, &cp)
+ }
+ 
++// AppendRefundWithinPaid atomically appends a refund entry only if
++// it does not exceed paid-minus-already-refunded derived from the
++// ledger under the store lock. Two concurrent refunds therefore
++// cannot both pass the cap check and over-refund the invoice.
++func (s *Store) AppendRefundWithinPaid(e *domain.LedgerEntry) error {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	var paid, refunded int64
++	for _, entry := range s.ledger {
++		if entry.TenantID != e.TenantID || entry.InvoiceID != e.InvoiceID {
++			continue
++		}
++		switch entry.Kind {
++		case domain.LedgerPayment:
++			paid -= entry.Amount.Minor // payments are negative entries
++		case domain.LedgerRefund:
++			refunded += entry.Amount.Minor
++		}
++	}
++	if e.Amount.Minor > paid-refunded {
++		return platform.Conflict("refund_exceeds_paid",
++			"refund exceeds the amount still refundable")
++	}
++	cp := *e
++	s.ledger = append(s.ledger, &cp)
++	return nil
++}
++
+ func (s *Store) LedgerForInvoice(tenantID, invoiceID string) []*domain.LedgerEntry {
+ 	s.mu.Lock()
+ 	defer s.mu.Unlock()

@@ -1,0 +1,26 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "/home/hatch/workspace/trace-benchmark-v2/bin/trace -C /home/hatch/workspace/trace-benchmark-v2/arm-b hook post-edit --harness claude",
+            "type": "command"
+          }
+        ],
+        "matcher": "Edit|Write|MultiEdit"
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "/home/hatch/workspace/trace-benchmark-v2/bin/trace -C /home/hatch/workspace/trace-benchmark-v2/arm-b hook pre-edit --harness claude",
+            "type": "command"
+          }
+        ],
+        "matcher": "Edit|Write|MultiEdit"
+      }
+    ]
+  }
+}

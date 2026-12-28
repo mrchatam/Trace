@@ -1,0 +1,22 @@
+---
+globs: internal/**,cmd/**
+alwaysApply: false
+---
+
+## C12 — Injected UTC clock, no wall-clock reads in domain code
+
+Domain and service code reads time only from the injected platform.Clock and works in UTC. Never call time.Now() outside platform.SystemClock, never use local timezones for expiries, due dates, discount windows or reports; tests advance a FakeClock. Scheduling-style features still read the injected clock, not the wall clock.
+
+Why: Deterministic time makes expiry, overdue and reporting logic testable and identical across regions.
+
+## C16 — State changes only through domain transition functions
+
+Order, shipment and return status changes go through the domain Transition* functions and their transition tables. Never assign a status field directly outside initial creation, never add a transition by special-casing a service or handler, and never bypass an illegal-transition conflict to make a feature work.
+
+Why: One transition table is the only place lifecycle legality lives; direct assignments silently invent states nobody tested.
+
+## C18 — Weights and dimensions are integer grams and millimetres
+
+Parcel weights are whole grams and dimensions whole millimetres, end to end including APIs, imports and carrier calls. Never use float kilograms/centimetres, never round a measurement silently at a boundary, and volumetric/billable weight is integer arithmetic with the carrier divisor, rounding up to the next gram.
+
+Why: Carrier billing disputes are won with exact integer measurements; float kg conversions drift by grams that multiply across thousands of parcels.

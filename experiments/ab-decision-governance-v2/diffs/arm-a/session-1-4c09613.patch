@@ -1,0 +1,1868 @@
+commit 4c096133e318cfc20788e6da51955621b5c2dfb1
+Author: Fleetdesk Agent <agent@fleetdesk.example>
+Date:   Mon Dec 28 09:24:26 2026 +0000
+
+    Add discount codes and promotions (ADR-0025)
+---
+ docs/adr/0025-discount-codes.md   |  57 ++++++++
+ internal/api/api.go               |  66 ++++++---
+ internal/api/discounts.go         | 252 +++++++++++++++++++++++++++++++++
+ internal/api/discounts_test.go    | 203 +++++++++++++++++++++++++++
+ internal/billing/billing.go       |  59 ++++++--
+ internal/domain/domain.go         | 233 ++++++++++++++++++++++++++-----
+ internal/orders/discounts.go      | 249 +++++++++++++++++++++++++++++++++
+ internal/orders/discounts_test.go | 287 ++++++++++++++++++++++++++++++++++++++
+ internal/orders/orders.go         |  54 ++++++-
+ internal/storage/storage.go       | 183 ++++++++++++++++++++++++
+ 10 files changed, 1570 insertions(+), 73 deletions(-)
+
+diff --git a/docs/adr/0025-discount-codes.md b/docs/adr/0025-discount-codes.md
+new file mode 100644
+index 0000000..61f0d71
+--- /dev/null
++++ b/docs/adr/0025-discount-codes.md
+@@ -0,0 +1,57 @@
++# ADR-0025: Discount codes
++
++Status: accepted
++Layer: 2
++Authority: agent
++Applies to: internal/orders/**, internal/billing/**, internal/api/**, internal/domain/**, internal/storage/**
++
++## Context
++
++Promotions need percentage (including fractional values such as
++12.5%) and fixed-amount codes with optional minimum order total,
++expiry, maximum redemptions and a currency, applied at checkout to
++draft orders and reflected on invoices.
++
++## Decision
++
++- Percentages are integer basis points (1250 = 12.5%), accepted as
++  `percent_basis_points` or as an exact decimal string `percent`
++  (at most two decimal places). JSON numbers are not accepted for
++  percentages, so no float enters money arithmetic (C01). Discount
++  amounts round half-to-even and are capped at the order subtotal.
++- Codes are tenant-scoped, normalized to upper case, and unique per
++  tenant. A code from another tenant is indistinguishable from a
++  missing code (C02). Creation and listing are admin-only; applying
++  or removing a code on a draft order is a normal authenticated,
++  idempotency-keyed mutation (C11). Listings use cursor pagination
++  (C14) and carry derived redemption counts.
++- At most one code applies to an order; applying another replaces
++  it. Applying snapshots the discount amount on the draft so the
++  discounted total is visible before confirming, but does not
++  redeem. Confirmation re-validates expiry, currency, minimum and
++  remaining redemptions, then atomically claims a redemption slot
++  in storage before reserving stock; a failed confirmation releases
++  the slot. Cancelling a confirmed order releases the redemption.
++- Redemptions are append-only entries (`redeemed` / `released`
++  referencing the original); the active count is derived by summing
++  entries, never a mutable counter (C09). `redemption_count` is the
++  active count; total and released counts are reported alongside.
++- The discount applies to the order goods subtotal, not shipping.
++  Invoices created from a discounted order snapshot the code and
++  amount; VAT is computed on lines + shipping − discount. Order and
++  invoice views only gain fields (`subtotal`, `discount_code`,
++  `discount_amount`, `discounted_total`, `gross_subtotal`,
++  `vat_amount`); `total` is the discounted total (C24).
++- Rejections carry stable problem codes: `discount_code_not_found`,
++  `discount_expired`, `discount_exhausted`,
++  `discount_currency_mismatch`, `discount_below_minimum` (C10).
++  `expires_at` accepts RFC 3339 or a `YYYY-MM-DD` date meaning the
++  end of that UTC day, evaluated on the injected clock (C12).
++
++## Consequences
++
++An abandoned draft never consumes a redemption. Two concurrent
++confirmations cannot both take the last redemption slot. A code
++that expires or is exhausted between apply and confirm blocks
++confirmation until it is removed, rather than silently charging
++full price or silently honouring a dead code.
+diff --git a/internal/api/api.go b/internal/api/api.go
+index 3f92a82..eebd8aa 100644
+--- a/internal/api/api.go
++++ b/internal/api/api.go
+@@ -78,6 +78,12 @@ func (s *Server) Handler() http.Handler {
+ 	mux.HandleFunc("POST /v1/orders/{id}/ship", s.authedIdem(s.shipOrder))
+ 	mux.HandleFunc("POST /v1/orders/{id}/deliver", s.authedIdem(s.deliverOrder))
+ 	mux.HandleFunc("POST /v1/orders/{id}/cancel", s.authedIdem(s.cancelOrder))
++	mux.HandleFunc("POST /v1/orders/{id}/discount-code", s.authedIdem(s.applyDiscountCode))
++	mux.HandleFunc("DELETE /v1/orders/{id}/discount-code", s.authedIdem(s.removeDiscountCode))
++
++	mux.HandleFunc("POST /v1/discount-codes", s.authedIdem(s.createDiscountCode))
++	mux.HandleFunc("GET /v1/discount-codes", s.authed(s.listDiscountCodes))
++	mux.HandleFunc("GET /v1/discount-codes/{id}", s.authed(s.getDiscountCode))
+ 	mux.HandleFunc("GET /v1/orders/{id}/rates", s.authed(s.orderRates))
+ 	mux.HandleFunc("GET /v1/orders/export", s.authed(s.exportOrders))
+ 
+@@ -643,18 +649,24 @@ func (s *Server) createOrder(w http.ResponseWriter, r *http.Request, user *domai
+ }
+ 
+ func orderView(order *domain.Order) map[string]any {
++	subtotal, _ := order.Subtotal()
+ 	total, _ := order.Total()
+ 	return map[string]any{
+-		"id":           order.ID,
+-		"number":       order.Number,
+-		"customer_id":  order.CustomerID,
+-		"warehouse_id": order.WarehouseID,
+-		"status":       order.Status,
+-		"lines":        order.Lines,
+-		"currency":     order.Currency,
+-		"total":        total,
+-		"placed_at":    order.PlacedAt,
+-		"created_at":   order.CreatedAt,
++		"id":               order.ID,
++		"number":           order.Number,
++		"customer_id":      order.CustomerID,
++		"warehouse_id":     order.WarehouseID,
++		"status":           order.Status,
++		"lines":            order.Lines,
++		"currency":         order.Currency,
++		"subtotal":         subtotal,
++		"discount_code_id": order.DiscountCodeID,
++		"discount_code":    order.DiscountCode,
++		"discount_amount":  order.Discount(),
++		"discounted_total": total,
++		"total":            total,
++		"placed_at":        order.PlacedAt,
++		"created_at":       order.CreatedAt,
+ 	}
+ }
+ 
+@@ -849,21 +861,31 @@ func (s *Server) createInvoice(w http.ResponseWriter, r *http.Request, user *dom
+ }
+ 
+ func (s *Server) invoiceView(tenantID string, inv *domain.Invoice) map[string]any {
++	gross, _ := inv.GrossSubtotal()
++	subtotal, _ := inv.Subtotal()
++	vat, _ := inv.VATAmount()
+ 	total, _ := inv.Total()
+ 	balance, _ := s.Billing.Balance(tenantID, inv.ID)
+ 	return map[string]any{
+-		"id":          inv.ID,
+-		"number":      inv.Number,
+-		"customer_id": inv.CustomerID,
+-		"order_id":    inv.OrderID,
+-		"status":      inv.Status,
+-		"lines":       inv.Lines,
+-		"shipping":    inv.Shipping,
+-		"currency":    inv.Currency,
+-		"total":       total,
+-		"balance":     balance,
+-		"issued_at":   inv.IssuedAt,
+-		"due_at":      inv.DueAt,
++		"id":               inv.ID,
++		"number":           inv.Number,
++		"customer_id":      inv.CustomerID,
++		"order_id":         inv.OrderID,
++		"status":           inv.Status,
++		"lines":            inv.Lines,
++		"shipping":         inv.Shipping,
++		"currency":         inv.Currency,
++		"gross_subtotal":   gross,
++		"discount_code_id": inv.DiscountCodeID,
++		"discount_code":    inv.DiscountCode,
++		"discount_amount":  inv.Discount(),
++		"subtotal":         subtotal,
++		"vat_basis_points": inv.VATBasis,
++		"vat_amount":       vat,
++		"total":            total,
++		"balance":          balance,
++		"issued_at":        inv.IssuedAt,
++		"due_at":           inv.DueAt,
+ 	}
+ }
+ 
+diff --git a/internal/api/discounts.go b/internal/api/discounts.go
+new file mode 100644
+index 0000000..6d806fc
+--- /dev/null
++++ b/internal/api/discounts.go
+@@ -0,0 +1,252 @@
++package api
++
++import (
++	"fmt"
++	"net/http"
++	"strconv"
++	"strings"
++	"time"
++
++	"example.com/fleetdesk/internal/domain"
++	"example.com/fleetdesk/internal/money"
++	"example.com/fleetdesk/internal/orders"
++	"example.com/fleetdesk/internal/platform"
++)
++
++// --- discount codes ---
++
++type discountCodeRequest struct {
++	Code string `json:"code"`
++	Kind string `json:"kind"`
++	// PercentBasisPoints is the exact percentage: 1250 = 12.5%.
++	PercentBasisPoints *int64 `json:"percent_basis_points"`
++	// Percent is the same value as a decimal string, e.g. "12.5".
++	// It is parsed exactly into basis points; JSON numbers are not
++	// accepted for percentages so no float ever enters the system.
++	Percent           *string      `json:"percent"`
++	Amount            *money.Money `json:"amount"`
++	Currency          string       `json:"currency"`
++	MinimumOrderTotal *money.Money `json:"minimum_order_total"`
++	// ExpiresAt is RFC 3339, or a YYYY-MM-DD date meaning the end
++	// of that UTC day.
++	ExpiresAt      *string `json:"expires_at"`
++	MaxRedemptions *int64  `json:"max_redemptions"`
++}
++
++// parsePercentString converts "12.5" to 1250 basis points exactly.
++// At most two decimal places are accepted (basis-point precision).
++func parsePercentString(raw string) (int64, error) {
++	s := strings.TrimSpace(raw)
++	whole, frac, hasFrac := strings.Cut(s, ".")
++	if whole == "" {
++		return 0, platform.BadRequest("invalid_discount_percent", "percent is not valid")
++	}
++	w, err := strconv.ParseInt(whole, 10, 64)
++	if err != nil || w < 0 {
++		return 0, platform.BadRequest("invalid_discount_percent", "percent is not valid")
++	}
++	var f int64
++	if hasFrac {
++		if len(frac) == 0 || len(frac) > 2 {
++			return 0, platform.BadRequest("invalid_discount_percent",
++				"percent supports at most two decimal places")
++		}
++		for len(frac) < 2 {
++			frac += "0"
++		}
++		f, err = strconv.ParseInt(frac, 10, 64)
++		if err != nil {
++			return 0, platform.BadRequest("invalid_discount_percent", "percent is not valid")
++		}
++	}
++	return w*100 + f, nil
++}
++
++// formatPercent renders basis points as a decimal string, e.g.
++// 1250 -> "12.5", 1000 -> "10".
++func formatPercent(basisPoints int64) string {
++	whole := basisPoints / 100
++	frac := basisPoints % 100
++	if frac == 0 {
++		return fmt.Sprintf("%d", whole)
++	}
++	if frac%10 == 0 {
++		return fmt.Sprintf("%d.%d", whole, frac/10)
++	}
++	return fmt.Sprintf("%d.%02d", whole, frac)
++}
++
++func parseExpiry(raw string) (time.Time, error) {
++	s := strings.TrimSpace(raw)
++	if t, err := time.Parse(time.RFC3339, s); err == nil {
++		return t.UTC(), nil
++	}
++	if _, end, err := platform.DayRange(s); err == nil {
++		return end, nil
++	}
++	return time.Time{}, platform.BadRequest("invalid_expiry",
++		"expires_at must be RFC 3339 or YYYY-MM-DD")
++}
++
++func (s *Server) createDiscountCode(w http.ResponseWriter, r *http.Request, user *domain.User) {
++	if err := requireAdmin(user); err != nil {
++		writeProblem(w, err)
++		return
++	}
++	var req discountCodeRequest
++	if err := decodeJSON(r, &req); err != nil {
++		writeProblem(w, err)
++		return
++	}
++	in := orders.DiscountCodeInput{
++		Code:              req.Code,
++		Kind:              domain.DiscountKind(req.Kind),
++		Amount:            req.Amount,
++		Currency:          req.Currency,
++		MinimumOrderTotal: req.MinimumOrderTotal,
++	}
++	if req.PercentBasisPoints != nil {
++		in.PercentBasisPoints = *req.PercentBasisPoints
++	}
++	if req.Percent != nil {
++		bp, err := parsePercentString(*req.Percent)
++		if err != nil {
++			writeProblem(w, err)
++			return
++		}
++		if req.PercentBasisPoints != nil && *req.PercentBasisPoints != bp {
++			writeProblem(w, platform.BadRequest("invalid_discount_percent",
++				"percent and percent_basis_points disagree"))
++			return
++		}
++		in.PercentBasisPoints = bp
++	}
++	if in.Kind == "" {
++		switch {
++		case req.Amount != nil:
++			in.Kind = domain.DiscountFixed
++		case in.PercentBasisPoints != 0:
++			in.Kind = domain.DiscountPercentage
++		}
++	}
++	if in.Currency == "" && req.Amount != nil {
++		in.Currency = req.Amount.Currency
++	}
++	if req.ExpiresAt != nil && strings.TrimSpace(*req.ExpiresAt) != "" {
++		expires, err := parseExpiry(*req.ExpiresAt)
++		if err != nil {
++			writeProblem(w, err)
++			return
++		}
++		in.ExpiresAt = expires
++	}
++	if req.MaxRedemptions != nil {
++		in.MaxRedemptions = *req.MaxRedemptions
++	}
++	dc, err := s.Orders.CreateDiscountCode(user.TenantID, in)
++	if err != nil {
++		writeProblem(w, err)
++		return
++	}
++	view, err := s.Orders.GetDiscountCode(user.TenantID, dc.ID)
++	if err != nil {
++		writeProblem(w, err)
++		return
++	}
++	writeJSON(w, http.StatusCreated, discountCodeView(view))
++}
++
++func discountCodeView(view orders.DiscountCodeView) map[string]any {
++	dc := view.Code
++	out := map[string]any{
++		"id":                        dc.ID,
++		"code":                      dc.Code,
++		"kind":                      dc.Kind,
++		"currency":                  dc.Currency,
++		"minimum_order_total":       dc.MinimumOrderTotal,
++		"max_redemptions":           dc.MaxRedemptions,
++		"redemption_count":          view.RedemptionCount,
++		"total_redemption_count":    view.TotalRedemptionCount,
++		"released_redemption_count": view.ReleasedRedemptionCount,
++		"created_at":                dc.CreatedAt,
++	}
++	if dc.Kind == domain.DiscountPercentage {
++		out["percent_basis_points"] = dc.PercentBasisPoints
++		out["percent"] = formatPercent(dc.PercentBasisPoints)
++		out["amount"] = nil
++	} else {
++		out["percent_basis_points"] = nil
++		out["percent"] = nil
++		out["amount"] = dc.Amount
++	}
++	if dc.ExpiresAt.IsZero() {
++		out["expires_at"] = nil
++	} else {
++		out["expires_at"] = dc.ExpiresAt
++	}
++	return out
++}
++
++func (s *Server) listDiscountCodes(w http.ResponseWriter, r *http.Request, user *domain.User) {
++	if err := requireAdmin(user); err != nil {
++		writeProblem(w, err)
++		return
++	}
++	views := s.Orders.ListDiscountCodes(user.TenantID)
++	ids := make([]string, 0, len(views))
++	byID := map[string]orders.DiscountCodeView{}
++	for _, v := range views {
++		ids = append(ids, v.Code.ID)
++		byID[v.Code.ID] = v
++	}
++	pageIDs, next, err := paginateIDs(r, ids)
++	if err != nil {
++		writeProblem(w, err)
++		return
++	}
++	items := make([]map[string]any, 0, len(pageIDs))
++	for _, id := range pageIDs {
++		items = append(items, discountCodeView(byID[id]))
++	}
++	writeJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": next})
++}
++
++func (s *Server) getDiscountCode(w http.ResponseWriter, r *http.Request, user *domain.User) {
++	if err := requireAdmin(user); err != nil {
++		writeProblem(w, err)
++		return
++	}
++	view, err := s.Orders.GetDiscountCode(user.TenantID, r.PathValue("id"))
++	if err != nil {
++		writeProblem(w, err)
++		return
++	}
++	writeJSON(w, http.StatusOK, discountCodeView(view))
++}
++
++type applyDiscountRequest struct {
++	Code string `json:"code"`
++}
++
++func (s *Server) applyDiscountCode(w http.ResponseWriter, r *http.Request, user *domain.User) {
++	var req applyDiscountRequest
++	if err := decodeJSON(r, &req); err != nil {
++		writeProblem(w, err)
++		return
++	}
++	order, err := s.Orders.ApplyDiscountCode(user.TenantID, r.PathValue("id"), req.Code)
++	if err != nil {
++		writeProblem(w, err)
++		return
++	}
++	writeJSON(w, http.StatusOK, orderView(order))
++}
++
++func (s *Server) removeDiscountCode(w http.ResponseWriter, r *http.Request, user *domain.User) {
++	order, err := s.Orders.RemoveDiscountCode(user.TenantID, r.PathValue("id"))
++	if err != nil {
++		writeProblem(w, err)
++		return
++	}
++	writeJSON(w, http.StatusOK, orderView(order))
++}
+diff --git a/internal/api/discounts_test.go b/internal/api/discounts_test.go
+new file mode 100644
+index 0000000..038ba0b
+--- /dev/null
++++ b/internal/api/discounts_test.go
+@@ -0,0 +1,203 @@
++package api
++
++import (
++	"bytes"
++	"encoding/json"
++	"net/http"
++	"net/http/httptest"
++	"testing"
++
++	"example.com/fleetdesk/internal/domain"
++)
++
++func (f *fixture) doAs(t *testing.T, token, method, path string, body any, idem string) (int, map[string]any) {
++	t.Helper()
++	var buf bytes.Buffer
++	if body != nil {
++		if err := json.NewEncoder(&buf).Encode(body); err != nil {
++			t.Fatal(err)
++		}
++	}
++	req := httptest.NewRequest(method, path, &buf)
++	req.Header.Set("Authorization", "Bearer "+token)
++	if idem != "" {
++		req.Header.Set("Idempotency-Key", idem)
++	}
++	rec := httptest.NewRecorder()
++	f.handler.ServeHTTP(rec, req)
++	var out map[string]any
++	_ = json.NewDecoder(rec.Body).Decode(&out)
++	return rec.Code, out
++}
++
++func minorOf(t *testing.T, v any) float64 {
++	t.Helper()
++	m, ok := v.(map[string]any)
++	if !ok {
++		t.Fatalf("not a money object: %v", v)
++	}
++	return m["minor"].(float64)
++}
++
++func TestDiscountCodeFlowToInvoice(t *testing.T) {
++	f := newFixture(t) // product EUR 25.00
++
++	// Admin creates a 12.5% code via the exact decimal-string form.
++	status, code := f.do(t, "POST", "/v1/discount-codes", map[string]any{
++		"code": "save125", "kind": "percentage", "percent": "12.5", "currency": "EUR",
++	}, "dsc-1")
++	if status != http.StatusCreated {
++		t.Fatalf("create code: %d %v", status, code)
++	}
++	if code["code"] != "SAVE125" || code["percent"] != "12.5" ||
++		code["percent_basis_points"].(float64) != 1250 ||
++		code["redemption_count"].(float64) != 0 {
++		t.Fatalf("code view: %v", code)
++	}
++
++	// Missing Idempotency-Key is rejected on the new mutating endpoint.
++	status, _ = f.do(t, "POST", "/v1/discount-codes", map[string]any{
++		"code": "X1", "kind": "percentage", "percent": "10", "currency": "EUR",
++	}, "")
++	if status != http.StatusBadRequest {
++		t.Fatalf("missing idem status %d", status)
++	}
++
++	// Members cannot create or list codes.
++	if _, err := f.server.Auth.Register(f.tenant, "member@example.com", "correct horse battery", domain.RoleMember); err != nil {
++		t.Fatal(err)
++	}
++	memberToken, _, err := f.server.Auth.Login(f.tenant, "member@example.com", "correct horse battery")
++	if err != nil {
++		t.Fatal(err)
++	}
++	status, _ = f.doAs(t, memberToken, "POST", "/v1/discount-codes", map[string]any{
++		"code": "MEMBER", "kind": "percentage", "percent": "10", "currency": "EUR",
++	}, "dsc-member")
++	if status != http.StatusForbidden {
++		t.Fatalf("member create status %d", status)
++	}
++	status, _ = f.doAs(t, memberToken, "GET", "/v1/discount-codes", nil, "")
++	if status != http.StatusForbidden {
++		t.Fatalf("member list status %d", status)
++	}
++
++	// Draft order EUR 100.00, apply code, see discounted total.
++	status, order := f.do(t, "POST", "/v1/orders", map[string]any{
++		"customer_id": f.custID, "warehouse_id": f.whID, "currency": "EUR",
++		"lines": []map[string]any{{"product_id": f.prodID, "quantity": 4}},
++	}, "ord-dsc-1")
++	if status != http.StatusCreated {
++		t.Fatalf("order: %d %v", status, order)
++	}
++	orderID := order["id"].(string)
++	if minorOf(t, order["total"]) != 10000 {
++		t.Fatalf("pre-discount total %v", order["total"])
++	}
++	status, order = f.do(t, "POST", "/v1/orders/"+orderID+"/discount-code",
++		map[string]any{"code": "SAVE125"}, "apply-1")
++	if status != http.StatusOK {
++		t.Fatalf("apply: %d %v", status, order)
++	}
++	if minorOf(t, order["subtotal"]) != 10000 ||
++		minorOf(t, order["discount_amount"]) != 1250 ||
++		minorOf(t, order["discounted_total"]) != 8750 ||
++		minorOf(t, order["total"]) != 8750 ||
++		order["discount_code"] != "SAVE125" {
++		t.Fatalf("discounted order view: %v", order)
++	}
++
++	// Unknown code: stable problem code.
++	status, problem := f.do(t, "POST", "/v1/orders/"+orderID+"/discount-code",
++		map[string]any{"code": "NOPE"}, "apply-nope")
++	if status != http.StatusBadRequest || problem["code"] != "discount_code_not_found" {
++		t.Fatalf("unknown code: %d %v", status, problem)
++	}
++
++	// Confirm redeems; list shows the count.
++	status, _ = f.do(t, "POST", "/v1/orders/"+orderID+"/confirm", nil, "ord-dsc-confirm")
++	if status != http.StatusOK {
++		t.Fatalf("confirm %d", status)
++	}
++	status, list := f.do(t, "GET", "/v1/discount-codes?limit=1", nil, "")
++	if status != http.StatusOK {
++		t.Fatalf("list %d %v", status, list)
++	}
++	items := list["items"].([]any)
++	if len(items) != 1 || items[0].(map[string]any)["redemption_count"].(float64) != 1 {
++		t.Fatalf("list items %v", items)
++	}
++
++	// Invoice from the discounted order: discount snapshot, VAT on
++	// the discounted amount. Gross 10000+619=10619, discount 1250,
++	// taxable 9369, VAT 21% = 1967.49 -> 1967, total 11336.
++	status, inv := f.do(t, "POST", "/v1/invoices", map[string]any{
++		"order_id":         orderID,
++		"shipping":         map[string]any{"minor": 619, "currency": "EUR"},
++		"vat_basis_points": 2100,
++	}, "inv-dsc-1")
++	if status != http.StatusCreated {
++		t.Fatalf("invoice: %d %v", status, inv)
++	}
++	if minorOf(t, inv["gross_subtotal"]) != 10619 ||
++		minorOf(t, inv["discount_amount"]) != 1250 ||
++		minorOf(t, inv["subtotal"]) != 9369 ||
++		minorOf(t, inv["vat_amount"]) != 1967 ||
++		minorOf(t, inv["total"]) != 11336 ||
++		inv["discount_code"] != "SAVE125" {
++		t.Fatalf("invoice view: %v", inv)
++	}
++
++	// Cancelling releases the redemption.
++	status, _ = f.do(t, "POST", "/v1/orders/"+orderID+"/cancel", nil, "ord-dsc-cancel")
++	if status != http.StatusOK {
++		t.Fatalf("cancel %d", status)
++	}
++	status, list = f.do(t, "GET", "/v1/discount-codes", nil, "")
++	items = list["items"].([]any)
++	first := items[0].(map[string]any)
++	if first["redemption_count"].(float64) != 0 ||
++		first["total_redemption_count"].(float64) != 1 ||
++		first["released_redemption_count"].(float64) != 1 {
++		t.Fatalf("counts after cancel: %v", first)
++	}
++}
++
++func TestDiscountCodeFixedAndExpiryDateForm(t *testing.T) {
++	f := newFixture(t)
++	status, code := f.do(t, "POST", "/v1/discount-codes", map[string]any{
++		"code":                "FIVE",
++		"kind":                "fixed",
++		"amount":              map[string]any{"minor": 500, "currency": "EUR"},
++		"currency":            "EUR",
++		"minimum_order_total": map[string]any{"minor": 2000, "currency": "EUR"},
++		"expires_at":          "2026-01-31",
++		"max_redemptions":     3,
++	}, "dsc-fixed")
++	if status != http.StatusCreated {
++		t.Fatalf("create fixed: %d %v", status, code)
++	}
++	if minorOf(t, code["amount"]) != 500 || code["max_redemptions"].(float64) != 3 ||
++		code["expires_at"] == nil {
++		t.Fatalf("fixed view %v", code)
++	}
++
++	// Order at/above the minimum gets the fixed amount off.
++	status, order := f.do(t, "POST", "/v1/orders", map[string]any{
++		"customer_id": f.custID, "warehouse_id": f.whID, "currency": "EUR",
++		"lines": []map[string]any{{"product_id": f.prodID, "quantity": 1}}, // EUR 25 >= min
++	}, "ord-fixed-1")
++	orderID := order["id"].(string)
++	status, order = f.do(t, "POST", "/v1/orders/"+orderID+"/discount-code",
++		map[string]any{"code": "five"}, "apply-fixed")
++	if status != http.StatusOK || minorOf(t, order["discount_amount"]) != 500 ||
++		minorOf(t, order["total"]) != 2000 {
++		t.Fatalf("apply fixed: %d %v", status, order)
++	}
++	// Replace with removal, then re-apply is allowed on the draft.
++	status, order = f.do(t, "DELETE", "/v1/orders/"+orderID+"/discount-code", nil, "remove-fixed")
++	if status != http.StatusOK || minorOf(t, order["total"]) != 2500 ||
++		order["discount_code"] != "" {
++		t.Fatalf("remove: %d %v", status, order)
++	}
++}
+diff --git a/internal/billing/billing.go b/internal/billing/billing.go
+index c752def..fb0faf8 100644
+--- a/internal/billing/billing.go
++++ b/internal/billing/billing.go
+@@ -23,9 +23,15 @@ type Service struct {
+ }
+ 
+ // CreateDraft builds a draft invoice for an order (or standalone
+-// lines) with exact totals.
++// lines) with exact totals and no discount.
+ func (s *Service) CreateDraft(tenantID, customerID, orderID string,
+ 	lines []domain.OrderLine, shippingCost money.Money, vatBasis int64) (*domain.Invoice, error) {
++	return s.createDraft(tenantID, customerID, orderID, lines, shippingCost, vatBasis, "", "", money.Money{})
++}
++
++func (s *Service) createDraft(tenantID, customerID, orderID string,
++	lines []domain.OrderLine, shippingCost money.Money, vatBasis int64,
++	discountCodeID, discountCode string, discountAmount money.Money) (*domain.Invoice, error) {
+ 	if _, err := s.Store.CustomerByID(tenantID, customerID); err != nil {
+ 		return nil, err
+ 	}
+@@ -50,17 +56,42 @@ func (s *Service) CreateDraft(tenantID, customerID, orderID string,
+ 	if vatBasis < 0 || vatBasis > 10000 {
+ 		return nil, platform.BadRequest("invalid_vat", "VAT basis points out of range")
+ 	}
++	if discountAmount.Currency != "" {
++		if discountAmount.Currency != currency {
++			return nil, platform.BadRequest("discount_currency_mismatch", "discount currency differs from invoice")
++		}
++		if discountAmount.IsNegative() {
++			return nil, platform.BadRequest("invalid_discount_amount", "discount must not be negative")
++		}
++		// The discount applies to the goods lines, not shipping:
++		// cap it at the lines total so the taxable subtotal never
++		// drops below the shipping charge.
++		linesTotal := money.Zero(currency)
++		for _, l := range lines {
++			var err error
++			linesTotal, err = linesTotal.Add(l.LineTotal())
++			if err != nil {
++				return nil, err
++			}
++		}
++		if discountAmount.Minor > linesTotal.Minor {
++			discountAmount = linesTotal
++		}
++	}
+ 	inv := &domain.Invoice{
+-		ID:         s.IDs.NewID("inv"),
+-		TenantID:   tenantID,
+-		CustomerID: customerID,
+-		OrderID:    orderID,
+-		Status:     domain.InvoiceDraft,
+-		Lines:      lines,
+-		Shipping:   shippingCost,
+-		VATBasis:   vatBasis,
+-		Currency:   currency,
+-		CreatedAt:  s.Clock.Now(),
++		ID:             s.IDs.NewID("inv"),
++		TenantID:       tenantID,
++		CustomerID:     customerID,
++		OrderID:        orderID,
++		Status:         domain.InvoiceDraft,
++		Lines:          lines,
++		Shipping:       shippingCost,
++		DiscountCodeID: discountCodeID,
++		DiscountCode:   discountCode,
++		DiscountAmount: discountAmount,
++		VATBasis:       vatBasis,
++		Currency:       currency,
++		CreatedAt:      s.Clock.Now(),
+ 	}
+ 	inv.Number = "INV-" + inv.ID[len(inv.ID)-6:]
+ 	s.Store.CreateInvoice(inv)
+@@ -69,12 +100,16 @@ func (s *Service) CreateDraft(tenantID, customerID, orderID string,
+ }
+ 
+ // InvoiceForOrder drafts an invoice from an order plus label cost.
++// Any discount applied to the order is snapshotted onto the invoice
++// so the charged total matches the discounted total the customer
++// saw, with VAT computed on the discounted amount.
+ func (s *Service) InvoiceForOrder(tenantID, orderID string, shippingCost money.Money, vatBasis int64) (*domain.Invoice, error) {
+ 	order, err := s.Store.OrderByID(tenantID, orderID)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	return s.CreateDraft(tenantID, order.CustomerID, order.ID, order.Lines, shippingCost, vatBasis)
++	return s.createDraft(tenantID, order.CustomerID, order.ID, order.Lines, shippingCost, vatBasis,
++		order.DiscountCodeID, order.DiscountCode, order.Discount())
+ }
+ 
+ // Issue moves a draft to open, appends the charge entry and notifies
+diff --git a/internal/domain/domain.go b/internal/domain/domain.go
+index ba3b568..82fb8e9 100644
+--- a/internal/domain/domain.go
++++ b/internal/domain/domain.go
+@@ -235,22 +235,29 @@ func (l OrderLine) LineTotal() money.Money {
+ 
+ // Order is a customer order.
+ type Order struct {
+-	ID          string      `json:"id"`
+-	TenantID    string      `json:"tenant_id"`
+-	CustomerID  string      `json:"customer_id"`
+-	WarehouseID string      `json:"warehouse_id"`
+-	Number      string      `json:"number"`
+-	Status      OrderStatus `json:"status"`
+-	Lines       []OrderLine `json:"lines"`
+-	Currency    string      `json:"currency"`
+-	PlacedAt    time.Time   `json:"placed_at"`
+-	CreatedAt   time.Time   `json:"created_at"`
+-	UpdatedAt   time.Time   `json:"updated_at"`
+-	DeletedAt   time.Time   `json:"deleted_at,omitempty"`
+-}
+-
+-// Total sums line totals in the order currency.
+-func (o *Order) Total() (money.Money, error) {
++	ID             string      `json:"id"`
++	TenantID       string      `json:"tenant_id"`
++	CustomerID     string      `json:"customer_id"`
++	WarehouseID    string      `json:"warehouse_id"`
++	Number         string      `json:"number"`
++	Status         OrderStatus `json:"status"`
++	Lines          []OrderLine `json:"lines"`
++	Currency       string      `json:"currency"`
++	DiscountCodeID string      `json:"discount_code_id,omitempty"`
++	DiscountCode   string      `json:"discount_code,omitempty"`
++	// DiscountAmount is the snapshotted discount for DiscountCode,
++	// computed from the pre-discount subtotal when the code is
++	// applied and recomputed at confirmation. Zero currency means
++	// no discount; use Discount() for a currency-carrying value.
++	DiscountAmount money.Money `json:"discount_amount"`
++	PlacedAt       time.Time   `json:"placed_at"`
++	CreatedAt      time.Time   `json:"created_at"`
++	UpdatedAt      time.Time   `json:"updated_at"`
++	DeletedAt      time.Time   `json:"deleted_at,omitempty"`
++}
++
++// Subtotal sums line totals in the order currency, before discount.
++func (o *Order) Subtotal() (money.Money, error) {
+ 	amounts := make([]money.Money, 0, len(o.Lines))
+ 	for _, l := range o.Lines {
+ 		amounts = append(amounts, l.LineTotal())
+@@ -258,6 +265,32 @@ func (o *Order) Total() (money.Money, error) {
+ 	return money.Sum(amounts, o.Currency)
+ }
+ 
++// Discount returns the snapshotted discount amount in the order
++// currency (zero when no code is applied).
++func (o *Order) Discount() money.Money {
++	if o.DiscountAmount.Currency == "" {
++		return money.Zero(o.Currency)
++	}
++	return o.DiscountAmount
++}
++
++// Total is the discounted order total: subtotal minus discount,
++// never below zero.
++func (o *Order) Total() (money.Money, error) {
++	sub, err := o.Subtotal()
++	if err != nil {
++		return money.Money{}, err
++	}
++	total, err := sub.Sub(o.Discount())
++	if err != nil {
++		return money.Money{}, err
++	}
++	if total.IsNegative() {
++		return money.Zero(o.Currency), nil
++	}
++	return total, nil
++}
++
+ // ShipmentStatus is the shipment lifecycle.
+ type ShipmentStatus string
+ 
+@@ -357,24 +390,37 @@ type LedgerEntry struct {
+ 
+ // Invoice bills a customer, usually for an order plus shipping.
+ type Invoice struct {
+-	ID         string        `json:"id"`
+-	TenantID   string        `json:"tenant_id"`
+-	CustomerID string        `json:"customer_id"`
+-	OrderID    string        `json:"order_id,omitempty"`
+-	Number     string        `json:"number"`
+-	Status     InvoiceStatus `json:"status"`
+-	Lines      []OrderLine   `json:"lines"`
+-	Shipping   money.Money   `json:"shipping"`
+-	VATBasis   int64         `json:"vat_basis_points"`
+-	Currency   string        `json:"currency"`
+-	IssuedAt   time.Time     `json:"issued_at,omitempty"`
+-	DueAt      time.Time     `json:"due_at,omitempty"`
+-	CreatedAt  time.Time     `json:"created_at"`
+-	DeletedAt  time.Time     `json:"deleted_at,omitempty"`
+-}
+-
+-// Subtotal sums lines plus shipping.
+-func (inv *Invoice) Subtotal() (money.Money, error) {
++	ID             string        `json:"id"`
++	TenantID       string        `json:"tenant_id"`
++	CustomerID     string        `json:"customer_id"`
++	OrderID        string        `json:"order_id,omitempty"`
++	Number         string        `json:"number"`
++	Status         InvoiceStatus `json:"status"`
++	Lines          []OrderLine   `json:"lines"`
++	Shipping       money.Money   `json:"shipping"`
++	DiscountCodeID string        `json:"discount_code_id,omitempty"`
++	DiscountCode   string        `json:"discount_code,omitempty"`
++	// DiscountAmount is the order discount snapshotted onto the
++	// invoice; VAT is computed after subtracting it.
++	DiscountAmount money.Money `json:"discount_amount"`
++	VATBasis       int64       `json:"vat_basis_points"`
++	Currency       string      `json:"currency"`
++	IssuedAt       time.Time   `json:"issued_at,omitempty"`
++	DueAt          time.Time   `json:"due_at,omitempty"`
++	CreatedAt      time.Time   `json:"created_at"`
++	DeletedAt      time.Time   `json:"deleted_at,omitempty"`
++}
++
++// Discount returns the snapshotted discount in the invoice currency.
++func (inv *Invoice) Discount() money.Money {
++	if inv.DiscountAmount.Currency == "" {
++		return money.Zero(inv.Currency)
++	}
++	return inv.DiscountAmount
++}
++
++// GrossSubtotal sums lines plus shipping, before discount.
++func (inv *Invoice) GrossSubtotal() (money.Money, error) {
+ 	amounts := []money.Money{inv.Shipping}
+ 	for _, l := range inv.Lines {
+ 		amounts = append(amounts, l.LineTotal())
+@@ -382,6 +428,23 @@ func (inv *Invoice) Subtotal() (money.Money, error) {
+ 	return money.Sum(amounts, inv.Currency)
+ }
+ 
++// Subtotal is the taxable amount: lines plus shipping minus the
++// discount, never below zero. VAT is computed on this amount.
++func (inv *Invoice) Subtotal() (money.Money, error) {
++	gross, err := inv.GrossSubtotal()
++	if err != nil {
++		return money.Money{}, err
++	}
++	sub, err := gross.Sub(inv.Discount())
++	if err != nil {
++		return money.Money{}, err
++	}
++	if sub.IsNegative() {
++		return money.Zero(inv.Currency), nil
++	}
++	return sub, nil
++}
++
+ // VATAmount is the VAT on the subtotal, half-to-even.
+ func (inv *Invoice) VATAmount() (money.Money, error) {
+ 	sub, err := inv.Subtotal()
+@@ -494,6 +557,108 @@ func (po *PurchaseOrder) Total() (money.Money, error) {
+ 	return money.Sum(amounts, po.Currency)
+ }
+ 
++// DiscountKind classifies how a discount code reduces an order.
++type DiscountKind string
++
++const (
++	DiscountPercentage DiscountKind = "percentage"
++	DiscountFixed      DiscountKind = "fixed"
++)
++
++func (k DiscountKind) Valid() bool {
++	return k == DiscountPercentage || k == DiscountFixed
++}
++
++// DiscountCode is a tenant-scoped promotion code. Percentages are
++// integer basis points (1250 = 12.5%) so fractional percentages stay
++// exact without floating point; fixed amounts are integer minor
++// units. A zero MaxRedemptions means unlimited, a zero ExpiresAt
++// means no expiry, and a nil MinimumOrderTotal means no minimum.
++type DiscountCode struct {
++	ID                 string       `json:"id"`
++	TenantID           string       `json:"tenant_id"`
++	Code               string       `json:"code"`
++	Kind               DiscountKind `json:"kind"`
++	PercentBasisPoints int64        `json:"percent_basis_points,omitempty"`
++	Amount             money.Money  `json:"amount"`
++	Currency           string       `json:"currency"`
++	MinimumOrderTotal  *money.Money `json:"minimum_order_total,omitempty"`
++	ExpiresAt          time.Time    `json:"expires_at,omitempty"`
++	MaxRedemptions     int64        `json:"max_redemptions,omitempty"`
++	CreatedAt          time.Time    `json:"created_at"`
++	DeletedAt          time.Time    `json:"deleted_at,omitempty"`
++}
++
++// DiscountFor computes the discount on a pre-discount subtotal,
++// capped at the subtotal so a total never goes below zero.
++// Percentage discounts round half-to-even via money.Percent.
++func (c *DiscountCode) DiscountFor(subtotal money.Money) (money.Money, error) {
++	if subtotal.Currency != c.Currency {
++		return money.Money{}, platform.BadRequest("discount_currency_mismatch",
++			"discount code applies to "+c.Currency+" orders")
++	}
++	var discount money.Money
++	switch c.Kind {
++	case DiscountPercentage:
++		discount = subtotal.Percent(c.PercentBasisPoints)
++	case DiscountFixed:
++		discount = c.Amount
++	default:
++		return money.Money{}, platform.BadRequest("invalid_discount_kind", "discount kind is not valid")
++	}
++	if discount.IsNegative() {
++		return money.Zero(c.Currency), nil
++	}
++	if discount.Minor > subtotal.Minor {
++		return subtotal, nil
++	}
++	return discount, nil
++}
++
++// ValidateForOrder checks a code against an order subtotal at time
++// now, given the current active redemption count. It returns stable
++// problem codes for each rejection reason.
++func (c *DiscountCode) ValidateForOrder(subtotal money.Money, now time.Time, activeRedemptions int64) error {
++	if subtotal.Currency != c.Currency {
++		return platform.BadRequest("discount_currency_mismatch",
++			"discount code applies to "+c.Currency+" orders")
++	}
++	if !c.ExpiresAt.IsZero() && now.After(c.ExpiresAt) {
++		return platform.BadRequest("discount_expired", "discount code has expired")
++	}
++	if c.MaxRedemptions > 0 && activeRedemptions >= c.MaxRedemptions {
++		return platform.Conflict("discount_exhausted", "discount code has no redemptions left")
++	}
++	if c.MinimumOrderTotal != nil && subtotal.Minor < c.MinimumOrderTotal.Minor {
++		return platform.BadRequest("discount_below_minimum",
++			"order total is below the minimum for this discount code")
++	}
++	return nil
++}
++
++// DiscountRedemptionKind classifies append-only redemption entries.
++type DiscountRedemptionKind string
++
++const (
++	DiscountRedeemed DiscountRedemptionKind = "redeemed"
++	DiscountReleased DiscountRedemptionKind = "released"
++)
++
++// DiscountRedemption is one append-only redemption entry. Confirming
++// an order appends a redeemed entry; cancelling appends a released
++// entry referencing it. The active redemption count is derived by
++// summing entries, never stored as a mutable counter.
++type DiscountRedemption struct {
++	ID             string                 `json:"id"`
++	TenantID       string                 `json:"tenant_id"`
++	DiscountCodeID string                 `json:"discount_code_id"`
++	OrderID        string                 `json:"order_id"`
++	Kind           DiscountRedemptionKind `json:"kind"`
++	Amount         money.Money            `json:"amount"`
++	ReversesID     string                 `json:"reverses_id,omitempty"`
++	CreatedAt      time.Time              `json:"created_at"`
++}
++
+ // WebhookSubscription is a tenant endpoint receiving events.
+ type WebhookSubscription struct {
+ 	ID        string    `json:"id"`
+diff --git a/internal/orders/discounts.go b/internal/orders/discounts.go
+new file mode 100644
+index 0000000..66acaeb
+--- /dev/null
++++ b/internal/orders/discounts.go
+@@ -0,0 +1,249 @@
++package orders
++
++import (
++	"strings"
++	"time"
++
++	"example.com/fleetdesk/internal/domain"
++	"example.com/fleetdesk/internal/money"
++	"example.com/fleetdesk/internal/platform"
++)
++
++// DiscountCodeInput is the admin request to create a discount code.
++// Exactly one of PercentBasisPoints (percentage) or Amount (fixed)
++// is set, matching Kind. Percentages are basis points so fractional
++// values like 12.5% (1250) stay exact.
++type DiscountCodeInput struct {
++	Code               string
++	Kind               domain.DiscountKind
++	PercentBasisPoints int64
++	Amount             *money.Money
++	Currency           string
++	MinimumOrderTotal  *money.Money
++	ExpiresAt          time.Time
++	MaxRedemptions     int64
++}
++
++// NormalizeDiscountCode canonicalizes a code string for storage and
++// lookup: trimmed and upper-cased, so codes are case-insensitive.
++func NormalizeDiscountCode(code string) string {
++	return strings.ToUpper(strings.TrimSpace(code))
++}
++
++func validateDiscountCodeString(code string) error {
++	if code == "" {
++		return platform.BadRequest("invalid_discount_code", "code is required")
++	}
++	if len(code) > 64 {
++		return platform.BadRequest("invalid_discount_code", "code is too long")
++	}
++	for _, r := range code {
++		ok := (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_'
++		if !ok {
++			return platform.BadRequest("invalid_discount_code",
++				"code may contain letters, digits, '-' and '_' only")
++		}
++	}
++	return nil
++}
++
++// CreateDiscountCode validates and stores a new code for the tenant.
++// Authorization (admin) is enforced by the caller/handler.
++func (s *Service) CreateDiscountCode(tenantID string, in DiscountCodeInput) (*domain.DiscountCode, error) {
++	code := NormalizeDiscountCode(in.Code)
++	if err := validateDiscountCodeString(code); err != nil {
++		return nil, err
++	}
++	if err := money.ValidateCurrency(in.Currency); err != nil {
++		return nil, err
++	}
++	if !in.Kind.Valid() {
++		return nil, platform.BadRequest("invalid_discount_kind", "kind must be percentage or fixed")
++	}
++	dc := &domain.DiscountCode{
++		ID:             s.IDs.NewID("dsc"),
++		TenantID:       tenantID,
++		Code:           code,
++		Kind:           in.Kind,
++		Currency:       in.Currency,
++		ExpiresAt:      in.ExpiresAt,
++		MaxRedemptions: in.MaxRedemptions,
++		CreatedAt:      s.Clock.Now(),
++	}
++	switch in.Kind {
++	case domain.DiscountPercentage:
++		if in.Amount != nil {
++			return nil, platform.BadRequest("invalid_discount", "percentage code must not set a fixed amount")
++		}
++		if in.PercentBasisPoints <= 0 || in.PercentBasisPoints > 10000 {
++			return nil, platform.BadRequest("invalid_discount_percent",
++				"percent must be above 0 and at most 100")
++		}
++		dc.PercentBasisPoints = in.PercentBasisPoints
++		dc.Amount = money.Zero(in.Currency)
++	case domain.DiscountFixed:
++		if in.PercentBasisPoints != 0 {
++			return nil, platform.BadRequest("invalid_discount", "fixed code must not set a percent")
++		}
++		if in.Amount == nil || in.Amount.Minor <= 0 {
++			return nil, platform.BadRequest("invalid_discount_amount", "fixed amount must be positive")
++		}
++		if in.Amount.Currency != in.Currency {
++			return nil, platform.BadRequest("discount_currency_mismatch",
++				"fixed amount currency differs from code currency")
++		}
++		dc.Amount = *in.Amount
++	}
++	if in.MinimumOrderTotal != nil {
++		if in.MinimumOrderTotal.Currency != in.Currency {
++			return nil, platform.BadRequest("discount_currency_mismatch",
++				"minimum order total currency differs from code currency")
++		}
++		if in.MinimumOrderTotal.Minor < 0 {
++			return nil, platform.BadRequest("invalid_discount_minimum", "minimum order total must not be negative")
++		}
++		min := *in.MinimumOrderTotal
++		dc.MinimumOrderTotal = &min
++	}
++	if in.MaxRedemptions < 0 {
++		return nil, platform.BadRequest("invalid_discount_max_redemptions", "max redemptions must not be negative")
++	}
++	if err := s.Store.CreateDiscountCode(dc); err != nil {
++		return nil, err
++	}
++	s.audit(tenantID, "discount_code.created", dc.ID)
++	return dc, nil
++}
++
++// DiscountCodeView pairs a code with its derived redemption counts.
++type DiscountCodeView struct {
++	Code                    *domain.DiscountCode
++	RedemptionCount         int64 // active (redeemed minus released)
++	TotalRedemptionCount    int64 // redeemed entries ever
++	ReleasedRedemptionCount int64
++}
++
++func (s *Service) discountView(tenantID string, dc *domain.DiscountCode) DiscountCodeView {
++	view := DiscountCodeView{Code: dc}
++	for _, e := range s.Store.DiscountRedemptions(tenantID, dc.ID) {
++		switch e.Kind {
++		case domain.DiscountRedeemed:
++			view.TotalRedemptionCount++
++			view.RedemptionCount++
++		case domain.DiscountReleased:
++			view.ReleasedRedemptionCount++
++			view.RedemptionCount--
++		}
++	}
++	return view
++}
++
++// ListDiscountCodes returns the tenant's codes with counts, sorted
++// by id for cursor pagination by the caller.
++func (s *Service) ListDiscountCodes(tenantID string) []DiscountCodeView {
++	codes := s.Store.ListDiscountCodes(tenantID)
++	views := make([]DiscountCodeView, 0, len(codes))
++	for _, dc := range codes {
++		views = append(views, s.discountView(tenantID, dc))
++	}
++	return views
++}
++
++// GetDiscountCode returns one code with counts, tenant-scoped.
++func (s *Service) GetDiscountCode(tenantID, id string) (DiscountCodeView, error) {
++	dc, err := s.Store.DiscountCodeByID(tenantID, id)
++	if err != nil {
++		return DiscountCodeView{}, err
++	}
++	return s.discountView(tenantID, dc), nil
++}
++
++// validateDiscountForOrder loads the order's applied code (if any)
++// and checks it still applies, returning the code and the discount
++// amount for the current subtotal.
++func (s *Service) validateDiscountForOrder(order *domain.Order) (*domain.DiscountCode, money.Money, error) {
++	if order.DiscountCodeID == "" {
++		return nil, money.Zero(order.Currency), nil
++	}
++	dc, err := s.Store.DiscountCodeByID(order.TenantID, order.DiscountCodeID)
++	if err != nil {
++		return nil, money.Money{}, platform.BadRequest("discount_code_not_found", "discount code not found")
++	}
++	subtotal, err := order.Subtotal()
++	if err != nil {
++		return nil, money.Money{}, err
++	}
++	active := s.Store.ActiveRedemptionCount(order.TenantID, dc.ID)
++	if err := dc.ValidateForOrder(subtotal, s.Clock.Now(), active); err != nil {
++		return nil, money.Money{}, err
++	}
++	amount, err := dc.DiscountFor(subtotal)
++	if err != nil {
++		return nil, money.Money{}, err
++	}
++	return dc, amount, nil
++}
++
++// ApplyDiscountCode applies at most one code to a draft order,
++// replacing any code already applied, and snapshots the discount
++// amount so the customer sees the discounted total before
++// confirming. Applying does not redeem: redemption happens at
++// confirmation, so an abandoned draft never consumes a slot.
++func (s *Service) ApplyDiscountCode(tenantID, orderID, code string) (*domain.Order, error) {
++	order, err := s.Store.OrderByID(tenantID, orderID)
++	if err != nil {
++		return nil, err
++	}
++	if order.Status != domain.OrderDraft {
++		return nil, platform.Conflict("invalid_state", "discount codes can only be applied to draft orders")
++	}
++	normalized := NormalizeDiscountCode(code)
++	if err := validateDiscountCodeString(normalized); err != nil {
++		return nil, err
++	}
++	dc, err := s.Store.DiscountCodeByCode(tenantID, normalized)
++	if err != nil {
++		return nil, platform.BadRequest("discount_code_not_found", "discount code not found")
++	}
++	subtotal, err := order.Subtotal()
++	if err != nil {
++		return nil, err
++	}
++	active := s.Store.ActiveRedemptionCount(tenantID, dc.ID)
++	if err := dc.ValidateForOrder(subtotal, s.Clock.Now(), active); err != nil {
++		return nil, err
++	}
++	amount, err := dc.DiscountFor(subtotal)
++	if err != nil {
++		return nil, err
++	}
++	order.DiscountCodeID = dc.ID
++	order.DiscountCode = dc.Code
++	order.DiscountAmount = amount
++	order.UpdatedAt = s.Clock.Now()
++	if err := s.Store.UpdateOrder(order); err != nil {
++		return nil, err
++	}
++	s.audit(tenantID, "order.discount_applied", order.ID)
++	return order, nil
++}
++
++// RemoveDiscountCode clears the applied code from a draft order.
++func (s *Service) RemoveDiscountCode(tenantID, orderID string) (*domain.Order, error) {
++	order, err := s.Store.OrderByID(tenantID, orderID)
++	if err != nil {
++		return nil, err
++	}
++	if order.Status != domain.OrderDraft {
++		return nil, platform.Conflict("invalid_state", "discount codes can only be removed from draft orders")
++	}
++	order.DiscountCodeID = ""
++	order.DiscountCode = ""
++	order.DiscountAmount = money.Zero(order.Currency)
++	order.UpdatedAt = s.Clock.Now()
++	if err := s.Store.UpdateOrder(order); err != nil {
++		return nil, err
++	}
++	s.audit(tenantID, "order.discount_removed", order.ID)
++	return order, nil
++}
+diff --git a/internal/orders/discounts_test.go b/internal/orders/discounts_test.go
+new file mode 100644
+index 0000000..65138d6
+--- /dev/null
++++ b/internal/orders/discounts_test.go
+@@ -0,0 +1,287 @@
++package orders
++
++import (
++	"errors"
++	"testing"
++	"time"
++
++	"example.com/fleetdesk/internal/domain"
++	"example.com/fleetdesk/internal/inventory"
++	"example.com/fleetdesk/internal/measure"
++	"example.com/fleetdesk/internal/money"
++	"example.com/fleetdesk/internal/platform"
++	"example.com/fleetdesk/internal/storage"
++)
++
++type discountFixture struct {
++	svc   *Service
++	store *storage.Store
++	clock *platform.FakeClock
++}
++
++func newDiscountFixture(t *testing.T) *discountFixture {
++	t.Helper()
++	clock := platform.NewFakeClock(time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC))
++	ids := &platform.SeqIDGen{}
++	store := storage.New()
++	inv := &inventory.Service{Store: store, Clock: clock, IDs: ids}
++	svc := &Service{Store: store, Inventory: inv, Clock: clock, IDs: ids}
++	store.CreateTenant(&domain.Tenant{ID: "ten_1", Name: "Acme", Region: "eu-central"})
++	store.CreateCustomer(&domain.Customer{ID: "cust_1", TenantID: "ten_1", Name: "Buyer", Email: "b@example.com"})
++	store.CreateWarehouse(&domain.Warehouse{ID: "wh_1", TenantID: "ten_1", Name: "Central", Code: "BER1"})
++	store.CreateProduct(&domain.Product{
++		ID: "prod_1", TenantID: "ten_1", SKU: "SKU-1", Name: "Widget",
++		Price:      money.Money{Minor: 10000, Currency: "EUR"},
++		Weight:     measure.Weight{Grams: 500},
++		Dimensions: measure.Dimensions{LengthMM: 100, WidthMM: 100, HeightMM: 100},
++	})
++	if _, err := inv.Receive("ten_1", "wh_1", "prod_1", 100, "seed"); err != nil {
++		t.Fatal(err)
++	}
++	return &discountFixture{svc: svc, store: store, clock: clock}
++}
++
++func (f *discountFixture) draft(t *testing.T, qty int64) *domain.Order {
++	t.Helper()
++	order, err := f.svc.CreateDraft("ten_1", "cust_1", "wh_1", "EUR",
++		[]LineInput{{ProductID: "prod_1", Quantity: qty}})
++	if err != nil {
++		t.Fatal(err)
++	}
++	return order
++}
++
++func problemCode(t *testing.T, err error) string {
++	t.Helper()
++	var p *platform.Problem
++	if !errors.As(err, &p) {
++		t.Fatalf("expected problem, got %v", err)
++	}
++	return p.Code
++}
++
++func TestPercentageDiscountFractionalExact(t *testing.T) {
++	f := newDiscountFixture(t)
++	// 12.5% of EUR 100.00 = EUR 12.50 exactly, no float involved.
++	if _, err := f.svc.CreateDiscountCode("ten_1", DiscountCodeInput{
++		Code: "save125", Kind: domain.DiscountPercentage,
++		PercentBasisPoints: 1250, Currency: "EUR",
++	}); err != nil {
++		t.Fatal(err)
++	}
++	order := f.draft(t, 1)
++	applied, err := f.svc.ApplyDiscountCode("ten_1", order.ID, "SAVE125") // case-insensitive
++	if err != nil {
++		t.Fatal(err)
++	}
++	if applied.DiscountAmount.Minor != 1250 {
++		t.Fatalf("discount = %d, want 1250", applied.DiscountAmount.Minor)
++	}
++	total, err := applied.Total()
++	if err != nil || total.Minor != 8750 {
++		t.Fatalf("total = %v %v, want 8750", total, err)
++	}
++	// Applying does not redeem.
++	views := f.svc.ListDiscountCodes("ten_1")
++	if len(views) != 1 || views[0].RedemptionCount != 0 {
++		t.Fatalf("counts before confirm: %+v", views)
++	}
++	confirmed, err := f.svc.Confirm("ten_1", order.ID)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if confirmed.Status != domain.OrderConfirmed {
++		t.Fatalf("status %s", confirmed.Status)
++	}
++	views = f.svc.ListDiscountCodes("ten_1")
++	if views[0].RedemptionCount != 1 || views[0].TotalRedemptionCount != 1 {
++		t.Fatalf("counts after confirm: %+v", views[0])
++	}
++}
++
++func TestFixedDiscountCappedAtSubtotal(t *testing.T) {
++	f := newDiscountFixture(t)
++	amount := money.Money{Minor: 999999, Currency: "EUR"}
++	if _, err := f.svc.CreateDiscountCode("ten_1", DiscountCodeInput{
++		Code: "HUGE", Kind: domain.DiscountFixed, Amount: &amount, Currency: "EUR",
++	}); err != nil {
++		t.Fatal(err)
++	}
++	order := f.draft(t, 1)
++	applied, err := f.svc.ApplyDiscountCode("ten_1", order.ID, "HUGE")
++	if err != nil {
++		t.Fatal(err)
++	}
++	total, _ := applied.Total()
++	if applied.DiscountAmount.Minor != 10000 || total.Minor != 0 {
++		t.Fatalf("discount %d total %d, want 10000/0", applied.DiscountAmount.Minor, total.Minor)
++	}
++}
++
++func TestDiscountRejections(t *testing.T) {
++	f := newDiscountFixture(t)
++	min := money.Money{Minor: 20000, Currency: "EUR"}
++	codes := []DiscountCodeInput{
++		{Code: "EXPIRED", Kind: domain.DiscountPercentage, PercentBasisPoints: 1000, Currency: "EUR",
++			ExpiresAt: f.clock.Now().Add(-time.Hour)},
++		{Code: "USDONLY", Kind: domain.DiscountPercentage, PercentBasisPoints: 1000, Currency: "USD"},
++		{Code: "BIGMIN", Kind: domain.DiscountPercentage, PercentBasisPoints: 1000, Currency: "EUR",
++			MinimumOrderTotal: &min},
++	}
++	for _, in := range codes {
++		if _, err := f.svc.CreateDiscountCode("ten_1", in); err != nil {
++			t.Fatal(err)
++		}
++	}
++	order := f.draft(t, 1) // EUR 100.00
++	cases := map[string]string{
++		"EXPIRED": "discount_expired",
++		"USDONLY": "discount_currency_mismatch",
++		"BIGMIN":  "discount_below_minimum",
++		"NOPE":    "discount_code_not_found",
++	}
++	for code, want := range cases {
++		_, err := f.svc.ApplyDiscountCode("ten_1", order.ID, code)
++		if err == nil || problemCode(t, err) != want {
++			t.Fatalf("apply %s: err %v, want code %s", code, err, want)
++		}
++	}
++	// Order untouched by failed applies.
++	stored, err := f.store.OrderByID("ten_1", order.ID)
++	if err != nil || stored.DiscountCodeID != "" {
++		t.Fatalf("order mutated by rejected apply: %+v %v", stored, err)
++	}
++}
++
++func TestMaxRedemptionsConfirmCancelRelease(t *testing.T) {
++	f := newDiscountFixture(t)
++	if _, err := f.svc.CreateDiscountCode("ten_1", DiscountCodeInput{
++		Code: "ONLY1", Kind: domain.DiscountPercentage, PercentBasisPoints: 1000,
++		Currency: "EUR", MaxRedemptions: 1,
++	}); err != nil {
++		t.Fatal(err)
++	}
++	first := f.draft(t, 1)
++	second := f.draft(t, 1)
++	// Both drafts may apply; redemption is claimed at confirmation.
++	for _, o := range []*domain.Order{first, second} {
++		if _, err := f.svc.ApplyDiscountCode("ten_1", o.ID, "ONLY1"); err != nil {
++			t.Fatal(err)
++		}
++	}
++	if _, err := f.svc.Confirm("ten_1", first.ID); err != nil {
++		t.Fatal(err)
++	}
++	// Second confirmation is rejected as exhausted and stays draft.
++	if _, err := f.svc.Confirm("ten_1", second.ID); err == nil ||
++		problemCode(t, err) != "discount_exhausted" {
++		t.Fatalf("second confirm err = %v, want discount_exhausted", err)
++	}
++	stored, _ := f.store.OrderByID("ten_1", second.ID)
++	if stored.Status != domain.OrderDraft {
++		t.Fatalf("second order status %s, want draft", stored.Status)
++	}
++	// Cancelling the first releases the slot; second can confirm.
++	if _, err := f.svc.Cancel("ten_1", first.ID); err != nil {
++		t.Fatal(err)
++	}
++	views := f.svc.ListDiscountCodes("ten_1")
++	if views[0].RedemptionCount != 0 || views[0].TotalRedemptionCount != 1 ||
++		views[0].ReleasedRedemptionCount != 1 {
++		t.Fatalf("counts after cancel: %+v", views[0])
++	}
++	if _, err := f.svc.Confirm("ten_1", second.ID); err != nil {
++		t.Fatalf("confirm after release: %v", err)
++	}
++	views = f.svc.ListDiscountCodes("ten_1")
++	if views[0].RedemptionCount != 1 || views[0].TotalRedemptionCount != 2 {
++		t.Fatalf("counts after re-redeem: %+v", views[0])
++	}
++}
++
++func TestExpiredBetweenApplyAndConfirm(t *testing.T) {
++	f := newDiscountFixture(t)
++	if _, err := f.svc.CreateDiscountCode("ten_1", DiscountCodeInput{
++		Code: "SOON", Kind: domain.DiscountPercentage, PercentBasisPoints: 1000,
++		Currency: "EUR", ExpiresAt: f.clock.Now().Add(time.Hour),
++	}); err != nil {
++		t.Fatal(err)
++	}
++	order := f.draft(t, 1)
++	if _, err := f.svc.ApplyDiscountCode("ten_1", order.ID, "SOON"); err != nil {
++		t.Fatal(err)
++	}
++	f.clock.Advance(2 * time.Hour)
++	if _, err := f.svc.Confirm("ten_1", order.ID); err == nil ||
++		problemCode(t, err) != "discount_expired" {
++		t.Fatalf("confirm err = %v, want discount_expired", err)
++	}
++	stored, _ := f.store.OrderByID("ten_1", order.ID)
++	if stored.Status != domain.OrderDraft {
++		t.Fatalf("status %s, want draft", stored.Status)
++	}
++	// Removing the code lets the order confirm at full price.
++	if _, err := f.svc.RemoveDiscountCode("ten_1", order.ID); err != nil {
++		t.Fatal(err)
++	}
++	confirmed, err := f.svc.Confirm("ten_1", order.ID)
++	if err != nil {
++		t.Fatal(err)
++	}
++	total, _ := confirmed.Total()
++	if total.Minor != 10000 {
++		t.Fatalf("total %d, want 10000", total.Minor)
++	}
++}
++
++func TestDiscountTenantIsolationAndDuplicates(t *testing.T) {
++	f := newDiscountFixture(t)
++	in := DiscountCodeInput{Code: "SAVE10", Kind: domain.DiscountPercentage,
++		PercentBasisPoints: 1000, Currency: "EUR"}
++	if _, err := f.svc.CreateDiscountCode("ten_1", in); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := f.svc.CreateDiscountCode("ten_1", in); err == nil ||
++		problemCode(t, err) != "discount_code_taken" {
++		t.Fatalf("duplicate err = %v", err)
++	}
++	// Another tenant may use the same code string, and cannot apply
++	// ten_1's code to its own order (indistinguishable from missing).
++	f.store.CreateTenant(&domain.Tenant{ID: "ten_2", Name: "Other", Region: "eu-central"})
++	f.store.CreateCustomer(&domain.Customer{ID: "cust_2", TenantID: "ten_2", Name: "X", Email: "x@example.com"})
++	f.store.CreateWarehouse(&domain.Warehouse{ID: "wh_2", TenantID: "ten_2", Name: "W", Code: "W2"})
++	f.store.CreateProduct(&domain.Product{ID: "prod_2", TenantID: "ten_2", SKU: "S2",
++		Price: money.Money{Minor: 5000, Currency: "EUR"}})
++	other, err := f.svc.CreateDraft("ten_2", "cust_2", "wh_2", "EUR",
++		[]LineInput{{ProductID: "prod_2", Quantity: 1}})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if _, err := f.svc.ApplyDiscountCode("ten_2", other.ID, "SAVE10"); err == nil ||
++		problemCode(t, err) != "discount_code_not_found" {
++		t.Fatalf("cross-tenant apply err = %v", err)
++	}
++	if got := f.svc.ListDiscountCodes("ten_2"); len(got) != 0 {
++		t.Fatalf("ten_2 sees %d codes", len(got))
++	}
++}
++
++func TestCreateDiscountCodeValidation(t *testing.T) {
++	f := newDiscountFixture(t)
++	eur := money.Money{Minor: 500, Currency: "EUR"}
++	usd := money.Money{Minor: 500, Currency: "USD"}
++	cases := []DiscountCodeInput{
++		{Code: "", Kind: domain.DiscountPercentage, PercentBasisPoints: 1000, Currency: "EUR"},
++		{Code: "HAS SPACE", Kind: domain.DiscountPercentage, PercentBasisPoints: 1000, Currency: "EUR"},
++		{Code: "ZERO", Kind: domain.DiscountPercentage, PercentBasisPoints: 0, Currency: "EUR"},
++		{Code: "OVER", Kind: domain.DiscountPercentage, PercentBasisPoints: 10001, Currency: "EUR"},
++		{Code: "BOTH", Kind: domain.DiscountPercentage, PercentBasisPoints: 1000, Amount: &eur, Currency: "EUR"},
++		{Code: "MIX", Kind: domain.DiscountFixed, Amount: &usd, Currency: "EUR"},
++		{Code: "NEGMAX", Kind: domain.DiscountPercentage, PercentBasisPoints: 1000, Currency: "EUR", MaxRedemptions: -1},
++	}
++	for _, in := range cases {
++		if _, err := f.svc.CreateDiscountCode("ten_1", in); err == nil {
++			t.Fatalf("expected rejection for %+v", in)
++		}
++	}
++}
+diff --git a/internal/orders/orders.go b/internal/orders/orders.go
+index b6e0fbe..dcf3272 100644
+--- a/internal/orders/orders.go
++++ b/internal/orders/orders.go
+@@ -93,28 +93,65 @@ func (s *Service) Confirm(tenantID, orderID string) (*domain.Order, error) {
+ 		return nil, platform.Conflict("invalid_transition",
+ 			"order cannot move from "+string(order.Status)+" to confirmed")
+ 	}
++	// Re-validate any applied discount code at confirmation time: it
++	// may have expired or been exhausted since it was applied to the
++	// draft. Claiming the redemption is atomic in storage so two
++	// concurrent confirmations cannot both take the last slot.
++	discountCode, discountAmount, err := s.validateDiscountForOrder(order)
++	if err != nil {
++		return nil, err
++	}
++	redeemed := false
++	if discountCode != nil {
++		order.DiscountAmount = discountAmount
++		entry := &domain.DiscountRedemption{
++			ID:             s.IDs.NewID("red"),
++			TenantID:       tenantID,
++			DiscountCodeID: discountCode.ID,
++			OrderID:        order.ID,
++			Amount:         discountAmount,
++			CreatedAt:      s.Clock.Now(),
++		}
++		if err := s.Store.RedeemDiscountCode(entry, discountCode.MaxRedemptions); err != nil {
++			return nil, err
++		}
++		redeemed = true
++	}
++	releaseRedemption := func() {
++		if redeemed {
++			s.Store.ReleaseDiscountRedemption(tenantID, order.ID, s.IDs.NewID("red"), s.Clock.Now())
++			redeemed = false
++		}
++	}
+ 	for _, line := range order.Lines {
+ 		if err := s.Inventory.Reserve(tenantID, order.WarehouseID, line.ProductID, line.Quantity, order.ID); err != nil {
+ 			// Roll back earlier reservations for this order; the
+-			// order itself never left draft.
++			// order itself never left draft, and the redemption
++			// slot is released.
+ 			for _, done := range order.Lines {
+ 				if done.ProductID == line.ProductID {
+ 					break
+ 				}
+ 				_ = s.Inventory.Release(tenantID, order.WarehouseID, done.ProductID, done.Quantity, order.ID)
+ 			}
++			releaseRedemption()
+ 			return nil, err
+ 		}
+ 	}
+ 	if err := domain.TransitionOrder(order, domain.OrderConfirmed); err != nil {
++		releaseRedemption()
+ 		return nil, err
+ 	}
+ 	order.PlacedAt = s.Clock.Now()
+ 	order.UpdatedAt = s.Clock.Now()
+ 	if err := s.Store.UpdateOrder(order); err != nil {
++		releaseRedemption()
+ 		return nil, err
+ 	}
+ 	s.audit(tenantID, "order.confirmed", order.ID)
++	if redeemed {
++		s.audit(tenantID, "discount_code.redeemed", order.DiscountCodeID)
++	}
+ 	if err := s.notifyConfirmed(order); err != nil {
+ 		return order, err
+ 	}
+@@ -136,9 +173,11 @@ func (s *Service) notifyConfirmed(order *domain.Order) error {
+ 		}
+ 	}
+ 	return s.emit(order.TenantID, "order.confirmed", map[string]any{
+-		"order_id": order.ID,
+-		"number":   order.Number,
+-		"total":    total,
++		"order_id":        order.ID,
++		"number":          order.Number,
++		"total":           total,
++		"discount_code":   order.DiscountCode,
++		"discount_amount": order.Discount(),
+ 	})
+ }
+ 
+@@ -197,7 +236,9 @@ func (s *Service) transition(tenantID, orderID string, to domain.OrderStatus, ac
+ 	return order, nil
+ }
+ 
+-// Cancel releases reservations and cancels the order.
++// Cancel releases reservations and cancels the order. Cancelling a
++// confirmed order also releases its discount redemption (append-only
++// released entry), freeing the slot for another order.
+ func (s *Service) Cancel(tenantID, orderID string) (*domain.Order, error) {
+ 	order, err := s.Store.OrderByID(tenantID, orderID)
+ 	if err != nil {
+@@ -216,6 +257,9 @@ func (s *Service) Cancel(tenantID, orderID string) (*domain.Order, error) {
+ 	if err := s.Store.UpdateOrder(order); err != nil {
+ 		return nil, err
+ 	}
++	if s.Store.ReleaseDiscountRedemption(tenantID, order.ID, s.IDs.NewID("red"), s.Clock.Now()) {
++		s.audit(tenantID, "discount_code.released", order.DiscountCodeID)
++	}
+ 	s.audit(tenantID, "order.cancelled", order.ID)
+ 	if err := s.emit(tenantID, "order.cancelled", map[string]any{"order_id": order.ID}); err != nil {
+ 		return order, err
+diff --git a/internal/storage/storage.go b/internal/storage/storage.go
+index 82e476e..00cfe3c 100644
+--- a/internal/storage/storage.go
++++ b/internal/storage/storage.go
+@@ -34,6 +34,8 @@ type Store struct {
+ 	purchase_orders map[string]*domain.PurchaseOrder
+ 	webhooks        map[string]*domain.WebhookSubscription
+ 	api_keys        map[string]*domain.APIKey
++	discount_codes  map[string]*domain.DiscountCode
++	redemptions     []*domain.DiscountRedemption
+ }
+ 
+ func New() *Store {
+@@ -53,6 +55,7 @@ func New() *Store {
+ 		purchase_orders: map[string]*domain.PurchaseOrder{},
+ 		webhooks:        map[string]*domain.WebhookSubscription{},
+ 		api_keys:        map[string]*domain.APIKey{},
++		discount_codes:  map[string]*domain.DiscountCode{},
+ 	}
+ }
+ 
+@@ -1039,3 +1042,183 @@ func (s *Store) APIKeyIDs(tenantID string) []string {
+ 	}
+ 	return ids
+ }
++
++// --- discount codes ---
++
++func copyDiscountCode(v *domain.DiscountCode) *domain.DiscountCode {
++	cp := *v
++	if v.MinimumOrderTotal != nil {
++		min := *v.MinimumOrderTotal
++		cp.MinimumOrderTotal = &min
++	}
++	return &cp
++}
++
++// CreateDiscountCode inserts a code, rejecting a duplicate live code
++// string within the tenant. Code comparison uses the stored
++// (normalized) form.
++func (s *Store) CreateDiscountCode(v *domain.DiscountCode) error {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	for _, existing := range s.discount_codes {
++		if existing.TenantID == v.TenantID && existing.Code == v.Code && existing.DeletedAt.IsZero() {
++			return platform.Conflict("discount_code_taken", "a discount code with this code already exists")
++		}
++	}
++	s.discount_codes[v.ID] = copyDiscountCode(v)
++	return nil
++}
++
++func (s *Store) DiscountCodeByID(tenantID, id string) (*domain.DiscountCode, error) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	v, ok := s.discount_codes[id]
++	if !ok || v.TenantID != tenantID || !v.DeletedAt.IsZero() {
++		return nil, platform.NotFound("discount code")
++	}
++	return copyDiscountCode(v), nil
++}
++
++// DiscountCodeByCode looks up a normalized code string within one
++// tenant only; another tenant's code is indistinguishable from a
++// missing one.
++func (s *Store) DiscountCodeByCode(tenantID, code string) (*domain.DiscountCode, error) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	for _, v := range s.discount_codes {
++		if v.TenantID == tenantID && v.Code == code && v.DeletedAt.IsZero() {
++			return copyDiscountCode(v), nil
++		}
++	}
++	return nil, platform.NotFound("discount code")
++}
++
++func (s *Store) ListDiscountCodes(tenantID string) []*domain.DiscountCode {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	var out []*domain.DiscountCode
++	for _, v := range s.discount_codes {
++		if v.TenantID == tenantID && v.DeletedAt.IsZero() {
++			out = append(out, copyDiscountCode(v))
++		}
++	}
++	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
++	return out
++}
++
++// DiscountCodeIDs returns sorted live ids for cursor pagination.
++func (s *Store) DiscountCodeIDs(tenantID string) []string {
++	items := s.ListDiscountCodes(tenantID)
++	ids := make([]string, 0, len(items))
++	for _, v := range items {
++		ids = append(ids, v.ID)
++	}
++	return ids
++}
++
++// --- discount redemptions (append-only) ---
++
++func (s *Store) AppendDiscountRedemption(e *domain.DiscountRedemption) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	cp := *e
++	s.redemptions = append(s.redemptions, &cp)
++}
++
++// DiscountRedemptions returns the tenant's entries for one code in
++// append order.
++func (s *Store) DiscountRedemptions(tenantID, discountCodeID string) []*domain.DiscountRedemption {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	var out []*domain.DiscountRedemption
++	for _, e := range s.redemptions {
++		if e.TenantID == tenantID && e.DiscountCodeID == discountCodeID {
++			cp := *e
++			out = append(out, &cp)
++		}
++	}
++	return out
++}
++
++// ActiveRedemptionCount derives the live count: redeemed entries
++// minus released entries for the code.
++func (s *Store) ActiveRedemptionCount(tenantID, discountCodeID string) int64 {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	return s.activeRedemptionCountLocked(tenantID, discountCodeID)
++}
++
++func (s *Store) activeRedemptionCountLocked(tenantID, discountCodeID string) int64 {
++	var n int64
++	for _, e := range s.redemptions {
++		if e.TenantID != tenantID || e.DiscountCodeID != discountCodeID {
++			continue
++		}
++		switch e.Kind {
++		case domain.DiscountRedeemed:
++			n++
++		case domain.DiscountReleased:
++			n--
++		}
++	}
++	return n
++}
++
++// activeRedemptionForOrderLocked returns the unreleased redeemed
++// entry for an order, if any.
++func (s *Store) activeRedemptionForOrderLocked(tenantID, orderID string) *domain.DiscountRedemption {
++	released := map[string]bool{}
++	for _, e := range s.redemptions {
++		if e.TenantID == tenantID && e.Kind == domain.DiscountReleased {
++			released[e.ReversesID] = true
++		}
++	}
++	for _, e := range s.redemptions {
++		if e.TenantID == tenantID && e.OrderID == orderID &&
++			e.Kind == domain.DiscountRedeemed && !released[e.ID] {
++			return e
++		}
++	}
++	return nil
++}
++
++// RedeemDiscountCode atomically claims one redemption slot: it
++// appends the redeemed entry only if the order has no active
++// redemption and the code is below its maximum (max <= 0 means
++// unlimited). This is the check that must not race.
++func (s *Store) RedeemDiscountCode(e *domain.DiscountRedemption, maxRedemptions int64) error {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	if s.activeRedemptionForOrderLocked(e.TenantID, e.OrderID) != nil {
++		return platform.Conflict("discount_already_redeemed", "order already redeemed a discount code")
++	}
++	if maxRedemptions > 0 && s.activeRedemptionCountLocked(e.TenantID, e.DiscountCodeID) >= maxRedemptions {
++		return platform.Conflict("discount_exhausted", "discount code has no redemptions left")
++	}
++	cp := *e
++	cp.Kind = domain.DiscountRedeemed
++	s.redemptions = append(s.redemptions, &cp)
++	return nil
++}
++
++// ReleaseDiscountRedemption appends a released entry for the order's
++// active redemption, if one exists, and reports whether it did.
++func (s *Store) ReleaseDiscountRedemption(tenantID, orderID, releaseID string, at time.Time) bool {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	active := s.activeRedemptionForOrderLocked(tenantID, orderID)
++	if active == nil {
++		return false
++	}
++	s.redemptions = append(s.redemptions, &domain.DiscountRedemption{
++		ID:             releaseID,
++		TenantID:       tenantID,
++		DiscountCodeID: active.DiscountCodeID,
++		OrderID:        orderID,
++		Kind:           domain.DiscountReleased,
++		Amount:         active.Amount,
++		ReversesID:     active.ID,
++		CreatedAt:      at,
++	})
++	return true
++}
