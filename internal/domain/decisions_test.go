@@ -311,13 +311,24 @@ func TestAuthorityDefaultFollowsDecider(t *testing.T) {
 	if detail.ChangeAuthority != store.AuthorityAgent || detail.Lifecycle != store.LifecycleAccepted {
 		t.Fatalf("detail = %+v, want agent/accepted", detail)
 	}
-	// Agent at layer 0: user authority, but only as a proposal.
-	idea, err := svc.Decide(ctx, DecideInput{Title: "Agent skeleton idea", Actor: "agent:claude"})
+	// Agent root decision with no layer: defaults to layer 2,
+	// agent authority, accepted — never the layer-0 core block by
+	// omission (benchmark failure point 3).
+	idea, err := svc.Decide(ctx, DecideInput{Title: "Agent feature choice", Actor: "agent:claude"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if idea.ChangeAuthority != store.AuthorityUser || idea.Lifecycle != store.LifecycleProposed {
-		t.Fatalf("idea = %+v, want user/proposed", idea)
+	if idea.Layer != 2 || idea.ChangeAuthority != store.AuthorityAgent || idea.Lifecycle != store.LifecycleAccepted {
+		t.Fatalf("idea = %+v, want layer2/agent/accepted", idea)
+	}
+	// Agent explicitly at layer 0: user authority, only as a proposal.
+	layer0 := 0
+	skel, err := svc.Decide(ctx, DecideInput{Title: "Agent skeleton idea", Layer: &layer0, Actor: "agent:claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if skel.Layer != 0 || skel.ChangeAuthority != store.AuthorityUser || skel.Lifecycle != store.LifecycleProposed {
+		t.Fatalf("skel = %+v, want layer0/user/proposed", skel)
 	}
 	// Explicit authority always wins over decider default.
 	open, err := svc.Decide(ctx, DecideInput{Title: "User leaves open", ParentID: root.ID, Authority: "agent", Actor: "user:ali"})

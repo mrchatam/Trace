@@ -189,6 +189,11 @@ func (s *Service) AddDecisionRelation(ctx context.Context, fromRef, kind, toRef,
 	if err != nil {
 		return err
 	}
+	if kind == store.RelKindSupersedes && from.Lifecycle == store.LifecycleProposed {
+		if err := s.guardDuplicateProposal(to); err != nil {
+			return err
+		}
+	}
 	if from.ChangeAuthority == store.AuthorityUser || to.ChangeAuthority == store.AuthorityUser {
 		if !IsUserActor(actor) {
 			return &ErrAuthority{DecisionID: from.ID, Authority: store.AuthorityUser, Actor: actor,

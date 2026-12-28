@@ -79,7 +79,7 @@ func schemaFor[In any](constraints map[string]propConstraint) *jsonschema.Schema
 
 var (
 	decideActions   = []string{"decide", "supersede", "retire", "relayer", "reconfirm", "relate", "unrelate", "retype", "tree"}
-	proposeActions  = []string{"propose", "accept", "reject"}
+	proposeActions  = []string{"propose", "accept", "reject", "withdraw"}
 	whyActions      = []string{"why", "impact", "stale", "search"}
 	timelineActions = []string{"record", "list"}
 	gateFors        = []string{"edit", "done", "export"}

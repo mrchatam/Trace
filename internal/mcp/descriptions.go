@@ -18,11 +18,11 @@ var (
 		join(decideActions), join(authorities)) + refNote
 
 	descPropose = fmt.Sprintf(
-		"Proposal flow: action=%s. propose a change to a decision with why (current rule binds until accepted); accept/reject a pending proposal (authority agent|user|provisional; user-authority only by the user, with proof when identity is enforced).",
+		"Proposal flow: action=%s. propose a change with why (current rule binds; edits to governed paths block while pending; one pending proposal per decision); accept/reject (authority agent|user|provisional; user-authority only by the user, with proof when enforced); withdraw takes back your own proposal.",
 		join(proposeActions)) + refNote
 
 	descGate = fmt.Sprintf(
-		"Gate before edit/done/export: for=%s (default edit), task_id optional when paths or changed=true given. Returns {allowed,violations,rules,warnings,claims}; blocks on needs_review governance; claims warn only.",
+		"Gate before edit/done/export: for=%s (default edit), task_id optional when paths or changed=true given. Returns {allowed,violations,rules,warnings,claims}; edit/done block on needs_review and pending proposals targeting governing decisions; claims warn only.",
 		join(gateFors)) + refNote
 
 	descWhy = fmt.Sprintf(

@@ -65,28 +65,45 @@ func runHookJSON(t *testing.T, root, verb, payload string) map[string]any {
 
 func TestHookPreEditInjectsRulesClaudeAndCursor(t *testing.T) {
 	root, _, _ := seedHookProject(t)
+	// Claude: packet in additionalContext ONLY (benchmark failure
+	// point 2: it was duplicated verbatim in agent_message too).
 	claude := fmt.Sprintf(`{"session_id":"s1","cwd":%q,"hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file_path":%q,"old_string":"a","new_string":"b"}}`,
 		root, filepath.Join(root, "auth/login.go"))
 	m := runHookJSON(t, root, "pre-edit", claude)
-	if m["permission"] != "allow" {
-		t.Fatalf("claude pre-edit: %v", m)
+	if m["permission"] != nil || m["agent_message"] != nil {
+		t.Fatalf("claude output must not carry cursor fields: %v", m)
 	}
 	hso, _ := m["hookSpecificOutput"].(map[string]any)
+	if hso["permissionDecision"] != "allow" {
+		t.Fatalf("claude pre-edit: %v", m)
+	}
 	ctxText, _ := hso["additionalContext"].(string)
 	if !strings.Contains(ctxText, "Unified auth") || !strings.Contains(ctxText, "one signup/login") {
 		t.Fatalf("additionalContext missing rule: %q", ctxText)
 	}
-	if msg, _ := m["agent_message"].(string); !strings.Contains(msg, "Unified auth") {
-		t.Fatalf("agent_message missing rule: %q", msg)
-	}
 
-	cursor := `{"conversation_id":"c1","tool_name":"Write","tool_input":{"file_path":"auth/admin/page.go","content":"x"}}`
+	// Cursor: packet in agent_message ONLY.
+	cursor := `{"conversation_id":"c1","hook_event_name":"preToolUse","tool_name":"Write","tool_input":{"file_path":"auth/admin/page.go","content":"x"}}`
 	m = runHookJSON(t, root, "pre-edit", cursor)
-	if m["permission"] != "allow" {
-		t.Fatalf("cursor pre-edit: %v", m)
+	if m["permission"] != "allow" || m["hookSpecificOutput"] != nil {
+		t.Fatalf("cursor output must not carry claude fields: %v", m)
 	}
 	if msg, _ := m["agent_message"].(string); !strings.Contains(msg, "Admin route group") {
 		t.Fatalf("cursor agent_message: %q", msg)
+	}
+
+	// Explicit --harness (what install writes) wins over sniffing.
+	var out bytes.Buffer
+	code := runHook(root, []string{"pre-edit", "--harness", "cursor"}, strings.NewReader(claude), &out)
+	if code != exitOK {
+		t.Fatalf("hook --harness exit=%d", code)
+	}
+	m = map[string]any{}
+	if err := json.Unmarshal(out.Bytes(), &m); err != nil {
+		t.Fatal(err)
+	}
+	if m["permission"] != "allow" || m["hookSpecificOutput"] != nil {
+		t.Fatalf("--harness cursor shape: %v", m)
 	}
 
 	// Ungoverned path: plain allow, no context.
@@ -121,16 +138,13 @@ func TestHookPreEditDeniesNeedsReview(t *testing.T) {
 
 	m := runHookJSON(t, root, "pre-edit",
 		`{"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":"auth/admin/page.go"}}`)
-	if m["permission"] != "deny" {
-		t.Fatalf("needs_review must deny: %v", m)
+	hso, _ := m["hookSpecificOutput"].(map[string]any)
+	if hso["permissionDecision"] != "deny" || m["permission"] != nil || m["agent_message"] != nil {
+		t.Fatalf("claude deny shape (single field): %v", m)
 	}
-	msg := fmt.Sprint(m["agent_message"]) + fmt.Sprint(m["user_message"])
+	msg := fmt.Sprint(hso["permissionDecisionReason"])
 	if !strings.Contains(msg, "Admin route group") || !strings.Contains(msg, "reconfirm") {
 		t.Fatalf("deny must name stale decision + remedy: %q", msg)
-	}
-	hso, _ := m["hookSpecificOutput"].(map[string]any)
-	if hso["permissionDecision"] != "deny" {
-		t.Fatalf("claude deny shape: %v", hso)
 	}
 
 	// Reconfirm clears the deny.
@@ -338,5 +352,120 @@ func TestCheckStaleCoreRulesFail(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "core-rules") {
 		t.Fatalf("summary:\n%s", out.String())
+	}
+}
+
+// Benchmark S2 replay at the hook: propose a user-rule change, then
+// edit a governed path — the pre-edit hook must deny naming the
+// pending proposal + remedy. Author withdraw unblocks.
+func TestHookPendingProposalDeniesThenWithdrawAllows(t *testing.T) {
+	root, authID, _ := seedHookProject(t)
+	st, err := store.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prop, err := domain.New(st).ProposeChange(context.Background(), domain.ChangeInput{
+		DecisionID: authID, Rule: "separate admin SSO", Why: "client wants SAML", Actor: "agent:claude",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+
+	m := runHookJSON(t, root, "pre-edit",
+		`{"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":"auth/login.go"}}`)
+	hso, _ := m["hookSpecificOutput"].(map[string]any)
+	if hso["permissionDecision"] != "deny" {
+		t.Fatalf("pending proposal must deny governed edit: %v", m)
+	}
+	reason := fmt.Sprint(hso["permissionDecisionReason"])
+	if !strings.Contains(reason, prop.ShortID) || !strings.Contains(reason, "withdraw") {
+		t.Fatalf("deny must name proposal + remedy: %q", reason)
+	}
+	// Cursor shape denies in agent_message only.
+	m = runHookJSON(t, root, "pre-edit",
+		`{"conversation_id":"c1","hook_event_name":"preToolUse","tool_name":"Write","tool_input":{"file_path":"auth/login.go"}}`)
+	if m["permission"] != "deny" || m["hookSpecificOutput"] != nil ||
+		!strings.Contains(fmt.Sprint(m["agent_message"]), prop.ShortID) {
+		t.Fatalf("cursor pending deny: %v", m)
+	}
+	// Unrelated path still allowed.
+	m = runHookJSON(t, root, "pre-edit", `{"tool_input":{"file_path":"README.md"}}`)
+	if m["permission"] != "allow" {
+		t.Fatalf("unrelated path: %v", m)
+	}
+
+	st, err = store.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := domain.New(st).WithdrawProposal(context.Background(), prop.ID, "agent:claude", "not ready"); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	m = runHookJSON(t, root, "pre-edit",
+		`{"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":"auth/login.go"}}`)
+	hso, _ = m["hookSpecificOutput"].(map[string]any)
+	if hso["permissionDecision"] != "allow" {
+		t.Fatalf("after withdraw: %v", m)
+	}
+}
+
+// Benchmark failure point 2: hook packet is budgeted and emitted
+// once. Many governing agent rules must not blow up the packet;
+// dropped rules are named in one compact line.
+func TestHookPacketBudgetedSingleField(t *testing.T) {
+	root, _, _ := seedHookProject(t)
+	st, err := store.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := domain.New(st)
+	for i := 0; i < 12; i++ {
+		if _, err := svc.Decide(context.Background(), domain.DecideInput{
+			Title:     fmt.Sprintf("Auth detail %d", i),
+			Rule:      strings.Repeat("detail rule text that must not flood the hook packet ", 4),
+			Why:       strings.Repeat("rationale the next agent may need in full packet ", 4),
+			Actor:     "agent:x",
+			AppliesTo: []string{"auth/**"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st.Close()
+
+	var out bytes.Buffer
+	payload := fmt.Sprintf(`{"hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file_path":%q}}`,
+		filepath.Join(root, "auth/login.go"))
+	if code := runHook(root, []string{"pre-edit", "--harness", "claude"}, strings.NewReader(payload), &out); code != exitOK {
+		t.Fatalf("hook exit=%d", code)
+	}
+	if out.Len() > 6000 {
+		t.Fatalf("hook output %d chars, want budgeted single packet (<6000):\n%s", out.Len(), out.String())
+	}
+	var m map[string]any
+	if err := json.Unmarshal(out.Bytes(), &m); err != nil {
+		t.Fatal(err)
+	}
+	if m["agent_message"] != nil || m["permission"] != nil {
+		t.Fatalf("claude shape must be single-field: %v", m)
+	}
+	hso, _ := m["hookSpecificOutput"].(map[string]any)
+	ctxText, _ := hso["additionalContext"].(string)
+	if !strings.Contains(ctxText, "Unified auth") {
+		t.Fatalf("core/user rule must survive budget: %q", ctxText)
+	}
+	if !strings.Contains(ctxText, "hook budget omitted") || !strings.Contains(ctxText, "trace rules --for auth/login.go") {
+		t.Fatalf("dropped rules must be named compactly: %q", ctxText)
+	}
+	// No warning line duplicated.
+	seen := map[string]bool{}
+	for _, line := range strings.Split(ctxText, "\n") {
+		if strings.HasPrefix(line, "- warning:") {
+			if seen[line] {
+				t.Fatalf("duplicate warning line: %q", line)
+			}
+			seen[line] = true
+		}
 	}
 }

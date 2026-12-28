@@ -89,12 +89,17 @@ Commands:
                         linked provenance, decisions-first hits, impact
                         (json|markdown|both; no graph expansion)
   gate [--task <id>] [--for edit|done|export] [--path <p>] [--changed]
-  hook pre-edit|post-edit   Editor hook (stdin JSON): rules before edit,
-                        deny on needs_review, auto-log after. No task needed
-  check --base <ref>    CI/PR check: needs_review / stale core rules fail
+  hook pre-edit|post-edit [--harness claude|cursor]
+                        Editor hook (stdin JSON): budgeted rules before
+                        edit (one field per harness), deny on
+                        needs_review / pending proposal targeting a
+                        governing decision, auto-log after. No task needed
+  check --base <ref>    CI/PR check: needs_review / pending proposal /
+                        stale core rules fail
                         Gate check: task exists, not terminal (edit);
-                        governing rules returned,
-                        needs_review blocks, other sessions' overlapping
+                        governing rules returned, needs_review and
+                        pending proposals targeting governing decisions
+                        block edit/done, other sessions' overlapping
                         actor claims warn. JSON {allowed,violations} on
                         stdout. Exit 0 allowed, 1 blocked (default --for edit)
   config [--json]       Show effective .trace/config.json + path.
@@ -251,13 +256,20 @@ Commands:
                         (--by, else config actor); agents get proposals
                         for fresh captures. --dry-run writes nothing.
   propose <decision-id> --why "…" [--title …] [--rule …] [--by <actor>] [--json]
-                        Propose a successor; current rule binds until accepted
+                        Propose a successor; current rule binds and edits
+                        to governed paths block until accepted/rejected/
+                        withdrawn. One pending proposal per decision:
+                        a second is refused naming the existing one
   supersede <decision-id> --why "…" [--title …] [--rule …] [--by <actor>] [--json]
                         Direct successor (agent/provisional authority, or user
                         actor). Refused for user-authority decisions by agents.
   accept|reject <proposal-id> --by <actor> [--why "…"] [--json]
                         Decide a proposal (user actor required when it touches
-                        a user-authority decision); rejection reason recorded
+                        a user-authority decision, except the author
+                        rejecting their own); reason recorded
+  withdraw <proposal-id> --by <author> --why "…" [--json]
+                        Author takes back their own pending proposal
+                        (user may withdraw any); recorded, stops blocking
   record --type <type> (--task <id> | --entity-type <t> --entity-id <id> | --session <id>)
                         Flight recorder: append one agent action (tool.call|
                         command.run|file.edited|session.started|session.ended|

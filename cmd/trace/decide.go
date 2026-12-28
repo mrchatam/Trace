@@ -24,6 +24,7 @@ import (
 //	trace decisions [--json]            skeleton tree
 //	trace propose <decision-id> --why "…" [--title …] [--rule …] --by agent:x
 //	trace accept|reject <proposal-id> --by user:ali [--why …]
+//	trace withdraw <proposal-id> --by agent:x --why "…"  (author takes back own proposal)
 //	trace supersede <decision-id> --why "…" --by agent:x
 //	trace decisions reconfirm <id> --by agent:x
 //
@@ -159,8 +160,8 @@ func cmdDecide(root string, args []string) int {
 	rule := fs.String("rule", "", "enforceable rule statement")
 	why := fs.String("why", "", "rationale")
 	parent := fs.String("parent", "", "parent decision ref: short id D<n>, UUID/prefix, or exact title (refines it)")
-	layer := fs.Int("layer", -1, "layer (default: parent+1, or 0)")
-	authority := fs.String("authority", "", "user|agent|provisional (default: user decider=user at any layer; agent decider layer 0=user, deeper=agent)")
+	layer := fs.Int("layer", -1, "layer (default: parent+1; root user=0 skeleton, root agent=2)")
+	authority := fs.String("authority", "", "user|agent|provisional (default: user decider=user at any layer; agent decider layer 0=user proposal, deeper=agent)")
 	by := fs.String("by", "", "claimed actor: user[:name] | agent[:name]")
 	model := fs.String("model", "", "model/agent provenance (default: config default_model)")
 	confidence := fs.Float64("confidence", -1, "provenance confidence 0..1")
@@ -326,7 +327,7 @@ func cmdRules(root string, args []string) int {
 		if label == "" {
 			label = p.ID
 		}
-		fmt.Printf("pending proposal %s: %s (current rule still binds until accepted)\n", label, p.Title)
+		fmt.Printf("pending proposal %s: %s (current rule binds; edits to governed paths blocked until accepted/rejected/withdrawn)\n", label, p.Title)
 	}
 	if res.BudgetChars > 0 {
 		fmt.Printf("budget: %d chars (~%d tokens), packet ~%d chars (~%d tokens), sufficiency=%s — %s\n",
@@ -709,6 +710,33 @@ func cmdAcceptReject(root string, args []string, accept bool) int {
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
+		return exitFail
+	}
+	return printDecision(v, *asJSON)
+}
+
+// cmdWithdraw implements `trace withdraw <proposal-id> --by <author>
+// --why "…"`: the author takes back their own pending proposal (the
+// exit from pending-proposal limbo); a user actor may withdraw any.
+func cmdWithdraw(root string, args []string) int {
+	fs := flag.NewFlagSet("withdraw", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	why := fs.String("why", "", "why withdrawn (required, recorded)")
+	by := fs.String("by", "", "claimed actor: the proposal author, or user[:name]")
+	asJSON := fs.Bool("json", false, "JSON output")
+	args = flagsFirst(args, map[string]bool{"why": true, "by": true})
+	if err := fs.Parse(args); err != nil || fs.NArg() != 1 {
+		fmt.Fprintf(os.Stderr, "usage: trace withdraw <proposal-id> --by <author> --why \"…\" [--json]\n")
+		return exitUsage
+	}
+	st, svc, code := openGovernance(root, "withdraw")
+	if st == nil {
+		return code
+	}
+	defer st.Close()
+	v, err := svc.WithdrawProposal(userCtx(root), fs.Arg(0), *by, *why)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "withdraw: %v\n", err)
 		return exitFail
 	}
 	return printDecision(v, *asJSON)

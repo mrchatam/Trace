@@ -34,6 +34,7 @@ const (
 	EventDecisionAccepted   = "decision.accepted"
 	EventDecisionSuperseded = "decision.superseded"
 	EventDecisionRejected   = "decision.rejected"
+	EventDecisionWithdrawn  = "decision.withdrawn"
 	EventDecisionReconfirm  = "decision.reconfirmed"
 	EventDecisionRetired    = "decision.retired"
 	EventDecisionRelayered  = "decision.relayered"
@@ -90,7 +91,7 @@ type DecideInput struct {
 	Rule            string // enforceable statement
 	Why             string // rationale; stored in body
 	ParentID        string
-	Layer           *int // nil = parent layer+1, or 0 for a root
+	Layer           *int // nil = parent layer+1; root: user actor 0, agent actor 2
 	Authority       string
 	AppliesTo       []string // path globs
 	Relations       []DecisionRelationInput
@@ -128,6 +129,7 @@ type DecisionView struct {
 	ChangeAuthority string   `json:"change_authority"`
 	Lifecycle       string   `json:"lifecycle"`
 	SupersededByID  string   `json:"superseded_by_id,omitempty"`
+	SupersedesID    string   `json:"supersedes_id,omitempty"` // pending proposal: decision it would replace
 	NeedsReview     bool     `json:"needs_review,omitempty"`
 	AppliesTo       []string `json:"applies_to,omitempty"`
 	Warnings        []string `json:"warnings,omitempty"` // possible-conflict notices (decide/accept/supersede)
@@ -264,7 +266,17 @@ func (s *Service) prepareDecision(in DecideInput, earlier map[string]*preparedDe
 		}
 		return id, nil, err
 	}
+	// Layer default: parent+1 when parented. A root decision by the
+	// user is the skeleton (layer 0); a root decision by an agent
+	// defaults to layer 2 — feature/detail level — so agent capture
+	// never pollutes the layer-0 core block by omission (benchmark
+	// failure point 3: D15/D22 landed L0 because nobody relayered).
+	// Explicit --layer is always honored, including agent layer 0
+	// (which then defaults to user authority and records a proposal).
 	layer := 0
+	if in.ParentID == "" && in.Layer == nil && !IsUserActor(in.Actor) {
+		layer = 2
+	}
 	if in.ParentID != "" {
 		parentID, prev, err := resolveRef(in.ParentID)
 		if err != nil {
@@ -401,6 +413,20 @@ func (s *Service) Decide(ctx context.Context, in DecideInput) (DecisionView, err
 	if err != nil {
 		return DecisionView{}, err
 	}
+	if p.lifecycle == store.LifecycleProposed {
+		for _, r := range p.in.Relations {
+			if r.Kind != store.RelKindSupersedes {
+				continue
+			}
+			target, err := s.store.GetDecision(r.ToID)
+			if err != nil {
+				return DecisionView{}, err
+			}
+			if err := s.guardDuplicateProposal(target); err != nil {
+				return DecisionView{}, err
+			}
+		}
+	}
 	if p.authority == store.AuthorityUser && p.lifecycle == store.LifecycleAccepted {
 		if err := s.requireUserProof(ctx, UserAction{
 			Action: "decide", Actor: in.Actor, Target: p.id,
@@ -452,6 +478,26 @@ func (s *Service) DecideBatch(ctx context.Context, inputs []DecideInput, dryRun 
 		}
 		prepared = append(prepared, p)
 		earlier[strings.TrimSpace(in.Title)] = p
+	}
+	pendingTargets := map[string]string{}
+	for _, p := range prepared {
+		if p.lifecycle != store.LifecycleProposed {
+			continue
+		}
+		for _, r := range p.in.Relations {
+			if r.Kind != store.RelKindSupersedes {
+				continue
+			}
+			if prev, dup := pendingTargets[r.ToID]; dup {
+				return nil, &ErrValidation{Msg: fmt.Sprintf("decide batch: %q and %q both propose superseding the same decision; at most one pending proposal per target", prev, strings.TrimSpace(p.in.Title))}
+			}
+			pendingTargets[r.ToID] = strings.TrimSpace(p.in.Title)
+			if target, err := s.store.GetDecision(r.ToID); err == nil {
+				if err := s.guardDuplicateProposal(target); err != nil {
+					return nil, err
+				}
+			}
+		}
 	}
 	for _, p := range prepared {
 		if p.authority == store.AuthorityUser && p.lifecycle == store.LifecycleAccepted {
@@ -560,6 +606,11 @@ func (s *Service) changeDecision(ctx context.Context, in ChangeInput, propose bo
 	if !propose && old.ChangeAuthority == store.AuthorityUser && !IsUserActor(in.Actor) {
 		return DecisionView{}, &ErrAuthority{DecisionID: old.ID, Authority: old.ChangeAuthority, Actor: in.Actor}
 	}
+	if propose {
+		if err := s.guardDuplicateProposal(old); err != nil {
+			return DecisionView{}, err
+		}
+	}
 	title := strings.TrimSpace(in.Title)
 	if title == "" {
 		title = old.Title
@@ -648,6 +699,7 @@ func (s *Service) changeDecision(ctx context.Context, in ChangeInput, propose bo
 	if err != nil {
 		return DecisionView{}, err
 	}
+	view.SupersedesID = old.ID
 	if w := s.observedBlastWarning(old.ID); w != "" {
 		view.Warnings = append(view.Warnings, w)
 	}
@@ -709,6 +761,46 @@ func (s *Service) predecessorOf(proposalID string) (store.Decision, bool, error)
 	return store.Decision{}, false, nil
 }
 
+// pendingProposalFor returns the pending proposal that would supersede
+// targetID, if one exists. At most one may exist: a second proposal
+// for the same target is refused (benchmark S2 stranded a flawed
+// duplicate D14 next to the correct D16, neither resolvable by the
+// author). Resolve the existing proposal first — accept, reject, or
+// author-withdraw — then propose again.
+func (s *Service) pendingProposalFor(targetID string) (store.Decision, bool, error) {
+	rels, err := s.store.ListDecisionRelations()
+	if err != nil {
+		return store.Decision{}, false, err
+	}
+	for _, r := range rels {
+		if r.Kind != store.RelKindSupersedes || r.ToID != targetID {
+			continue
+		}
+		if prop, err := s.store.GetDecision(r.FromID); err == nil && prop.Lifecycle == store.LifecycleProposed {
+			return prop, true, nil
+		}
+	}
+	return store.Decision{}, false, nil
+}
+
+func duplicateProposalError(target, existing store.Decision) error {
+	return &ErrValidation{Msg: fmt.Sprintf("propose: %s (%s) already has pending proposal %s (%s); resolve it first — user accepts/rejects it, or its author withdraws it (`trace withdraw %s --by %s --why …`) — then propose again",
+		shortLabel(target), target.Title, shortLabel(existing), existing.Title, shortLabel(existing), existing.DecidedBy)}
+}
+
+// guardDuplicateProposal refuses a new superseding proposal when one
+// is already pending for the same target.
+func (s *Service) guardDuplicateProposal(target store.Decision) error {
+	existing, found, err := s.pendingProposalFor(target.ID)
+	if err != nil {
+		return err
+	}
+	if found {
+		return duplicateProposalError(target, existing)
+	}
+	return nil
+}
+
 // AcceptProposal accepts a proposed decision. If it supersedes a
 // user-authority decision, only a user actor may accept.
 func (s *Service) AcceptProposal(ctx context.Context, proposalID, actor, why string) (DecisionView, error) {
@@ -766,8 +858,21 @@ func (s *Service) AcceptProposal(ctx context.Context, proposalID, actor, why str
 	return s.viewWithWarnings(prop)
 }
 
+// isProposalAuthor reports whether actor authored the proposal.
+// Actor identity is a claimed string (see package honesty model);
+// withdrawing/rejecting one's own proposal never changes the
+// accepted rule — it only removes a pending change — so it needs
+// no user proof even when the proposal touches a user-authority
+// decision. Benchmark S2: the author could not reject its own
+// flawed duplicate proposal, stranding it pending forever.
+func isProposalAuthor(prop store.Decision, actor string) bool {
+	return strings.TrimSpace(actor) != "" && prop.DecidedBy == strings.TrimSpace(actor)
+}
+
 // RejectProposal rejects a proposal; the current rule stands and the
-// rejection (with reason) is recorded.
+// rejection (with reason) is recorded. The proposal's author may
+// always reject their own proposal; anyone else needs the authority
+// the proposal touches (user-authority: user actor + proof).
 func (s *Service) RejectProposal(ctx context.Context, proposalID, actor, why string) (DecisionView, error) {
 	proposalID, err := s.resolve(EntityDecision, proposalID)
 	if err != nil {
@@ -784,12 +889,13 @@ func (s *Service) RejectProposal(ctx context.Context, proposalID, actor, why str
 	if err != nil {
 		return DecisionView{}, err
 	}
-	needsUser := prop.ChangeAuthority == store.AuthorityUser ||
-		(hasOld && old.ChangeAuthority == store.AuthorityUser)
+	author := isProposalAuthor(prop, actor)
+	needsUser := !author && (prop.ChangeAuthority == store.AuthorityUser ||
+		(hasOld && old.ChangeAuthority == store.AuthorityUser))
 	if needsUser && !IsUserActor(actor) {
 		return DecisionView{}, &ErrAuthority{
 			DecisionID: prop.ID, Authority: store.AuthorityUser, Actor: actor,
-			Msg: fmt.Sprintf("reject: proposal %s touches a user-authority decision; only the user may reject it", prop.ID),
+			Msg: fmt.Sprintf("reject: proposal %s touches a user-authority decision; only the user (or its author %q, withdrawing it) may reject it", shortLabel(prop), prop.DecidedBy),
 		}
 	}
 	if needsUser {
@@ -807,7 +913,7 @@ func (s *Service) RejectProposal(ctx context.Context, proposalID, actor, why str
 		if _, err := stx.UpsertDecision(prop); err != nil {
 			return err
 		}
-		extra := map[string]any{"why": why}
+		extra := map[string]any{"why": why, "by_author": author}
 		if hasOld {
 			extra["supersedes"] = old.ID
 		}
@@ -818,6 +924,76 @@ func (s *Service) RejectProposal(ctx context.Context, proposalID, actor, why str
 	}
 	prop.Lifecycle = store.LifecycleRejected
 	return s.viewOf(prop)
+}
+
+// WithdrawProposal is the author taking back their own pending
+// proposal (a user actor may also withdraw any proposal). The
+// proposal becomes rejected with a decision.withdrawn event carrying
+// the why; it stops warning/blocking immediately. This is the exit
+// from pending-proposal limbo for a flawed or superseded-by-events
+// proposal: the accepted rule was never changed, so no user proof is
+// required from the author. Non-authors who are not the user are
+// refused — use reject at the required authority instead.
+func (s *Service) WithdrawProposal(ctx context.Context, proposalID, actor, why string) (DecisionView, error) {
+	if strings.TrimSpace(why) == "" {
+		return DecisionView{}, &ErrValidation{Msg: "withdraw: --why is required (the withdrawal must be auditable)"}
+	}
+	proposalID, err := s.resolve(EntityDecision, proposalID)
+	if err != nil {
+		return DecisionView{}, err
+	}
+	prop, err := s.store.GetDecision(proposalID)
+	if err != nil {
+		return DecisionView{}, err
+	}
+	if prop.Lifecycle != store.LifecycleProposed {
+		return DecisionView{}, &ErrValidation{Msg: fmt.Sprintf("withdraw: decision %s is %s, not proposed", shortLabel(prop), prop.Lifecycle)}
+	}
+	author := isProposalAuthor(prop, actor)
+	if !author && !IsUserActor(actor) {
+		return DecisionView{}, &ErrAuthority{
+			DecisionID: prop.ID, Authority: prop.ChangeAuthority, Actor: actor,
+			Msg: fmt.Sprintf("withdraw: proposal %s was authored by %q; only its author (or the user) may withdraw it — actor %q may not", shortLabel(prop), prop.DecidedBy, actor),
+		}
+	}
+	old, hasOld, err := s.predecessorOf(proposalID)
+	if err != nil {
+		return DecisionView{}, err
+	}
+	if !author && (prop.ChangeAuthority == store.AuthorityUser ||
+		(hasOld && old.ChangeAuthority == store.AuthorityUser)) {
+		action, err := s.userActionFor("withdraw", actor, prop, why)
+		if err != nil {
+			return DecisionView{}, err
+		}
+		if err := s.requireUserProof(ctx, action, proofFrom(ctx, "")); err != nil {
+			return DecisionView{}, err
+		}
+	}
+	err = s.store.WithTx(func(stx *store.Store) error {
+		tx := s.withStore(stx)
+		prop.Lifecycle = store.LifecycleRejected
+		if _, err := stx.UpsertDecision(prop); err != nil {
+			return err
+		}
+		extra := map[string]any{"why": why, "by_author": author}
+		if hasOld {
+			extra["supersedes"] = old.ID
+		}
+		return tx.appendDecisionEvent(EventDecisionWithdrawn, prop, actor, extra)
+	})
+	if err != nil {
+		return DecisionView{}, err
+	}
+	prop.Lifecycle = store.LifecycleRejected
+	v, err := s.viewOf(prop)
+	if err != nil {
+		return DecisionView{}, err
+	}
+	if hasOld {
+		v.SupersedesID = old.ID
+	}
+	return v, nil
 }
 
 // ReconfirmDecision clears needs_review after re-checking a decision
@@ -1189,6 +1365,7 @@ func (s *Service) RulesForBudget(ctx context.Context, path, taskID string, budge
 			if err != nil {
 				return RulesResult{}, err
 			}
+			v.SupersedesID = r.ToID
 			res.Pending = append(res.Pending, v)
 		}
 	}

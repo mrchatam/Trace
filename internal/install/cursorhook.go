@@ -57,7 +57,7 @@ func (c cursorHookTarget) Install(opts InstallOpts) error {
 	if !opts.Write {
 		fmt.Fprint(errOut, EnforcementRulesMarkdown())
 		fmt.Fprintf(errOut, "install: cursor-hook preToolUse → %s; postToolUse/afterFileEdit → %s (requires .cursor/ under project)\n",
-			hookCommand(opts, root, "pre-edit"), hookCommand(opts, root, "post-edit"))
+			hookCommand(opts, root, "pre-edit", "cursor"), hookCommand(opts, root, "post-edit", "cursor"))
 		return nil
 	}
 
@@ -130,7 +130,7 @@ func upsertCursorHooksJSON(opts InstallOpts, root string) error {
 		list, _ := hooks[event].([]any)
 		list = stripTraceCursorEntries(list)
 		entry := map[string]any{
-			"command":    hookCommand(opts, root, verb),
+			"command":    hookCommand(opts, root, verb, "cursor"),
 			"matcher":    cursorHookMatcher,
 			"failClosed": false,
 		}

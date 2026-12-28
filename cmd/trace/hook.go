@@ -28,18 +28,40 @@ import (
 //	Cursor afterFileEdit: {"file_path":"/abs/path","edits":[…]}
 //
 // pre-edit runs the path-scoped edit gate (no TRACE_TASK_ID needed):
-// needs_review governance denies with the stale decision + remedy;
-// otherwise the compact budgeted rules packet rides back as hook
-// context (Claude additionalContext / Cursor agent_message) so the
-// agent sees governing decisions at the moment of the edit.
+// needs_review governance and pending proposals targeting governing
+// decisions deny with the decision + remedy; otherwise the compact
+// budgeted rules packet rides back as hook context so the agent sees
+// governing decisions at the moment of the edit.
+//
+// Output shape is one field per harness (benchmark failure point 2:
+// the packet was duplicated verbatim in agent_message AND
+// additionalContext, 7.9–11k chars/path, and agents filtered it out):
+// Claude Code gets hookSpecificOutput.additionalContext only; Cursor
+// gets permission + agent_message only. Install writes the harness
+// explicitly (`trace hook pre-edit --harness claude|cursor`); without
+// it, the payload shape is sniffed (PreToolUse/PostToolUse = Claude,
+// preToolUse/postToolUse/afterFileEdit/conversation_id = Cursor,
+// anything else = Cursor's generic permission shape).
 // post-edit auto-logs file.edited and observed affects — the hook
 // report is the explicit report D2 requires; unhooked edits stay
 // unrecorded and Trace never claims otherwise.
 //
-// Output is a superset JSON both harnesses accept; unknown fields
-// are ignored by each. Exit is 0; deny travels in the JSON.
+// Exit is 0; deny travels in the JSON.
+//
+// hookRulesBudgetChars caps the injected packet (estimated chars,
+// rules_budget machinery: layer-0/user/needs_review always kept,
+// dropped rules named in one compact line). Benchmark packets ran
+// ~4.1k chars single-copy before duplication; 2400 keeps the core
+// plus the most relevant path rules at roughly half that, and the
+// full packet stays one `trace rules --for <path>` away.
+const hookRulesBudgetChars = 2400
 
-const hookRulesBudgetChars = 4000
+type hookHarness string
+
+const (
+	harnessClaude hookHarness = "claude"
+	harnessCursor hookHarness = "cursor"
+)
 
 type hookInput struct {
 	HookEventName  string         `json:"hook_event_name"`
@@ -52,6 +74,22 @@ type hookInput struct {
 	FilePathCamel  string         `json:"filePath"`
 	ToolInput      map[string]any `json:"tool_input"`
 	Input          map[string]any `json:"input"`
+	Edits          []any          `json:"edits"` // Cursor afterFileEdit
+}
+
+// harness sniffs which editor sent the payload when install did not
+// pass --harness explicitly (older installs).
+func (h hookInput) harness() hookHarness {
+	switch h.HookEventName {
+	case "PreToolUse", "PostToolUse":
+		return harnessClaude
+	case "preToolUse", "postToolUse", "afterFileEdit":
+		return harnessCursor
+	}
+	if h.ConversationID != "" || len(h.Edits) > 0 {
+		return harnessCursor
+	}
+	return harnessCursor
 }
 
 // editedPath extracts the edited file path from any known hook shape.
@@ -95,37 +133,54 @@ func relToRoot(root, p string) (string, bool) {
 	return filepath.ToSlash(rel), true
 }
 
-func hookAllow(w io.Writer, context string) int {
+// hookAllow emits exactly one context field, in the harness's own
+// shape: Claude additionalContext, Cursor agent_message. event is
+// the Claude hook event name (PreToolUse/PostToolUse).
+func hookAllow(w io.Writer, harness hookHarness, event, context string) int {
+	if harness == harnessClaude {
+		hso := map[string]any{
+			"hookEventName":      event,
+			"permissionDecision": "allow",
+		}
+		if context != "" {
+			hso["additionalContext"] = context
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"hookSpecificOutput": hso})
+		return exitOK
+	}
 	out := map[string]any{"permission": "allow"}
 	if context != "" {
 		out["agent_message"] = context
-		out["hookSpecificOutput"] = map[string]any{
-			"hookEventName":      "PreToolUse",
-			"permissionDecision": "allow",
-			"additionalContext":  context,
-		}
 	}
 	_ = json.NewEncoder(w).Encode(out)
 	return exitOK
 }
 
-func hookDeny(w io.Writer, msg string) int {
+// hookDeny emits the deny reason once, in the harness's own field:
+// Claude permissionDecisionReason, Cursor agent_message (with a
+// short user_message pointer, not a second copy of the packet).
+func hookDeny(w io.Writer, harness hookHarness, msg string) int {
+	if harness == harnessClaude {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"hookSpecificOutput": map[string]any{
+				"hookEventName":            "PreToolUse",
+				"permissionDecision":       "deny",
+				"permissionDecisionReason": msg,
+			},
+		})
+		return exitOK
+	}
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"permission":    "deny",
-		"user_message":  msg,
+		"user_message":  "Trace governance denied this edit (reason in agent message).",
 		"agent_message": msg,
-		"hookSpecificOutput": map[string]any{
-			"hookEventName":            "PreToolUse",
-			"permissionDecision":       "deny",
-			"permissionDecisionReason": msg,
-		},
 	})
 	return exitOK
 }
 
 // rulesPacket renders the compact budgeted governing-rules packet
 // injected at edit time. Empty when nothing governs the path.
-func rulesPacket(res domain.RulesResult) string {
+func rulesPacket(res domain.RulesResult, path string) string {
 	if len(res.Rules) == 0 && len(res.Pending) == 0 {
 		return ""
 	}
@@ -153,7 +208,19 @@ func rulesPacket(res domain.RulesResult) string {
 		if label == "" {
 			label = p.ID
 		}
-		fmt.Fprintf(&b, "- pending proposal %s (%s): current rule still binds until accepted\n", label, p.Title)
+		fmt.Fprintf(&b, "- pending proposal %s (%s): current rule still binds; edits to governed paths are denied until it is accepted/rejected/withdrawn\n", label, p.Title)
+	}
+	if len(res.Dropped) > 0 {
+		labels := make([]string, 0, len(res.Dropped))
+		for _, d := range res.Dropped {
+			label := d.ShortID
+			if label == "" {
+				label = d.ID
+			}
+			labels = append(labels, label)
+		}
+		fmt.Fprintf(&b, "- hook budget omitted %d lower-relevance rule(s) (%s); full packet: trace rules --for %s\n",
+			len(res.Dropped), strings.Join(labels, ", "), path)
 	}
 	for _, w := range res.Warnings {
 		fmt.Fprintf(&b, "- warning: %s\n", w)
@@ -166,14 +233,37 @@ func cmdHook(root string, args []string) int {
 }
 
 func runHook(root string, args []string, stdin io.Reader, stdout io.Writer) int {
-	if len(args) != 1 || (args[0] != "pre-edit" && args[0] != "post-edit") {
-		fmt.Fprintf(os.Stderr, "usage: trace hook pre-edit|post-edit  (hook JSON on stdin)\n")
+	// trace hook pre-edit|post-edit [--harness claude|cursor]
+	// Install passes --harness explicitly; older installs omit it and
+	// the payload shape is sniffed instead.
+	harness := hookHarness("")
+	verb := ""
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "pre-edit" || args[i] == "post-edit":
+			verb = args[i]
+		case args[i] == "--harness" && i+1 < len(args):
+			harness = hookHarness(args[i+1])
+			i++
+		case strings.HasPrefix(args[i], "--harness="):
+			harness = hookHarness(strings.TrimPrefix(args[i], "--harness="))
+		default:
+			fmt.Fprintf(os.Stderr, "usage: trace hook pre-edit|post-edit [--harness claude|cursor]  (hook JSON on stdin)\n")
+			return exitUsage
+		}
+	}
+	if verb == "" || (harness != "" && harness != harnessClaude && harness != harnessCursor) {
+		fmt.Fprintf(os.Stderr, "usage: trace hook pre-edit|post-edit [--harness claude|cursor]  (hook JSON on stdin)\n")
 		return exitUsage
+	}
+	event := "PreToolUse"
+	if verb == "post-edit" {
+		event = "PostToolUse"
 	}
 	raw, err := io.ReadAll(stdin)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "hook: read stdin: %v\n", err)
-		return hookAllow(stdout, "")
+		return hookAllow(stdout, harness, event, "")
 	}
 	var in hookInput
 	if len(strings.TrimSpace(string(raw))) > 0 {
@@ -181,26 +271,32 @@ func runHook(root string, args []string, stdin io.Reader, stdout io.Writer) int 
 			// Unparseable hook payload: cannot govern what we cannot
 			// see. Allow loudly rather than lock the editor out.
 			fmt.Fprintf(os.Stderr, "hook: unparseable hook JSON (%v); allowing ungoverned\n", err)
-			return hookAllow(stdout, "Trace hook could not parse the hook payload; edit is ungoverned.")
+			if harness == "" {
+				harness = harnessCursor
+			}
+			return hookAllow(stdout, harness, event, "Trace hook could not parse the hook payload; edit is ungoverned.")
 		}
+	}
+	if harness == "" {
+		harness = in.harness()
 	}
 	abs, err := resolveRoot(root)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "hook: %v\n", err)
-		return hookAllow(stdout, "")
+		return hookAllow(stdout, harness, event, "")
 	}
 	edited := in.editedPath()
 	if edited == "" {
-		return hookAllow(stdout, "")
+		return hookAllow(stdout, harness, event, "")
 	}
 	rel, ok := relToRoot(abs, edited)
 	if !ok {
-		return hookAllow(stdout, "")
+		return hookAllow(stdout, harness, event, "")
 	}
 
 	if _, err := os.Stat(filepath.Join(abs, ".trace", "trace.db")); err != nil {
 		// Never create a store from a hook; uninitialized = ungoverned, loudly.
-		return hookAllow(stdout, fmt.Sprintf("Trace is not initialized in %s; edit to %s is ungoverned. Run trace init + trace install claude/cursor-hook --write.", abs, rel))
+		return hookAllow(stdout, harness, event, fmt.Sprintf("Trace is not initialized in %s; edit to %s is ungoverned. Run trace init + trace install claude/cursor-hook --write.", abs, rel))
 	}
 	st, err := store.Open(abs)
 	if err != nil {
@@ -208,7 +304,7 @@ func runHook(root string, args []string, stdin io.Reader, stdout io.Writer) int 
 		// must not lock the editor out (failClosed=false policy),
 		// but the bypass is stated, never silent.
 		fmt.Fprintf(os.Stderr, "hook: %v; allowing ungoverned\n", err)
-		return hookAllow(stdout, fmt.Sprintf("Trace store unavailable (%v); edit to %s is ungoverned.", err, rel))
+		return hookAllow(stdout, harness, event, fmt.Sprintf("Trace store unavailable (%v); edit to %s is ungoverned.", err, rel))
 	}
 	defer st.Close()
 	ctx := context.Background()
@@ -221,7 +317,7 @@ func runHook(root string, args []string, stdin io.Reader, stdout io.Writer) int 
 		session = "hook:" + ident.Actor
 	}
 
-	if args[0] == "post-edit" {
+	if verb == "post-edit" {
 		svc := domain.New(st)
 		payload, _ := json.Marshal(map[string]any{"path": rel, "source": "hook"})
 		if _, err := svc.RecordEvent(ctx, domain.RecordInput{
@@ -236,7 +332,7 @@ func runHook(root string, args []string, stdin io.Reader, stdout io.Writer) int 
 		if err := svc.ObserveTouchedPaths(ctx, []string{rel}, "hook", ""); err != nil {
 			fmt.Fprintf(os.Stderr, "hook: observe %s: %v\n", rel, err)
 		}
-		return hookAllow(stdout, "")
+		return hookAllow(stdout, harness, event, "")
 	}
 
 	// pre-edit: path-scoped gate, no task required. The gate logs
@@ -247,7 +343,7 @@ func runHook(root string, args []string, stdin io.Reader, stdout io.Writer) int 
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "hook: gate: %v; allowing ungoverned\n", err)
-		return hookAllow(stdout, fmt.Sprintf("Trace gate error (%v); edit to %s is ungoverned.", err, rel))
+		return hookAllow(stdout, harness, event, fmt.Sprintf("Trace gate error (%v); edit to %s is ungoverned.", err, rel))
 	}
 	if !res.Allowed {
 		var msgs []string
@@ -258,18 +354,24 @@ func runHook(root string, args []string, stdin io.Reader, stdout io.Writer) int 
 			}
 			msgs = append(msgs, msg)
 		}
-		return hookDeny(stdout, strings.Join(msgs, "\n"))
+		return hookDeny(stdout, harness, strings.Join(msgs, "\n"))
 	}
 	packet, err := domain.New(st).RulesForBudget(ctx, rel, "", hookRulesBudgetChars)
 	if err != nil {
-		return hookAllow(stdout, "")
+		return hookAllow(stdout, harness, event, "")
 	}
-	context := rulesPacket(packet)
-	if len(res.Warnings) > 0 {
+	context := rulesPacket(packet, rel)
+	// Gate warnings overlap the packet's (same governing rules);
+	// append only lines not already present — each warning once,
+	// scoped to this path's governing decisions.
+	for _, w := range res.Warnings {
+		if strings.Contains(context, w) {
+			continue
+		}
 		if context != "" {
 			context += "\n"
 		}
-		context += strings.Join(res.Warnings, "\n")
+		context += "- warning: " + w
 	}
-	return hookAllow(stdout, context)
+	return hookAllow(stdout, harness, event, context)
 }

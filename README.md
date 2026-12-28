@@ -39,6 +39,7 @@ trace rules --core --write                    # always-on core rules into AGENTS
 trace decisions                               # skeleton tree by layer
 trace propose <decision-id> --why "enterprise client requires SAML" --by agent:claude
 trace accept <proposal-id> --by user:ali      # or reject, with reason recorded
+trace withdraw <proposal-id> --by agent:claude --why "…"  # author takes back own proposal
 ```
 
 Decisions, tasks and goals get human short ids at creation (`D1`, `T1`,
@@ -50,7 +51,17 @@ preserves short ids (a collision with a different UUID in the target
 store assigns a fresh one and reports the remap in the import summary).
 
 An agent cannot directly supersede a user-authority decision, and
-cannot mint one either (it gets a proposal). When a decision changes,
+cannot mint one either (it gets a proposal). While a proposal
+targeting a governing decision is pending, the gate/hooks deny edits
+to governed paths and `trace check` fails the PR — resolve it first
+(user accepts/rejects, or the author withdraws it with
+`trace withdraw`); building in anticipation of an unaccepted rule
+change is exactly the drift proposals exist to prevent. At most one
+pending proposal per decision: a second is refused naming the
+existing one. Root decisions default to layer 0 for the user (the
+skeleton) and layer 2 for agents, so agent capture never pollutes
+the core block by omission; `--layer` overrides explicitly. When a
+decision changes,
 its descendants are flagged `needs_review` and the gate blocks edits
 under them until re-confirmed. A decision that no longer applies is
 retired (`trace decisions retire --why …`: leaves rules/core/gate,
@@ -437,17 +448,21 @@ trace install cursor-hook   # hooks.json pre/post → trace hook pre-edit/post-e
 is optional when paths/`--changed` scope the check. Editor hooks
 (`trace hook pre-edit/post-edit`, wired by `trace install claude` /
 `cursor-hook --write`) run it per edited file with no task at all:
-rules are injected before the edit, `needs_review` denies, and
-`file.edited` + observed files are auto-logged after. CI can run
-`trace check --base <ref>` to fail a PR whose changed paths are
-governed by `needs_review` decisions or stale core rules. With a
+budgeted rules are injected before the edit in one field per
+harness (Claude `additionalContext`, Cursor `agent_message` —
+install passes `--harness`), `needs_review` and pending proposals
+targeting governing decisions deny, and `file.edited` + observed
+files are auto-logged after. CI can run `trace check --base <ref>`
+to fail a PR whose changed paths are governed by `needs_review`
+decisions, pending proposals, or stale core rules. With a
 task it checks task
 existence and terminal state on edit; review
 PASS / operator claim / `--allow-done` are enforced by
 `trace transition`. It also resolves the governing accepted decisions
 for the touched paths and returns them as `rules[]`, blocks when a
-governing decision is flagged `needs_review` (stale governance), and
-warns on pending proposals. It cannot judge semantic conflict from a
+governing decision is flagged `needs_review` (stale governance) or
+has a pending superseding proposal (edit/done; export warns only).
+It cannot judge semantic conflict from a
 path list — it surfaces the rules; following them is the agent's job,
 proposing changes is the escape hatch. `trace decisions conflicts` lists possible-conflict pairs (same layer, overlapping applies_to, no relation) as an advisory. `trace stale [--json]`
 (MCP `trace_why action=stale`) is the deterministic staleness
@@ -486,7 +501,7 @@ not proof of freshness.
 
 | Area | Surface |
 |------|---------|
-| Decisions | `decide`, `rules`, `decisions` (incl. `export-files`/`import-files`), `propose`, `supersede`, `accept`, `reject` / MCP `trace_decide`, `trace_propose`, `trace_rules` |
+| Decisions | `decide`, `rules`, `decisions` (incl. `export-files`/`import-files`), `propose`, `supersede`, `accept`, `reject`, `withdraw` / MCP `trace_decide`, `trace_propose`, `trace_rules` |
 | Recorder | `record`, `timeline` / MCP `trace_timeline` |
 | Entities | `add`, `link`, `transition`, `review`, `tasks` |
 | Gate/hooks/check | `gate`, `hook pre-edit/post-edit`, `check --base` / MCP `trace_gate`; `--enforce` on transition + seed export |

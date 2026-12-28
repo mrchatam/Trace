@@ -21,9 +21,11 @@ import (
 // Changed paths come from `git diff --name-only <base>...HEAD`.
 // Governing accepted decisions for those paths are evaluated:
 // exit 1 when any governing decision is needs_review (stale
-// governance a PR must not merge under) or the AGENTS.md core-rules
-// block is stale; pending proposals touching changed paths are
-// reported, not failed (current rule still binds). The summary is
+// governance a PR must not merge under), a pending proposal would
+// supersede a governing decision for a changed path (benchmark
+// failure point 1: code must not merge in anticipation of an
+// unaccepted rule change), or the AGENTS.md core-rules block is
+// stale. The summary is
 // PR-comment sized: changed count, governing rules, pending
 // proposals, failures with remedies.
 //
@@ -91,6 +93,12 @@ func runCheck(root string, args []string, stdout io.Writer) int {
 	proposals := sortedViews(pending)
 
 	var failures []string
+	for _, p := range proposals {
+		label := decisionLabelCLI(p)
+		failures = append(failures, fmt.Sprintf(
+			"pending proposal %s (%s) would supersede a governing decision for changed paths — resolve it before merging: user accepts/rejects (`trace accept|reject %s --by user`) or author withdraws (`trace withdraw %s --by %s --why …`)",
+			label, p.Title, label, label, p.DecidedBy))
+	}
 	for _, r := range rules {
 		if r.NeedsReview {
 			label := decisionLabelCLI(r)
@@ -141,7 +149,7 @@ func runCheck(root string, args []string, stdout io.Writer) int {
 				decisionLabelCLI(r), r.Title, r.Layer, r.ChangeAuthority, mark)
 		}
 		for _, p := range proposals {
-			fmt.Fprintf(stdout, "  pending proposal %s (%s): current rule still binds until accepted\n",
+			fmt.Fprintf(stdout, "  pending proposal %s (%s): blocks merge until accepted/rejected/withdrawn\n",
 				decisionLabelCLI(p), p.Title)
 		}
 		for _, f := range failures {

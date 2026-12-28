@@ -160,7 +160,7 @@ func RenderMarkdown(p Packet) string {
 			}
 		}
 		for _, pr := range p.PendingProposals {
-			fmt.Fprintf(&b, "- pending proposal **%s** `%s` — current rule still binds until accepted\n", pr.Title, pr.ID)
+			fmt.Fprintf(&b, "- pending proposal **%s** `%s` — current rule binds; governed edits blocked until accepted/rejected/withdrawn\n", pr.Title, pr.ID)
 		}
 		b.WriteString("\n")
 	}
