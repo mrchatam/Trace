@@ -194,7 +194,7 @@ func claudeHookEntry(opts InstallOpts, root, verb string) map[string]any {
 	return map[string]any{
 		"matcher": claudeHookMatcher,
 		"hooks": []any{
-			map[string]any{"type": "command", "command": hookCommand(opts, root, verb)},
+			map[string]any{"type": "command", "command": hookCommand(opts, root, verb, "claude")},
 		},
 	}
 }

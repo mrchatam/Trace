@@ -69,12 +69,16 @@ func shellQuote(s string) string {
 
 // hookCommand is the installed hook command line: the trace binary
 // pinned to the absolute project root, reading hook JSON on stdin.
-func hookCommand(opts InstallOpts, root, verb string) string {
+// hookCommand builds the installed hook command. The harness is
+// explicit so hook output uses exactly one field in that harness's
+// shape (Claude additionalContext / Cursor agent_message) instead of
+// duplicating the packet into both.
+func hookCommand(opts InstallOpts, root, verb, harness string) string {
 	absRoot, err := filepath.Abs(root)
 	if err != nil {
 		absRoot = root
 	}
-	return shellQuote(traceBin(opts)) + " -C " + shellQuote(absRoot) + " hook " + verb
+	return shellQuote(traceBin(opts)) + " -C " + shellQuote(absRoot) + " hook " + verb + " --harness " + harness
 }
 
 // isTraceHookCommand reports whether a hook command entry is ours

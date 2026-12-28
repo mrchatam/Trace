@@ -56,7 +56,12 @@ as rules with reasons, instead of re-deciding or silently undoing them.
    agents recorded. Never silently break or drift from one: if reality
    contradicts a decision, propose a change with why
    (` + "`trace propose <id> --why …`" + ` / MCP ` + "`trace_propose action=propose`" + `)
-   and keep following the current rule until it is accepted.
+   and keep following the current rule until it is accepted. While a
+   proposal targeting a governing decision is pending, hooks/gate
+   deny edits to governed paths — resolve it (user accepts/rejects,
+   or the author withdraws: ` + "`trace withdraw <id> --by <author> --why …`" + `)
+   instead of building against either rule. One pending proposal per
+   decision; a second is refused naming the existing one.
    ` + "`needs_review`" + ` rules must be re-confirmed before you rely on them.
 2. **Session lineage:** start with ` + "`trace session start`" + `; spawning a child agent, pass
    ` + "`TRACE_PARENT_SESSION_ID=<your session> TRACE_SPAWNED_BY=agent:<you>`" + `
@@ -75,7 +80,10 @@ as rules with reasons, instead of re-deciding or silently undoing them.
    statement, why = the reason the next agent needs, applies_to = the
    code it governs. Agent-authority decisions bind immediately;
    user-authority decisions you can only propose — the user accepts or
-   rejects, with the reason recorded. Changing an agent decision:
+   rejects, with the reason recorded (you may withdraw your own
+   proposal). Root agent decisions default to layer 2; layer 0 is the
+   user's skeleton — pass --layer explicitly only when you mean it.
+   Changing an agent decision:
    supersede it with a recorded why, never edit history away.
 4. **Record consequential actions:** ` + "`trace record`" + ` / MCP
    ` + "`trace_timeline action=record`" + ` each consequential action as it happens

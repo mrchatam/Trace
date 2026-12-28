@@ -123,8 +123,9 @@ func TestRetireDecision(t *testing.T) {
 func TestRelayerDecision(t *testing.T) {
 	ctx := context.Background()
 	svc := newGovernanceService(t)
+	layer0 := 0 // explicit: simulates a pre-fix mis-filed agent decision
 	legacy, err := svc.Decide(ctx, DecideInput{
-		Title: "Mis-filed envelope", Rule: "wrap", Actor: "agent:x", Authority: "agent",
+		Title: "Mis-filed envelope", Rule: "wrap", Actor: "agent:x", Authority: "agent", Layer: &layer0,
 	})
 	if err != nil {
 		t.Fatal(err)

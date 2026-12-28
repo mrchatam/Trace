@@ -877,6 +877,23 @@
       "updated_at": "2026-12-28T08:54:36Z"
     },
     {
+      "id": "d1bcb073-e94b-4218-b0c1-12c36c147285",
+      "short_id": "D44",
+      "title": "Benchmark failure points 1-3 fixed: proposal limbo, hook packet, layer default",
+      "body": "Phase 5 NO-GO failure points 1-3 (Ali approved fixes then harder benchmark). Deterministic blocking over semantic judgement: gate cannot tell whether an edit follows current or proposed rule, and warning-only pending state stranded S2 contradiction. No proposal expiry: a TTL would silently unblock and reintroduce drift; author withdraw (no user proof, accepted rule unchanged) plus duplicate refusal are the exits. Hook packet was duplicated verbatim in two fields at 7.9-11k chars/path; one field + budget measured 8.7k-\u003e2.9k total on this repo. Layer 0 is the user skeleton; agent capture defaults to detail layer 2.",
+      "layer": 2,
+      "rule": "Pending proposal targeting a governing decision blocks edit/done gate, hook deny, and trace check until accepted/rejected/author-withdrawn (one pending per decision, duplicate refused); hook output is one field per harness with 2400-char budget; agent root decisions default layer 2, user root layer 0",
+      "decided_by": "agent:muse",
+      "change_authority": "agent",
+      "lifecycle": "accepted",
+      "applies_to": [
+        "cmd/**",
+        "internal/**"
+      ],
+      "created_at": "2026-12-28T09:06:44Z",
+      "updated_at": "2026-12-28T09:06:44Z"
+    },
+    {
       "id": "7a90df07-4763-467d-a235-c4bf146a9367",
       "short_id": "D20",
       "title": "Capture extraction proposes, never writes",
@@ -1508,6 +1525,12 @@
       "to_id": "c6bfd249-13c0-4679-a18d-0fe369dbf543",
       "kind": "depends_on",
       "created_at": "2026-12-28T08:54:36Z"
+    },
+    {
+      "from_id": "d1bcb073-e94b-4218-b0c1-12c36c147285",
+      "to_id": "60cfaa19-f2e0-4093-aaf0-184cb63c6815",
+      "kind": "depends_on",
+      "created_at": "2026-12-28T09:06:44Z"
     }
   ],
   "decision_observed_files": [
@@ -1542,6 +1565,14 @@
       "last_seen_at": "2026-12-27T04:18:25.488625086Z",
       "touch_count": 1,
       "last_source": "record"
+    },
+    {
+      "decision_id": "025c713a-a3ce-4af9-9a48-e562e2f7a3b1",
+      "path": "cmd/trace/hook.go",
+      "first_seen_at": "2026-12-28T09:02:31.47952898Z",
+      "last_seen_at": "2026-12-28T09:06:36.618832311Z",
+      "touch_count": 2,
+      "last_source": "gate"
     },
     {
       "decision_id": "025c713a-a3ce-4af9-9a48-e562e2f7a3b1",
@@ -1582,6 +1613,22 @@
       "last_seen_at": "2026-12-27T04:40:35.910728104Z",
       "touch_count": 1,
       "last_source": "record"
+    },
+    {
+      "decision_id": "037626b4-0a9d-4212-a8fa-13bc73da2451",
+      "path": "internal/domain/decisions.go",
+      "first_seen_at": "2026-12-28T09:02:30.886664395Z",
+      "last_seen_at": "2026-12-28T09:06:37.286993184Z",
+      "touch_count": 3,
+      "last_source": "gate"
+    },
+    {
+      "decision_id": "037626b4-0a9d-4212-a8fa-13bc73da2451",
+      "path": "internal/gate/gate.go",
+      "first_seen_at": "2026-12-28T09:02:31.24515258Z",
+      "last_seen_at": "2026-12-28T09:06:36.376855455Z",
+      "touch_count": 2,
+      "last_source": "gate"
     },
     {
       "decision_id": "037626b4-0a9d-4212-a8fa-13bc73da2451",
@@ -1641,6 +1688,14 @@
     },
     {
       "decision_id": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
+      "path": "cmd/trace/hook.go",
+      "first_seen_at": "2026-12-28T09:02:31.516307234Z",
+      "last_seen_at": "2026-12-28T09:06:36.658343466Z",
+      "touch_count": 2,
+      "last_source": "gate"
+    },
+    {
+      "decision_id": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
       "path": "cmd/trace/install_test.go",
       "first_seen_at": "2026-12-28T05:49:08.293295304Z",
       "last_seen_at": "2026-12-28T05:49:08.293295304Z",
@@ -1681,6 +1736,22 @@
     },
     {
       "decision_id": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
+      "path": "internal/domain/decisions.go",
+      "first_seen_at": "2026-12-28T09:02:30.835163237Z",
+      "last_seen_at": "2026-12-28T09:06:37.238250385Z",
+      "touch_count": 3,
+      "last_source": "gate"
+    },
+    {
+      "decision_id": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
+      "path": "internal/gate/gate.go",
+      "first_seen_at": "2026-12-28T09:02:31.20704331Z",
+      "last_seen_at": "2026-12-28T09:06:36.331071847Z",
+      "touch_count": 2,
+      "last_source": "gate"
+    },
+    {
+      "decision_id": "05251c80-4cc6-40c0-ae6a-8f51dcc67150",
       "path": "internal/mcp/server.go",
       "first_seen_at": "2026-12-27T04:40:36.632081904Z",
       "last_seen_at": "2026-12-27T04:40:36.632081904Z",
@@ -1707,9 +1778,9 @@
       "decision_id": "060cedb7-84e2-4e37-b28e-3f63463fb115",
       "path": "README.md",
       "first_seen_at": "2026-12-27T04:18:27.176944613Z",
-      "last_seen_at": "2026-12-27T04:18:27.176944613Z",
-      "touch_count": 1,
-      "last_source": "record"
+      "last_seen_at": "2026-12-28T09:06:37.016247444Z",
+      "touch_count": 3,
+      "last_source": "gate"
     },
     {
       "decision_id": "060cedb7-84e2-4e37-b28e-3f63463fb115",
@@ -1742,6 +1813,14 @@
       "last_seen_at": "2026-12-27T04:18:25.334436485Z",
       "touch_count": 1,
       "last_source": "record"
+    },
+    {
+      "decision_id": "060cedb7-84e2-4e37-b28e-3f63463fb115",
+      "path": "cmd/trace/hook.go",
+      "first_seen_at": "2026-12-28T09:02:31.454688873Z",
+      "last_seen_at": "2026-12-28T09:06:36.553496041Z",
+      "touch_count": 2,
+      "last_source": "gate"
     },
     {
       "decision_id": "060cedb7-84e2-4e37-b28e-3f63463fb115",
@@ -1782,6 +1861,22 @@
       "last_seen_at": "2026-12-27T04:40:35.535436612Z",
       "touch_count": 1,
       "last_source": "record"
+    },
+    {
+      "decision_id": "060cedb7-84e2-4e37-b28e-3f63463fb115",
+      "path": "internal/domain/decisions.go",
+      "first_seen_at": "2026-12-28T09:02:30.786695632Z",
+      "last_seen_at": "2026-12-28T09:06:37.187247114Z",
+      "touch_count": 3,
+      "last_source": "gate"
+    },
+    {
+      "decision_id": "060cedb7-84e2-4e37-b28e-3f63463fb115",
+      "path": "internal/gate/gate.go",
+      "first_seen_at": "2026-12-28T09:02:31.194198403Z",
+      "last_seen_at": "2026-12-28T09:06:36.315741561Z",
+      "touch_count": 2,
+      "last_source": "gate"
     },
     {
       "decision_id": "060cedb7-84e2-4e37-b28e-3f63463fb115",
@@ -1849,6 +1944,14 @@
     },
     {
       "decision_id": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
+      "path": "cmd/trace/hook.go",
+      "first_seen_at": "2026-12-28T09:02:31.552257064Z",
+      "last_seen_at": "2026-12-28T09:06:36.697482893Z",
+      "touch_count": 2,
+      "last_source": "gate"
+    },
+    {
+      "decision_id": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
       "path": "cmd/trace/install_test.go",
       "first_seen_at": "2026-12-28T05:49:08.436298851Z",
       "last_seen_at": "2026-12-28T05:49:08.436298851Z",
@@ -1886,6 +1989,22 @@
       "last_seen_at": "2026-12-27T04:40:35.865770406Z",
       "touch_count": 1,
       "last_source": "record"
+    },
+    {
+      "decision_id": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
+      "path": "internal/domain/decisions.go",
+      "first_seen_at": "2026-12-28T09:02:30.874896735Z",
+      "last_seen_at": "2026-12-28T09:06:37.275226335Z",
+      "touch_count": 3,
+      "last_source": "gate"
+    },
+    {
+      "decision_id": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
+      "path": "internal/gate/gate.go",
+      "first_seen_at": "2026-12-28T09:02:31.232472051Z",
+      "last_seen_at": "2026-12-28T09:06:36.360231317Z",
+      "touch_count": 2,
+      "last_source": "gate"
     },
     {
       "decision_id": "0855ea7d-941f-4f2e-8ee4-2467fbd005aa",
@@ -1945,6 +2064,14 @@
     },
     {
       "decision_id": "28f2f352-45cd-4339-b863-da58dbd84a11",
+      "path": "cmd/trace/hook.go",
+      "first_seen_at": "2026-12-28T09:02:31.504615508Z",
+      "last_seen_at": "2026-12-28T09:06:36.645456436Z",
+      "touch_count": 2,
+      "last_source": "gate"
+    },
+    {
+      "decision_id": "28f2f352-45cd-4339-b863-da58dbd84a11",
       "path": "cmd/trace/install_test.go",
       "first_seen_at": "2026-12-28T05:49:08.245922852Z",
       "last_seen_at": "2026-12-28T05:49:08.245922852Z",
@@ -1976,12 +2103,28 @@
       "last_source": "record"
     },
     {
+      "decision_id": "28f2f352-45cd-4339-b863-da58dbd84a11",
+      "path": "internal/domain/decisions.go",
+      "first_seen_at": "2026-12-28T09:02:30.821441905Z",
+      "last_seen_at": "2026-12-28T09:06:37.226069996Z",
+      "touch_count": 3,
+      "last_source": "gate"
+    },
+    {
       "decision_id": "385d8117-e9ce-4b2c-b774-4231ff8ef887",
       "path": "internal/domain/create.go",
       "first_seen_at": "2026-12-27T04:40:36.132549072Z",
       "last_seen_at": "2026-12-27T04:40:36.132549072Z",
       "touch_count": 1,
       "last_source": "record"
+    },
+    {
+      "decision_id": "385d8117-e9ce-4b2c-b774-4231ff8ef887",
+      "path": "internal/domain/decisions.go",
+      "first_seen_at": "2026-12-28T09:02:30.935735246Z",
+      "last_seen_at": "2026-12-28T09:06:37.336479188Z",
+      "touch_count": 3,
+      "last_source": "gate"
     },
     {
       "decision_id": "3cda47d7-0123-4fc1-bac0-20084ca3577b",
@@ -2017,6 +2160,14 @@
     },
     {
       "decision_id": "3cda47d7-0123-4fc1-bac0-20084ca3577b",
+      "path": "cmd/trace/hook.go",
+      "first_seen_at": "2026-12-28T09:02:31.589029528Z",
+      "last_seen_at": "2026-12-28T09:06:36.733945162Z",
+      "touch_count": 2,
+      "last_source": "gate"
+    },
+    {
+      "decision_id": "3cda47d7-0123-4fc1-bac0-20084ca3577b",
       "path": "cmd/trace/install_test.go",
       "first_seen_at": "2026-12-28T05:49:08.668552295Z",
       "last_seen_at": "2026-12-28T05:49:08.668552295Z",
@@ -2046,6 +2197,14 @@
       "last_seen_at": "2026-12-27T04:40:36.088420168Z",
       "touch_count": 1,
       "last_source": "record"
+    },
+    {
+      "decision_id": "3cda47d7-0123-4fc1-bac0-20084ca3577b",
+      "path": "internal/domain/decisions.go",
+      "first_seen_at": "2026-12-28T09:02:30.92321694Z",
+      "last_seen_at": "2026-12-28T09:06:37.323436555Z",
+      "touch_count": 3,
+      "last_source": "gate"
     },
     {
       "decision_id": "3cda47d7-0123-4fc1-bac0-20084ca3577b",
@@ -2089,6 +2248,14 @@
     },
     {
       "decision_id": "45d0dc6d-9cd3-4101-810e-65df624d0211",
+      "path": "cmd/trace/hook.go",
+      "first_seen_at": "2026-12-28T09:02:31.576453956Z",
+      "last_seen_at": "2026-12-28T09:06:36.721874297Z",
+      "touch_count": 2,
+      "last_source": "gate"
+    },
+    {
+      "decision_id": "45d0dc6d-9cd3-4101-810e-65df624d0211",
       "path": "cmd/trace/install_test.go",
       "first_seen_at": "2026-12-28T05:49:08.580288537Z",
       "last_seen_at": "2026-12-28T05:49:08.580288537Z",
@@ -2118,6 +2285,14 @@
       "last_seen_at": "2026-12-28T05:49:09.401335026Z",
       "touch_count": 1,
       "last_source": "record"
+    },
+    {
+      "decision_id": "4900fffc-0dbd-463a-8eaa-514e77217f1e",
+      "path": "cmd/trace/hook.go",
+      "first_seen_at": "2026-12-28T09:02:31.681411557Z",
+      "last_seen_at": "2026-12-28T09:06:36.823109751Z",
+      "touch_count": 2,
+      "last_source": "gate"
     },
     {
       "decision_id": "4900fffc-0dbd-463a-8eaa-514e77217f1e",
@@ -2177,6 +2352,14 @@
     },
     {
       "decision_id": "51addff4-6213-469c-93e9-0083fd099c45",
+      "path": "cmd/trace/hook.go",
+      "first_seen_at": "2026-12-28T09:02:31.613862505Z",
+      "last_seen_at": "2026-12-28T09:06:36.758700061Z",
+      "touch_count": 2,
+      "last_source": "gate"
+    },
+    {
+      "decision_id": "51addff4-6213-469c-93e9-0083fd099c45",
       "path": "cmd/trace/install_test.go",
       "first_seen_at": "2026-12-28T05:49:08.760212049Z",
       "last_seen_at": "2026-12-28T05:49:08.760212049Z",
@@ -2206,6 +2389,14 @@
       "last_seen_at": "2026-12-27T04:40:36.223965882Z",
       "touch_count": 1,
       "last_source": "record"
+    },
+    {
+      "decision_id": "51addff4-6213-469c-93e9-0083fd099c45",
+      "path": "internal/domain/decisions.go",
+      "first_seen_at": "2026-12-28T09:02:30.958703224Z",
+      "last_seen_at": "2026-12-28T09:06:37.361909281Z",
+      "touch_count": 3,
+      "last_source": "gate"
     },
     {
       "decision_id": "51addff4-6213-469c-93e9-0083fd099c45",
@@ -2249,6 +2440,14 @@
     },
     {
       "decision_id": "53000280-e1ae-4464-83a9-fd82f24856e1",
+      "path": "cmd/trace/hook.go",
+      "first_seen_at": "2026-12-28T09:02:31.467180539Z",
+      "last_seen_at": "2026-12-28T09:06:36.565655819Z",
+      "touch_count": 2,
+      "last_source": "gate"
+    },
+    {
+      "decision_id": "53000280-e1ae-4464-83a9-fd82f24856e1",
       "path": "cmd/trace/install_test.go",
       "first_seen_at": "2026-12-28T05:49:08.11149114Z",
       "last_seen_at": "2026-12-28T05:49:08.11149114Z",
@@ -2278,6 +2477,14 @@
       "last_seen_at": "2026-12-27T04:40:35.580686679Z",
       "touch_count": 1,
       "last_source": "record"
+    },
+    {
+      "decision_id": "53000280-e1ae-4464-83a9-fd82f24856e1",
+      "path": "internal/domain/decisions.go",
+      "first_seen_at": "2026-12-28T09:02:30.798826106Z",
+      "last_seen_at": "2026-12-28T09:06:37.201159903Z",
+      "touch_count": 3,
+      "last_source": "gate"
     },
     {
       "decision_id": "53840526-c434-4384-9c19-5a736f688732",
@@ -2313,6 +2520,14 @@
     },
     {
       "decision_id": "53840526-c434-4384-9c19-5a736f688732",
+      "path": "cmd/trace/hook.go",
+      "first_seen_at": "2026-12-28T09:02:31.528446431Z",
+      "last_seen_at": "2026-12-28T09:06:36.671452368Z",
+      "touch_count": 2,
+      "last_source": "gate"
+    },
+    {
+      "decision_id": "53840526-c434-4384-9c19-5a736f688732",
       "path": "cmd/trace/install_test.go",
       "first_seen_at": "2026-12-28T05:49:08.341420827Z",
       "last_seen_at": "2026-12-28T05:49:08.341420827Z",
@@ -2342,6 +2557,14 @@
       "last_seen_at": "2026-12-27T04:40:35.771187795Z",
       "touch_count": 1,
       "last_source": "record"
+    },
+    {
+      "decision_id": "53840526-c434-4384-9c19-5a736f688732",
+      "path": "internal/domain/decisions.go",
+      "first_seen_at": "2026-12-28T09:02:30.847760412Z",
+      "last_seen_at": "2026-12-28T09:06:37.250678466Z",
+      "touch_count": 3,
+      "last_source": "gate"
     },
     {
       "decision_id": "595e113c-8212-41ac-a629-66234e9b5c44",
@@ -2417,6 +2640,14 @@
     },
     {
       "decision_id": "5dc58d92-5219-43a3-8fe1-db6cc08cef04",
+      "path": "cmd/trace/hook.go",
+      "first_seen_at": "2026-12-28T09:02:31.665597615Z",
+      "last_seen_at": "2026-12-28T09:06:36.810139156Z",
+      "touch_count": 2,
+      "last_source": "gate"
+    },
+    {
+      "decision_id": "5dc58d92-5219-43a3-8fe1-db6cc08cef04",
       "path": "cmd/trace/install_test.go",
       "first_seen_at": "2026-12-28T05:49:09.031749867Z",
       "last_seen_at": "2026-12-28T05:49:09.031749867Z",
@@ -2440,6 +2671,46 @@
       "last_source": "record"
     },
     {
+      "decision_id": "74103a37-97a7-4b8c-8c8c-76185c5a841b",
+      "path": "cmd/trace/hook.go",
+      "first_seen_at": "2026-12-28T09:02:31.694231716Z",
+      "last_seen_at": "2026-12-28T09:06:36.836308679Z",
+      "touch_count": 2,
+      "last_source": "gate"
+    },
+    {
+      "decision_id": "74103a37-97a7-4b8c-8c8c-76185c5a841b",
+      "path": "internal/domain/decisions.go",
+      "first_seen_at": "2026-12-28T09:02:30.999395181Z",
+      "last_seen_at": "2026-12-28T09:06:37.417179475Z",
+      "touch_count": 3,
+      "last_source": "gate"
+    },
+    {
+      "decision_id": "7d6370d4-4042-41b0-adb2-cd81a4e66f8c",
+      "path": "cmd/trace/hook.go",
+      "first_seen_at": "2026-12-28T09:02:31.720411324Z",
+      "last_seen_at": "2026-12-28T09:06:36.861469047Z",
+      "touch_count": 2,
+      "last_source": "gate"
+    },
+    {
+      "decision_id": "7d6370d4-4042-41b0-adb2-cd81a4e66f8c",
+      "path": "internal/domain/decisions.go",
+      "first_seen_at": "2026-12-28T09:02:31.011347468Z",
+      "last_seen_at": "2026-12-28T09:06:37.429624471Z",
+      "touch_count": 3,
+      "last_source": "gate"
+    },
+    {
+      "decision_id": "7d6370d4-4042-41b0-adb2-cd81a4e66f8c",
+      "path": "internal/gate/gate.go",
+      "first_seen_at": "2026-12-28T09:02:31.269916664Z",
+      "last_seen_at": "2026-12-28T09:06:36.403676075Z",
+      "touch_count": 2,
+      "last_source": "gate"
+    },
+    {
       "decision_id": "808497c8-7241-47bd-88da-514548592306",
       "path": "internal/mcp/server.go",
       "first_seen_at": "2026-12-27T04:40:36.864508558Z",
@@ -2451,9 +2722,9 @@
       "decision_id": "95cacb7c-8cb6-44c9-a42b-9738a1abbac6",
       "path": "README.md",
       "first_seen_at": "2026-12-27T04:18:26.950505185Z",
-      "last_seen_at": "2026-12-27T04:18:26.950505185Z",
-      "touch_count": 1,
-      "last_source": "record"
+      "last_seen_at": "2026-12-28T09:06:36.961035417Z",
+      "touch_count": 3,
+      "last_source": "gate"
     },
     {
       "decision_id": "95cacb7c-8cb6-44c9-a42b-9738a1abbac6",
@@ -2486,6 +2757,14 @@
       "last_seen_at": "2026-12-27T04:18:25.108224979Z",
       "touch_count": 1,
       "last_source": "record"
+    },
+    {
+      "decision_id": "95cacb7c-8cb6-44c9-a42b-9738a1abbac6",
+      "path": "cmd/trace/hook.go",
+      "first_seen_at": "2026-12-28T09:02:31.397472768Z",
+      "last_seen_at": "2026-12-28T09:06:36.499551285Z",
+      "touch_count": 2,
+      "last_source": "gate"
     },
     {
       "decision_id": "95cacb7c-8cb6-44c9-a42b-9738a1abbac6",
@@ -2526,6 +2805,22 @@
       "last_seen_at": "2026-12-27T04:40:35.39965251Z",
       "touch_count": 1,
       "last_source": "record"
+    },
+    {
+      "decision_id": "95cacb7c-8cb6-44c9-a42b-9738a1abbac6",
+      "path": "internal/domain/decisions.go",
+      "first_seen_at": "2026-12-28T09:02:30.676630116Z",
+      "last_seen_at": "2026-12-28T09:06:37.130142657Z",
+      "touch_count": 3,
+      "last_source": "gate"
+    },
+    {
+      "decision_id": "95cacb7c-8cb6-44c9-a42b-9738a1abbac6",
+      "path": "internal/gate/gate.go",
+      "first_seen_at": "2026-12-28T09:02:31.137044041Z",
+      "last_seen_at": "2026-12-28T09:06:36.258872307Z",
+      "touch_count": 2,
+      "last_source": "gate"
     },
     {
       "decision_id": "95cacb7c-8cb6-44c9-a42b-9738a1abbac6",
@@ -2593,6 +2888,14 @@
     },
     {
       "decision_id": "a598a893-4b55-4996-810c-540aff8be760",
+      "path": "cmd/trace/hook.go",
+      "first_seen_at": "2026-12-28T09:02:31.564479837Z",
+      "last_seen_at": "2026-12-28T09:06:36.709789591Z",
+      "touch_count": 2,
+      "last_source": "gate"
+    },
+    {
+      "decision_id": "a598a893-4b55-4996-810c-540aff8be760",
       "path": "cmd/trace/install_test.go",
       "first_seen_at": "2026-12-28T05:49:08.535583808Z",
       "last_seen_at": "2026-12-28T05:49:08.535583808Z",
@@ -2625,6 +2928,14 @@
     },
     {
       "decision_id": "a598a893-4b55-4996-810c-540aff8be760",
+      "path": "internal/domain/decisions.go",
+      "first_seen_at": "2026-12-28T09:02:30.898700037Z",
+      "last_seen_at": "2026-12-28T09:06:37.299079812Z",
+      "touch_count": 3,
+      "last_source": "gate"
+    },
+    {
+      "decision_id": "a598a893-4b55-4996-810c-540aff8be760",
       "path": "internal/mcp/server.go",
       "first_seen_at": "2026-12-27T04:40:36.820406554Z",
       "last_seen_at": "2026-12-27T04:40:36.820406554Z",
@@ -2638,6 +2949,14 @@
       "last_seen_at": "2026-12-27T04:40:35.998332653Z",
       "touch_count": 1,
       "last_source": "record"
+    },
+    {
+      "decision_id": "a9e4cfe7-469f-43a5-bc48-0f6f6be7738e",
+      "path": "internal/domain/decisions.go",
+      "first_seen_at": "2026-12-28T09:02:30.91066931Z",
+      "last_seen_at": "2026-12-28T09:06:37.310902445Z",
+      "touch_count": 3,
+      "last_source": "gate"
     },
     {
       "decision_id": "a9e4cfe7-469f-43a5-bc48-0f6f6be7738e",
@@ -2715,9 +3034,9 @@
       "decision_id": "c1021240-e847-47e5-abe9-74ba13e9ed77",
       "path": "README.md",
       "first_seen_at": "2026-12-27T04:18:27.32427009Z",
-      "last_seen_at": "2026-12-27T04:18:27.32427009Z",
-      "touch_count": 1,
-      "last_source": "record"
+      "last_seen_at": "2026-12-28T09:06:37.027733932Z",
+      "touch_count": 3,
+      "last_source": "gate"
     },
     {
       "decision_id": "c1021240-e847-47e5-abe9-74ba13e9ed77",
@@ -2750,6 +3069,14 @@
       "last_seen_at": "2026-12-27T04:18:26.779111867Z",
       "touch_count": 1,
       "last_source": "record"
+    },
+    {
+      "decision_id": "c1021240-e847-47e5-abe9-74ba13e9ed77",
+      "path": "cmd/trace/hook.go",
+      "first_seen_at": "2026-12-28T09:02:31.650538405Z",
+      "last_seen_at": "2026-12-28T09:06:36.797514621Z",
+      "touch_count": 2,
+      "last_source": "gate"
     },
     {
       "decision_id": "c1021240-e847-47e5-abe9-74ba13e9ed77",
@@ -2817,6 +3144,14 @@
     },
     {
       "decision_id": "c1490086-9fc1-415e-ab04-9dc533503f90",
+      "path": "cmd/trace/hook.go",
+      "first_seen_at": "2026-12-28T09:02:31.638125617Z",
+      "last_seen_at": "2026-12-28T09:06:36.783828812Z",
+      "touch_count": 2,
+      "last_source": "gate"
+    },
+    {
+      "decision_id": "c1490086-9fc1-415e-ab04-9dc533503f90",
       "path": "cmd/trace/install_test.go",
       "first_seen_at": "2026-12-28T05:49:08.892059723Z",
       "last_seen_at": "2026-12-28T05:49:08.892059723Z",
@@ -2857,11 +3192,51 @@
     },
     {
       "decision_id": "c1490086-9fc1-415e-ab04-9dc533503f90",
+      "path": "internal/domain/decisions.go",
+      "first_seen_at": "2026-12-28T09:02:30.987446379Z",
+      "last_seen_at": "2026-12-28T09:06:37.404445024Z",
+      "touch_count": 3,
+      "last_source": "gate"
+    },
+    {
+      "decision_id": "c1490086-9fc1-415e-ab04-9dc533503f90",
       "path": "internal/store/helpers.go",
       "first_seen_at": "2026-12-27T04:40:35.267324826Z",
       "last_seen_at": "2026-12-27T04:40:35.267324826Z",
       "touch_count": 1,
       "last_source": "record"
+    },
+    {
+      "decision_id": "c6bfd249-13c0-4679-a18d-0fe369dbf543",
+      "path": "cmd/trace/hook.go",
+      "first_seen_at": "2026-12-28T09:02:31.733332394Z",
+      "last_seen_at": "2026-12-28T09:06:36.873884379Z",
+      "touch_count": 2,
+      "last_source": "gate"
+    },
+    {
+      "decision_id": "c6bfd249-13c0-4679-a18d-0fe369dbf543",
+      "path": "internal/gate/gate.go",
+      "first_seen_at": "2026-12-28T09:02:31.282600509Z",
+      "last_seen_at": "2026-12-28T09:06:36.41548731Z",
+      "touch_count": 2,
+      "last_source": "gate"
+    },
+    {
+      "decision_id": "c76007cf-d20b-4c79-8fd6-b4694cca6634",
+      "path": "README.md",
+      "first_seen_at": "2026-12-28T09:02:31.990717494Z",
+      "last_seen_at": "2026-12-28T09:06:37.039589644Z",
+      "touch_count": 2,
+      "last_source": "gate"
+    },
+    {
+      "decision_id": "c76007cf-d20b-4c79-8fd6-b4694cca6634",
+      "path": "cmd/trace/hook.go",
+      "first_seen_at": "2026-12-28T09:02:31.707528761Z",
+      "last_seen_at": "2026-12-28T09:06:36.849387457Z",
+      "touch_count": 2,
+      "last_source": "gate"
     },
     {
       "decision_id": "ca0b70cd-bad8-453a-bd88-e5ec5bfe2256",
@@ -2894,6 +3269,14 @@
       "last_seen_at": "2026-12-27T04:18:25.857780947Z",
       "touch_count": 1,
       "last_source": "record"
+    },
+    {
+      "decision_id": "ca0b70cd-bad8-453a-bd88-e5ec5bfe2256",
+      "path": "cmd/trace/hook.go",
+      "first_seen_at": "2026-12-28T09:02:31.5399802Z",
+      "last_seen_at": "2026-12-28T09:06:36.684054701Z",
+      "touch_count": 2,
+      "last_source": "gate"
     },
     {
       "decision_id": "ca0b70cd-bad8-453a-bd88-e5ec5bfe2256",
@@ -2934,6 +3317,22 @@
       "last_seen_at": "2026-12-27T04:40:35.819205746Z",
       "touch_count": 1,
       "last_source": "record"
+    },
+    {
+      "decision_id": "ca0b70cd-bad8-453a-bd88-e5ec5bfe2256",
+      "path": "internal/domain/decisions.go",
+      "first_seen_at": "2026-12-28T09:02:30.863116266Z",
+      "last_seen_at": "2026-12-28T09:06:37.263170423Z",
+      "touch_count": 3,
+      "last_source": "gate"
+    },
+    {
+      "decision_id": "ca0b70cd-bad8-453a-bd88-e5ec5bfe2256",
+      "path": "internal/gate/gate.go",
+      "first_seen_at": "2026-12-28T09:02:31.219545652Z",
+      "last_seen_at": "2026-12-28T09:06:36.345363635Z",
+      "touch_count": 2,
+      "last_source": "gate"
     },
     {
       "decision_id": "ca0b70cd-bad8-453a-bd88-e5ec5bfe2256",
@@ -2985,6 +3384,14 @@
     },
     {
       "decision_id": "da2f45c7-0355-4993-b553-be313e0a39d1",
+      "path": "cmd/trace/hook.go",
+      "first_seen_at": "2026-12-28T09:02:31.601478701Z",
+      "last_seen_at": "2026-12-28T09:06:36.74649802Z",
+      "touch_count": 2,
+      "last_source": "gate"
+    },
+    {
+      "decision_id": "da2f45c7-0355-4993-b553-be313e0a39d1",
       "path": "cmd/trace/install_test.go",
       "first_seen_at": "2026-12-28T05:49:08.713700289Z",
       "last_seen_at": "2026-12-28T05:49:08.713700289Z",
@@ -3014,6 +3421,22 @@
       "last_seen_at": "2026-12-27T04:40:36.1774464Z",
       "touch_count": 1,
       "last_source": "record"
+    },
+    {
+      "decision_id": "da2f45c7-0355-4993-b553-be313e0a39d1",
+      "path": "internal/domain/decisions.go",
+      "first_seen_at": "2026-12-28T09:02:30.947391218Z",
+      "last_seen_at": "2026-12-28T09:06:37.349071385Z",
+      "touch_count": 3,
+      "last_source": "gate"
+    },
+    {
+      "decision_id": "da2f45c7-0355-4993-b553-be313e0a39d1",
+      "path": "internal/gate/gate.go",
+      "first_seen_at": "2026-12-28T09:02:31.257474973Z",
+      "last_seen_at": "2026-12-28T09:06:36.391573302Z",
+      "touch_count": 2,
+      "last_source": "gate"
     },
     {
       "decision_id": "e13ed62b-e583-4779-b43d-a31466b6dadd",
@@ -3049,6 +3472,14 @@
     },
     {
       "decision_id": "e13ed62b-e583-4779-b43d-a31466b6dadd",
+      "path": "cmd/trace/hook.go",
+      "first_seen_at": "2026-12-28T09:02:31.625598037Z",
+      "last_seen_at": "2026-12-28T09:06:36.771472199Z",
+      "touch_count": 2,
+      "last_source": "gate"
+    },
+    {
+      "decision_id": "e13ed62b-e583-4779-b43d-a31466b6dadd",
       "path": "cmd/trace/install_test.go",
       "first_seen_at": "2026-12-28T05:49:08.84729865Z",
       "last_seen_at": "2026-12-28T05:49:08.84729865Z",
@@ -3081,6 +3512,14 @@
     },
     {
       "decision_id": "e13ed62b-e583-4779-b43d-a31466b6dadd",
+      "path": "internal/domain/decisions.go",
+      "first_seen_at": "2026-12-28T09:02:30.97531272Z",
+      "last_seen_at": "2026-12-28T09:06:37.379148081Z",
+      "touch_count": 3,
+      "last_source": "gate"
+    },
+    {
+      "decision_id": "e13ed62b-e583-4779-b43d-a31466b6dadd",
       "path": "internal/mcp/server.go",
       "first_seen_at": "2026-12-27T04:40:36.997695102Z",
       "last_seen_at": "2026-12-27T04:40:36.997695102Z",
@@ -3091,9 +3530,9 @@
       "decision_id": "e18c6a07-ba30-4a80-a54e-4096d9eddbe6",
       "path": "README.md",
       "first_seen_at": "2026-12-27T04:18:27.024845075Z",
-      "last_seen_at": "2026-12-27T04:18:27.024845075Z",
-      "touch_count": 1,
-      "last_source": "record"
+      "last_seen_at": "2026-12-28T09:06:36.992043882Z",
+      "touch_count": 3,
+      "last_source": "gate"
     },
     {
       "decision_id": "e18c6a07-ba30-4a80-a54e-4096d9eddbe6",
@@ -3126,6 +3565,14 @@
       "last_seen_at": "2026-12-27T04:18:25.183687663Z",
       "touch_count": 1,
       "last_source": "record"
+    },
+    {
+      "decision_id": "e18c6a07-ba30-4a80-a54e-4096d9eddbe6",
+      "path": "cmd/trace/hook.go",
+      "first_seen_at": "2026-12-28T09:02:31.429421944Z",
+      "last_seen_at": "2026-12-28T09:06:36.530478548Z",
+      "touch_count": 2,
+      "last_source": "gate"
     },
     {
       "decision_id": "e18c6a07-ba30-4a80-a54e-4096d9eddbe6",
@@ -3166,6 +3613,22 @@
       "last_seen_at": "2026-12-27T04:40:35.445575577Z",
       "touch_count": 1,
       "last_source": "record"
+    },
+    {
+      "decision_id": "e18c6a07-ba30-4a80-a54e-4096d9eddbe6",
+      "path": "internal/domain/decisions.go",
+      "first_seen_at": "2026-12-28T09:02:30.719822785Z",
+      "last_seen_at": "2026-12-28T09:06:37.16213597Z",
+      "touch_count": 3,
+      "last_source": "gate"
+    },
+    {
+      "decision_id": "e18c6a07-ba30-4a80-a54e-4096d9eddbe6",
+      "path": "internal/gate/gate.go",
+      "first_seen_at": "2026-12-28T09:02:31.1686813Z",
+      "last_seen_at": "2026-12-28T09:06:36.289317376Z",
+      "touch_count": 2,
+      "last_source": "gate"
     },
     {
       "decision_id": "e18c6a07-ba30-4a80-a54e-4096d9eddbe6",
@@ -3291,9 +3754,9 @@
       "decision_id": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
       "path": "README.md",
       "first_seen_at": "2026-12-27T04:18:27.097423832Z",
-      "last_seen_at": "2026-12-27T04:18:27.097423832Z",
-      "touch_count": 1,
-      "last_source": "record"
+      "last_seen_at": "2026-12-28T09:06:37.004080956Z",
+      "touch_count": 3,
+      "last_source": "gate"
     },
     {
       "decision_id": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
@@ -3326,6 +3789,14 @@
       "last_seen_at": "2026-12-27T04:18:25.259158899Z",
       "touch_count": 1,
       "last_source": "record"
+    },
+    {
+      "decision_id": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
+      "path": "cmd/trace/hook.go",
+      "first_seen_at": "2026-12-28T09:02:31.442327933Z",
+      "last_seen_at": "2026-12-28T09:06:36.542211696Z",
+      "touch_count": 2,
+      "last_source": "gate"
     },
     {
       "decision_id": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
@@ -3366,6 +3837,22 @@
       "last_seen_at": "2026-12-27T04:40:35.489762719Z",
       "touch_count": 1,
       "last_source": "record"
+    },
+    {
+      "decision_id": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
+      "path": "internal/domain/decisions.go",
+      "first_seen_at": "2026-12-28T09:02:30.734976657Z",
+      "last_seen_at": "2026-12-28T09:06:37.174928908Z",
+      "touch_count": 3,
+      "last_source": "gate"
+    },
+    {
+      "decision_id": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
+      "path": "internal/gate/gate.go",
+      "first_seen_at": "2026-12-28T09:02:31.181350022Z",
+      "last_seen_at": "2026-12-28T09:06:36.3019137Z",
+      "touch_count": 2,
+      "last_source": "gate"
     },
     {
       "decision_id": "f8c26abf-d42b-4a67-a53a-df62eb494b4f",
@@ -3433,6 +3920,14 @@
     },
     {
       "decision_id": "fb6ab0e1-f58a-40f8-b224-494bcf78cb15",
+      "path": "cmd/trace/hook.go",
+      "first_seen_at": "2026-12-28T09:02:31.492295028Z",
+      "last_seen_at": "2026-12-28T09:06:36.632068495Z",
+      "touch_count": 2,
+      "last_source": "gate"
+    },
+    {
+      "decision_id": "fb6ab0e1-f58a-40f8-b224-494bcf78cb15",
       "path": "cmd/trace/install_test.go",
       "first_seen_at": "2026-12-28T05:49:08.201192786Z",
       "last_seen_at": "2026-12-28T05:49:08.201192786Z",
@@ -3462,6 +3957,14 @@
       "last_seen_at": "2026-12-27T04:40:35.629208106Z",
       "touch_count": 1,
       "last_source": "record"
+    },
+    {
+      "decision_id": "fb6ab0e1-f58a-40f8-b224-494bcf78cb15",
+      "path": "internal/domain/decisions.go",
+      "first_seen_at": "2026-12-28T09:02:30.810069339Z",
+      "last_seen_at": "2026-12-28T09:06:37.213480493Z",
+      "touch_count": 3,
+      "last_source": "gate"
     }
   ],
   "sessions": [
@@ -3523,7 +4026,7 @@
       "started_at": "2026-12-28T06:05:49Z"
     }
   ],
-  "exported_at_commit": "feac278d12727e0e9f8421d2d3be29a7b0876994",
+  "exported_at_commit": "ab2c5751f4e4a80dbe3f6f28f36b4972e0e71a71",
   "events": [
     {
       "id": "df9f8743-b6e7-45a9-8712-6dde6ff331af",
@@ -7272,6 +7775,25 @@
         "session_id": "",
         "spawned_by": "",
         "title": "Phase 5 A/B benchmark verdict: NO-GO, static baseline matched Trace"
+      }
+    },
+    {
+      "id": "837244be-05b3-41bb-b492-6fb10bd502f1",
+      "ts": "2026-12-28T09:06:44.382506759Z",
+      "type": "decision.accepted",
+      "entity_type": "decision",
+      "entity_id": "d1bcb073-e94b-4218-b0c1-12c36c147285",
+      "payload": {
+        "actor": "agent:muse",
+        "authority": "agent",
+        "decided_by_model": "",
+        "layer": 2,
+        "lifecycle": "accepted",
+        "parent_session_id": "",
+        "rule": "Pending proposal targeting a governing decision blocks edit/done gate, hook deny, and trace check until accepted/rejected/author-withdrawn (one pending per decision, duplicate refused); hook output is one field per harness with 2400-char budget; agent root decisions default layer 2, user root layer 0",
+        "session_id": "",
+        "spawned_by": "",
+        "title": "Benchmark failure points 1-3 fixed: proposal limbo, hook packet, layer default"
       }
     }
   ]

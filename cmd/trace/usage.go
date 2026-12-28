@@ -87,17 +87,22 @@ linked provenance (depth = causal hops), decisions-first hits, impact.
 No graph-expansion sections; use trace why / trace impact walk.`,
 	"gate": `usage: trace gate [--task <ref>] [--for edit|done|export] [--path <p>]… [--changed]
 Gate check + governing rules as JSON. Task optional when paths or
---changed (git worktree diff + untracked) are given. Exit 0/1.`,
-	"hook": `usage: trace hook pre-edit|post-edit
+--changed (git worktree diff + untracked) are given. Edit/done
+block on needs_review governance and on pending proposals targeting
+governing decisions. Exit 0/1.`,
+	"hook": `usage: trace hook pre-edit|post-edit [--harness claude|cursor]
 Editor hook entry (Claude Code / Cursor): reads hook JSON on stdin,
-extracts the edited path, injects governing rules before the edit
-(denies on needs_review) and auto-logs file.edited + observed files
-after it. No TRACE_TASK_ID needed. Wired by trace install
-claude/cursor-hook --write.`,
+extracts the edited path, injects budgeted governing rules before
+the edit in one field per harness (Claude additionalContext, Cursor
+agent_message; denies on needs_review or a pending proposal
+targeting a governing decision) and auto-logs file.edited +
+observed files after it. No TRACE_TASK_ID needed. Wired by trace
+install claude/cursor-hook --write (passes --harness).`,
 	"check": `usage: trace check --base <ref> [--agents AGENTS.md] [--json]
 CI/PR governance check: governing rules + pending proposals for
 paths changed in <base>...HEAD. Exit 1 if a governing decision is
-needs_review or AGENTS.md core rules are stale.`,
+needs_review, a pending proposal targets a governing decision, or
+AGENTS.md core rules are stale.`,
 	"migrate": `usage: trace migrate status
 Report applied / embedded migration versions.`,
 	"migrate status": `usage: trace migrate status
@@ -276,7 +281,9 @@ conflicts).`,
 	"propose": `usage: trace propose <decision-ref> --why <text> [--title <t>]
          [--rule <text>] [--trigger <t>] [--authority …]
          [--applies-to <glob>]… [--by <actor>] [--json]
-Propose a successor; the current rule binds until accepted.`,
+Propose a successor; the current rule binds and edits to governed
+paths block until accepted/rejected/withdrawn. One pending
+proposal per decision — a second is refused naming the existing.`,
 	"supersede": `usage: trace supersede <decision-ref> --why <text> [--title <t>]
          [--rule <text>] [--trigger <t>] [--authority …]
          [--applies-to <glob>]… [--by <actor>] [--json]
@@ -285,7 +292,11 @@ Direct successor. Refused for user-authority decisions by agents.`,
 Accept a proposal (user actor required when it touches a
 user-authority decision).`,
 	"reject": `usage: trace reject <proposal-ref> [--by <actor>] [--why <text>] [--json]
-Reject a proposal; the reason is recorded.`,
+Reject a proposal; the reason is recorded. The author may always
+reject their own proposal.`,
+	"withdraw": `usage: trace withdraw <proposal-ref> --by <author> --why <text> [--json]
+Author takes back their own pending proposal (user may withdraw
+any); recorded with why, stops blocking governed edits.`,
 	"record": `usage: trace record --type <type>
          (--task <ref> | --entity-type <t> --entity-id <ref> | --session <id>)
          [--actor <a>] [--summary <text>] [--payload '<json object>']

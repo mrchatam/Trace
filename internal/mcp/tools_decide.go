@@ -25,7 +25,7 @@ type DecideInput struct {
 	Trigger    string          `json:"trigger,omitempty" jsonschema:"change trigger"`
 	ParentID   string          `json:"parent_id,omitempty" jsonschema:"parent decision ref"`
 	Relations  []RelationInput `json:"relations,omitempty" jsonschema:"typed edges [{kind,to_id}]"`
-	Layer      *float64        `json:"layer,omitempty" jsonschema:"layer (default parent+1 or 0)"`
+	Layer      *float64        `json:"layer,omitempty" jsonschema:"layer (default parent+1; root user=0, agent=2)"`
 	Authority  string          `json:"authority,omitempty" jsonschema:"user|agent|provisional"`
 	AppliesTo  []string        `json:"applies_to,omitempty" jsonschema:"path globs governed"`
 	Model      string          `json:"model,omitempty" jsonschema:"model provenance"`
@@ -42,14 +42,14 @@ type RelationInput struct {
 	ToID     string `json:"to_id" jsonschema:"target decision ref"`
 }
 
-// ProposeInput: trace_propose actions propose|accept|reject.
+// ProposeInput: trace_propose actions propose|accept|reject|withdraw.
 type ProposeInput struct {
 	Project    string   `json:"project,omitempty" jsonschema:"project root override"`
-	Action     string   `json:"action" jsonschema:"propose|accept|reject"`
+	Action     string   `json:"action" jsonschema:"propose|accept|reject|withdraw"`
 	DecisionID string   `json:"decision_id" jsonschema:"decision/proposal ref"`
 	Title      string   `json:"title,omitempty" jsonschema:"successor title (propose)"`
 	Rule       string   `json:"rule,omitempty" jsonschema:"successor rule (propose)"`
-	Why        string   `json:"why,omitempty" jsonschema:"rationale (required: propose)"`
+	Why        string   `json:"why,omitempty" jsonschema:"rationale (required: propose|withdraw)"`
 	Trigger    string   `json:"trigger,omitempty" jsonschema:"change trigger"`
 	Authority  string   `json:"authority,omitempty" jsonschema:"user|agent|provisional"`
 	AppliesTo  []string `json:"applies_to,omitempty" jsonschema:"path globs governed"`
@@ -199,6 +199,8 @@ func (s *Server) toolPropose(ctx context.Context, _ *sdkmcp.CallToolRequest, in 
 		v, err = svc.AcceptProposal(ctx, in.DecisionID, in.Actor, in.Why)
 	case "reject":
 		v, err = svc.RejectProposal(ctx, in.DecisionID, in.Actor, in.Why)
+	case "withdraw":
+		v, err = svc.WithdrawProposal(ctx, in.DecisionID, in.Actor, in.Why)
 	default:
 		return nil, nil, fmt.Errorf("trace_propose: action %q must be %s", in.Action, join(proposeActions))
 	}

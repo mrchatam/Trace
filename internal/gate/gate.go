@@ -20,10 +20,15 @@
 // decisions for Input.Paths (plus task-linked decisions) and returns
 // them in Result.Rules. It blocks when a governing decision is flagged
 // needs_review (an ancestor changed; governance is stale until
-// re-confirmed). Pending proposals touching governed paths are
-// warnings, not violations: the current rule still binds. The gate
-// cannot judge semantic conflict from a path list, so it surfaces the
-// rules and blocks on stale governance only. Other sessions'
+// re-confirmed), and — benchmark failure point 1 — when a pending
+// proposal would supersede a governing decision: edits/done under a
+// rule whose replacement is awaiting acceptance are denied until the
+// proposal is accepted, rejected, or withdrawn by its author. The
+// gate cannot judge whether a given edit follows the current rule or
+// the proposed one from a path list, and warning-only pending state
+// is exactly how benchmark S2 shipped code against an accepted user
+// rule with proposals stranded pending. Export stays warning-only
+// (it changes no code). Other sessions'
 // active actor claims overlapping the task/paths are warnings
 // (advisory presence #139/#140), never violations.
 package gate
@@ -163,7 +168,8 @@ func Evaluate(ctx context.Context, st *store.Store, in Input) (Result, error) {
 
 	}
 	// Decision governance: surface governing rules; block on stale
-	// (needs_review) governance; warn on pending proposals.
+	// (needs_review) governance and on pending proposals targeting
+	// governing decisions (edit/done).
 	svc := domain.New(st)
 	seenRule := map[string]bool{}
 	seenPending := map[string]bool{}
@@ -189,8 +195,27 @@ func Evaluate(ctx context.Context, st *store.Store, in Input) (Result, error) {
 				continue
 			}
 			seenPending[p.ID] = true
-			res.Warnings = append(res.Warnings, fmt.Sprintf(
-				"pending proposal %s (%s) would change a governing decision; current rule still binds until accepted", decisionLabel(p), p.Title))
+			target := "a governing decision"
+			for _, r := range rr.Rules {
+				if r.ID == p.SupersedesID {
+					target = fmt.Sprintf("governing decision %s (%s)", decisionLabel(r), r.Title)
+					break
+				}
+			}
+			if forWhat == ForExport {
+				res.Warnings = append(res.Warnings, fmt.Sprintf(
+					"pending proposal %s (%s) would change %s; current rule still binds until accepted", decisionLabel(p), p.Title, target))
+				continue
+			}
+			res.Violations = append(res.Violations, Violation{
+				Code:       "pending_proposal_blocks",
+				For:        string(forWhat),
+				ReasonCode: "pending_proposal_blocks",
+				Message: fmt.Sprintf("%s blocked: pending proposal %s (%s) would supersede %s — the current rule still binds and edits under it must not anticipate the proposal",
+					forWhat, decisionLabel(p), p.Title, target),
+				Remedy: fmt.Sprintf("resolve proposal %s first: the user accepts/rejects it (`trace accept|reject %s --by user`), or its author withdraws it (`trace withdraw %s --by %s --why …`); then re-run the gate",
+					decisionLabel(p), decisionLabel(p), decisionLabel(p), p.DecidedBy),
+			})
 		}
 		res.Warnings = append(res.Warnings, rr.Warnings...)
 	}
