@@ -1,5 +1,16 @@
 # Trace
 
+> [!IMPORTANT]
+> **Project status: paused — empirical NO-GO (`v0.4.0`)**
+>
+> Active development on Trace's current architecture (local SQLite store + `trace/graph.json` + runtime hooks + MCP) is stopped after three sealed-rubric A/B benchmarks reached a pre-registered **NO-GO** verdict (`D47`).
+>
+> - **Benchmark result:** Across v1, v2, and v3 ([v1](experiments/ab-decision-governance/RESULTS.md), [v2](experiments/ab-decision-governance-v2/RESULTS.md), [v3](experiments/ab-decision-governance-v3/RESULTS.md)), well-crafted static Markdown (`AGENTS.md` + `.cursor/rules/*.mdc` + `docs/adr/`) matched or beat Trace on silent rule violations and propagation catches at ~half the governance context cost and ~18× less git diff churn.
+> - **Post-v3 forensic errata:** Subsequent code review found a hook-budget inversion bug (`alwaysKeep` re-emitting `AGENTS.md` core rules past the 2,400-char hook cap and evicting path-scoped rules), 3×–5× `observed_files` touch inflation making `graph.json` ~87.5% telemetry, and benchmark contamination/scoring caveats. Even correcting those bugs would not change the structural verdict against dual-store runtime prose injection.
+> - **What comes next:** Exploring Git-native Markdown + YAML frontmatter with scoped live-config anchors, explicit descriptive-vs-normative drift handling, compiled IDE rules, and deterministic CI checks under [Open Knowledge Format (OKF) Issue #63](https://github.com/open-knowledge-format/open-knowledge-format/issues/63).
+>
+> See [POSTMORTEM.md](POSTMORTEM.md) for the full write-up. The rest of this README documents the frozen `v0.4.0` release.
+
 Decision record + flight recorder for AI coding agents, local-first.
 
 Trace records **what was decided and what happened**: goals, tasks,
