@@ -44,7 +44,7 @@ Even fixing every bug above would not justify continuing Trace's current archite
 
 ## Next Direction (OKF Issue #63)
 
-Rather than running a v4 benchmark or retrofitting the current codebase, follow-up exploration moves to [open-knowledge-format/open-knowledge-format#63](https://github.com/open-knowledge-format/open-knowledge-format/issues/63) (*anti-context-rot software project bundles*). Key lessons carried forward:
+Rather than running a v4 benchmark or retrofitting the current codebase, follow-up exploration moves to [open-knowledge-format/open-knowledge-format#63](https://github.com/open-knowledge-format/open-knowledge-format/issues/63) (*anti-context-rot software project bundles*). Tracking issue: [#217](https://github.com/mrchatam/Trace/issues/217). Key lessons carried forward:
 
 - **Git-native Markdown + YAML frontmatter** as the single source of truth (no SQLite/JSON dual store).
 - **`CODEOWNERS` and PR review** instead of local ed25519 keypairs for protecting locked rules.
